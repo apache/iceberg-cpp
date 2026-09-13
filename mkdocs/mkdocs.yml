@@ -56,6 +56,7 @@ nav:
     - Library Design: library.md
     - FileIO: file-io.md
     - SQL Catalog: sql-catalog.md
+    - REST Catalog: rest-catalog.md
     - API: api/index.html
   - Contributing: contributing.md
   - Releases:
