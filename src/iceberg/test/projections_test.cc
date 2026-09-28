@@ -83,6 +83,64 @@ void AssertProjectionValue(const std::shared_ptr<Expression>& projection,
   EXPECT_EQ(projection->op(), expected_op);
 }
 
+TEST_F(ProjectionsTest, IdentityProjectionIgnoresTransformTermInclusive) {
+  // A filter on truncate(id, 10) over a table partitioned by identity(id) must
+  // NOT be rewritten as a constraint on the raw id partition value: that
+  // silently skips partitions (e.g. truncate(id,10)=10 must keep id=11..19).
+  // The inclusive projection conservatively keeps all partitions.
+  auto identity_transform = Transform::Identity();
+  PartitionField pt_field(16, 1000, "id", identity_transform);
+  ICEBERG_UNWRAP_OR_FAIL(auto spec, PartitionSpec::Make(0, {pt_field}));
+
+  auto filter = Expressions::Equal(std::static_pointer_cast<UnboundTerm<BoundTransform>>(
+                                       Expressions::Truncate("id", 10)),
+                                   Literal::Long(10));
+  ICEBERG_UNWRAP_OR_FAIL(auto bound_pred, filter->Bind(*schema_, true));
+
+  auto evaluator = Projections::Inclusive(*spec, *schema_, true);
+  ICEBERG_UNWRAP_OR_FAIL(auto projected_expr, evaluator->Project(bound_pred));
+  ASSERT_NE(projected_expr, nullptr);
+  EXPECT_EQ(projected_expr->op(), Expression::Operation::kTrue);
+}
+
+TEST_F(ProjectionsTest, IdentityProjectionIgnoresTransformTermStrict) {
+  auto identity_transform = Transform::Identity();
+  PartitionField pt_field(16, 1000, "id", identity_transform);
+  ICEBERG_UNWRAP_OR_FAIL(auto spec, PartitionSpec::Make(0, {pt_field}));
+
+  auto filter =
+      Expressions::GreaterThan(std::static_pointer_cast<UnboundTerm<BoundTransform>>(
+                                   Expressions::Truncate("id", 10)),
+                               Literal::Long(5));
+  ICEBERG_UNWRAP_OR_FAIL(auto bound_pred, filter->Bind(*schema_, true));
+
+  auto evaluator = Projections::Strict(*spec, *schema_, true);
+  ICEBERG_UNWRAP_OR_FAIL(auto projected_expr, evaluator->Project(bound_pred));
+  ASSERT_NE(projected_expr, nullptr);
+  EXPECT_EQ(projected_expr->op(), Expression::Operation::kFalse);
+}
+
+TEST_F(ProjectionsTest, IdentityProjectionOfIdentityTransformTerm) {
+  // identity(identity(x)) == identity(x): a matching transform term still
+  // projects to a plain predicate on the partition value.
+  auto identity_transform = Transform::Identity();
+  PartitionField pt_field(16, 1000, "id", identity_transform);
+  ICEBERG_UNWRAP_OR_FAIL(auto spec, PartitionSpec::Make(0, {pt_field}));
+
+  auto filter =
+      Expressions::Equal(std::static_pointer_cast<UnboundTerm<BoundTransform>>(
+                             Expressions::Transform("id", Transform::Identity())),
+                         Literal::Long(10));
+  ICEBERG_UNWRAP_OR_FAIL(auto bound_pred, filter->Bind(*schema_, true));
+
+  auto evaluator = Projections::Inclusive(*spec, *schema_, true);
+  ICEBERG_UNWRAP_OR_FAIL(auto projected_expr, evaluator->Project(bound_pred));
+  auto projected = ExtractUnboundPredicate(projected_expr);
+  ASSERT_NE(projected, nullptr);
+  EXPECT_EQ(projected->op(), Expression::Operation::kEq);
+  EXPECT_EQ(projected->reference()->name(), "id");
+}
+
 TEST_F(ProjectionsTest, IdentityProjectionInclusive) {
   auto identity_transform = Transform::Identity();
   PartitionField pt_field(16, 1000, "id", identity_transform);
