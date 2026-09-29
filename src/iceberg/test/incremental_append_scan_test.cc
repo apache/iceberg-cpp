@@ -19,6 +19,7 @@
 
 #include "iceberg/incremental_append_scan.h"
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -28,9 +29,37 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include "iceberg/data_table_scan.h"
+#include "iceberg/incremental_changelog_scan.h"
 #include "iceberg/test/scan_test_base.h"
 
 namespace iceberg {
+
+namespace {
+
+// Incremental scans select snapshots with FromSnapshot/ToSnapshot/UseBranch.
+// The snapshot-pinning methods would be silently ignored there, so they must
+// not compile on incremental builders.
+template <typename Builder>
+concept HasUseSnapshot = requires(Builder& b) { b.UseSnapshot(int64_t{0}); };
+template <typename Builder>
+concept HasUseRef = requires(Builder& b) { b.UseRef(std::string{}); };
+template <typename Builder>
+concept HasAsOfTime = requires(Builder& b) { b.AsOfTime(int64_t{0}); };
+
+static_assert(HasUseSnapshot<DataTableScanBuilder>);
+static_assert(HasUseRef<DataTableScanBuilder>);
+static_assert(HasAsOfTime<DataTableScanBuilder>);
+
+static_assert(!HasUseSnapshot<IncrementalAppendScanBuilder>);
+static_assert(!HasUseRef<IncrementalAppendScanBuilder>);
+static_assert(!HasAsOfTime<IncrementalAppendScanBuilder>);
+
+static_assert(!HasUseSnapshot<IncrementalChangelogScanBuilder>);
+static_assert(!HasUseRef<IncrementalChangelogScanBuilder>);
+static_assert(!HasAsOfTime<IncrementalChangelogScanBuilder>);
+
+}  // namespace
 
 class IncrementalAppendScanTest : public ScanTestBase {};
 

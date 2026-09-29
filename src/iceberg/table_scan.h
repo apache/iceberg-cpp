@@ -410,22 +410,32 @@ class ICEBERG_TEMPLATE_CLASS_EXPORT TableScanBuilder : public ErrorCollector {
   TableScanBuilder& PlanWith(Executor& executor);
 
   /// \brief Request this scan to use the given snapshot by ID.
+  ///
+  /// This method is not available for incremental scans, which select snapshots
+  /// with FromSnapshot() and ToSnapshot().
   /// \param snapshot_id a snapshot ID
   /// \note InvalidArgument will be returned if the snapshot cannot be found
-  TableScanBuilder& UseSnapshot(int64_t snapshot_id);
+  TableScanBuilder& UseSnapshot(int64_t snapshot_id)
+    requires(!IsIncrementalScan<ScanType>);
 
   /// \brief Request this scan to use the given reference.
+  ///
+  /// This method is not available for incremental scans, which use UseBranch().
   /// \param ref reference
   /// \note InvalidArgument will be returned if a reference with the given name
   /// could not be found
-  TableScanBuilder& UseRef(const std::string& ref);
+  TableScanBuilder& UseRef(const std::string& ref)
+    requires(!IsIncrementalScan<ScanType>);
 
   /// \brief Request this scan to use the most recent snapshot as of the given time
   /// in milliseconds on the branch in the scan or main if no branch is set.
+  ///
+  /// This method is not available for incremental scans.
   /// \param timestamp_millis a timestamp in milliseconds.
   /// \note InvalidArgument will be returned if the snapshot cannot be found or time
   /// travel is attempted on a tag
-  TableScanBuilder& AsOfTime(int64_t timestamp_millis);
+  TableScanBuilder& AsOfTime(int64_t timestamp_millis)
+    requires(!IsIncrementalScan<ScanType>);
 
   /// \brief Instructs this scan to look for changes starting from a particular snapshot.
   ///
