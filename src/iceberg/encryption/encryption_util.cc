@@ -45,12 +45,8 @@ Result<std::shared_ptr<EncryptionManager>> EncryptionUtil::MakeEncryptionManager
 Result<std::vector<uint8_t>> EncryptionUtil::DecryptManifestListKeyMetadata(
     const std::shared_ptr<EncryptionManager>& manager,
     std::string_view manifest_list_key_id) {
-  auto* standard = dynamic_cast<StandardEncryptionManager*>(manager.get());
-  if (standard == nullptr) {
-    return NotSupported(
-        "Manifest list key metadata decryption requires StandardEncryptionManager");
-  }
-  return standard->DecryptManifestListKeyMetadata(manifest_list_key_id);
+  ICEBERG_PRECHECK(manager != nullptr, "Encryption manager cannot be null");
+  return manager->DecryptManifestListKeyMetadata(manifest_list_key_id);
 }
 
 }  // namespace iceberg

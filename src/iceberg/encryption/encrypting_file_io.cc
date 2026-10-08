@@ -211,6 +211,26 @@ Result<std::shared_ptr<FileIO>> FileIOForFile(
       std::vector<uint8_t>(key_metadata->begin(), key_metadata->end()));
 }
 
+Result<std::shared_ptr<FileIO>> FileIOForManifestList(
+    const std::shared_ptr<FileIO>& io, std::string manifest_list_location,
+    const std::optional<std::string>& key_id) {
+  if (!key_id.has_value()) {
+    return io;
+  }
+  auto encrypting_io = std::dynamic_pointer_cast<EncryptingFileIO>(io);
+  if (encrypting_io == nullptr) {
+    return NotSupported(
+        "Cannot read encrypted manifest list {} (key-id {}): FileIO has no encryption "
+        "manager",
+        manifest_list_location, *key_id);
+  }
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto key_metadata,
+      encrypting_io->encryption_manager()->DecryptManifestListKeyMetadata(*key_id));
+  return FileIOForFile(io, std::move(manifest_list_location),
+                       std::span<const uint8_t>(key_metadata));
+}
+
 }  // namespace internal
 
 }  // namespace iceberg
