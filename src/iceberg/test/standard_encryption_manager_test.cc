@@ -31,11 +31,15 @@
 #include <string_view>
 #include <utility>
 
+#include <arrow/buffer.h>
+#include <arrow/io/interfaces.h>
 #include <gtest/gtest.h>
 
+#include "iceberg/arrow/arrow_io_internal.h"
 #include "iceberg/arrow/arrow_io_util.h"
 #include "iceberg/encryption/encrypted_file.h"
 #include "iceberg/encryption/encrypted_files.h"
+#include "iceberg/encryption/encrypting_file_io.h"
 #include "iceberg/encryption/encryption_register.h"
 #include "iceberg/encryption/encryption_util.h"
 #include "iceberg/encryption/in_memory_kms.h"
@@ -484,6 +488,44 @@ TEST(StandardEncryptionManagerTest, RegistersOpaqueNativeMetadataWithoutFileLeng
   ICEBERG_UNWRAP_OR_FAIL(auto keys, manager->RegisterKeyMetadata(metadata));
   EXPECT_THAT(manager->DecryptManifestListKeyMetadata(keys.file_key.key_id),
               HasValue(::testing::Eq(metadata.buffer())));
+}
+
+TEST_F(StandardEncryptionManagerFileTest, EncryptingFileIOWritesAndReadsAesGcmStreams) {
+  std::shared_ptr<FileIO> local_io(arrow::MakeLocalFileIO());
+  auto io = std::make_shared<EncryptingFileIO>(local_io, manager_);
+
+  auto path = CreateNewTempFilePath();
+  std::string content(3 * 1024 * 1024 / 2, 'x');
+  ICEBERG_UNWRAP_OR_FAIL(auto encrypted, io->NewEncryptingOutputFile(path));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, encrypted->encrypting_output_file().Create());
+  ASSERT_THAT(stream->Write(std::as_bytes(std::span(content))), IsOk());
+  ASSERT_THAT(stream->Close(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto stored, stream->StoredLength());
+  EXPECT_EQ(stored, static_cast<int64_t>(std::filesystem::file_size(path)));
+
+  // Reading needs the stored length in the key metadata
+  auto* native =
+      dynamic_cast<const NativeEncryptionKeyMetadata*>(&encrypted->key_metadata());
+  ASSERT_NE(native, nullptr);
+  ICEBERG_UNWRAP_OR_FAIL(auto with_length, native->CopyWithLength(stored));
+  ICEBERG_UNWRAP_OR_FAIL(auto read_view,
+                         EncryptingFileIO::ForFile(io, with_length->buffer()));
+  ICEBERG_UNWRAP_OR_FAIL(auto read, read_view->ReadFile(path, std::nullopt));
+  EXPECT_EQ(read, content);
+
+  // Through the Arrow adapter used by the Avro and Parquet readers
+  ICEBERG_UNWRAP_OR_FAIL(auto arrow_file,
+                         arrow::OpenArrowInputStream(read_view, path, stored));
+  EXPECT_EQ(arrow_file->GetSize().ValueOrDie(), static_cast<int64_t>(content.size()));
+  auto buffer = arrow_file->ReadAt(1024 * 1024 - 2, 4).ValueOrDie();
+  EXPECT_EQ(buffer->ToString(), "xxxx");
+
+  // Plain files of an encrypted table go straight to the Arrow file system
+  auto plain_path = CreateNewTempFilePath();
+  ASSERT_THAT(io->WriteFile(plain_path, "plain"), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto plain_file,
+                         arrow::OpenArrowInputStream(io, plain_path, std::nullopt));
+  EXPECT_EQ(plain_file->GetSize().ValueOrDie(), 5);
 }
 
 class EncryptionUtilTest : public ::testing::Test {
