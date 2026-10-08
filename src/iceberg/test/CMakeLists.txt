@@ -145,6 +145,7 @@ add_iceberg_test(expression_test
 add_iceberg_test(encryption_test
                  SOURCES
                  encryption_manager_test.cc
+                 encrypting_file_io_test.cc
                  kms_test.cc
                  standard_key_metadata_test.cc)
 
