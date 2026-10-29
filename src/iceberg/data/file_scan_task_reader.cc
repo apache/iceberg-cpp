@@ -47,15 +47,15 @@ namespace iceberg {
 
 namespace {
 
-Result<ColumnConstants> ConstantsOf(const FileScanTask& task) {
+Result<std::unordered_map<int32_t, Literal>> ConstantsOf(const FileScanTask& task) {
   const auto& file = *task.data_file();
   const auto& spec = task.spec();
-  ColumnConstants constants;
+  std::unordered_map<int32_t, Literal> id_to_constant;
   if (!spec) {
     if (file.partition.num_fields() != 0) {
       return InvalidArgument("A partition spec is required to read partition values");
     }
-    return constants;
+    return id_to_constant;
   }
   if (file.partition_spec_id.has_value() && *file.partition_spec_id != spec->spec_id()) {
     return InvalidArgument("Data file spec ID {} does not match task spec ID {}",
@@ -72,19 +72,20 @@ Result<ColumnConstants> ConstantsOf(const FileScanTask& task) {
                              field.field_id());
     }
     if (field.transform()->transform_type() == TransformType::kIdentity) {
-      constants.emplace(field.source_id(), file.partition.values()[i]);
+      id_to_constant.emplace(field.source_id(), file.partition.values()[i]);
     }
   }
-  return constants;
+  return id_to_constant;
 }
 
 Result<ReaderOptions> MakeReaderOptions(
     const FileScanTask& task, std::shared_ptr<FileIO> io,
-    std::shared_ptr<Schema> projection, std::shared_ptr<Expression> filter, bool case_sensitive,
-    std::shared_ptr<NameMapping> name_mapping, ReaderProperties properties,
-    std::optional<int64_t> first_row_id, std::optional<int64_t> data_sequence_number) {
+    std::shared_ptr<Schema> projection, std::shared_ptr<Expression> filter,
+    bool case_sensitive, std::shared_ptr<NameMapping> name_mapping,
+    ReaderProperties properties, std::optional<int64_t> first_row_id,
+    std::optional<int64_t> data_sequence_number) {
   const auto& data_file = *task.data_file();
-  ICEBERG_ASSIGN_OR_RAISE(auto constants, ConstantsOf(task));
+  ICEBERG_ASSIGN_OR_RAISE(auto id_to_constant, ConstantsOf(task));
   return ReaderOptions{
       .path = data_file.file_path,
       .length = static_cast<size_t>(data_file.file_size_in_bytes),
@@ -100,7 +101,7 @@ Result<ReaderOptions> MakeReaderOptions(
       .first_row_id = first_row_id,
       .data_sequence_number = data_sequence_number,
       .properties = std::move(properties),
-      .constants = std::move(constants),
+      .id_to_constant = std::move(id_to_constant),
   };
 }
 

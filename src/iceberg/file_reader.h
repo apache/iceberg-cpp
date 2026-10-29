@@ -105,9 +105,6 @@ class ICEBERG_EXPORT ReaderProperties : public ConfigBase<ReaderProperties> {
       const std::unordered_map<std::string, std::string>& properties);
 };
 
-/// File-level primitive values keyed by source field ID, including typed nulls.
-using ColumnConstants = std::unordered_map<int32_t, Literal>;
-
 /// \brief Options for creating a reader.
 struct ICEBERG_EXPORT ReaderOptions {
   /// \brief The path to the file to read.
@@ -137,8 +134,9 @@ struct ICEBERG_EXPORT ReaderOptions {
 
   /// File-level values keyed by field ID, overriding physical columns,
   /// initial defaults and optional-field nulls, matching Iceberg Java.
-  /// Example: `options.constants.emplace(2, Literal::String("CN"));`
-  ColumnConstants constants;
+  /// Example: `options.id_to_constant.emplace(2, Literal::String("CN"));`
+  // TODO(yzsun): Use a nested value representation if struct constants are needed.
+  std::unordered_map<int32_t, Literal> id_to_constant;
 };
 
 /// \brief Factory function to create a reader of a specific file format.
