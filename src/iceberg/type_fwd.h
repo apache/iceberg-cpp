@@ -294,6 +294,7 @@ class MetadataTable;
 class MetadataScan;
 class MetadataScanTask;
 class MetadataScanTaskReader;
+class PartitionsTable;
 class RefsTable;
 class SnapshotsTable;
 
