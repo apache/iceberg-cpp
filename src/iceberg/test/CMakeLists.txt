@@ -254,7 +254,8 @@ if(ICEBERG_BUILD_BUNDLE)
                    inspect/refs_table_test.cc
                    inspect/snapshots_table_test.cc
                    inspect/manifests_table_test.cc
-                   inspect/partitions_table_test.cc)
+                   inspect/partitions_table_test.cc
+                   inspect/files_table_test.cc)
 
   add_iceberg_test(eval_expr_test
                    USE_BUNDLE
