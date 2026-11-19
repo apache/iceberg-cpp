@@ -289,7 +289,7 @@ TEST(SchemaTest, ReassignIdsPreservesDefaultValues) {
   EXPECT_EQ(*field.write_default(), iceberg::Literal::Int(7));
 }
 
-TEST(SchemaTest, ValidateRejectsInvalidUnknownFields) {
+TEST(SchemaTest, RejectsInvalidUnknownFields) {
   iceberg::Schema required_unknown_schema(
       {iceberg::SchemaField(1, "mystery", iceberg::unknown(), false)});
   auto status = required_unknown_schema.Validate(
@@ -309,6 +309,20 @@ TEST(SchemaTest, ValidateRejectsInvalidUnknownFields) {
       iceberg::TableMetadata::kSupportedTableFormatVersion);
   ASSERT_THAT(status, iceberg::IsError(iceberg::ErrorKind::kInvalidArgument));
   EXPECT_THAT(status, iceberg::HasErrorMessage("Map 'key' cannot be unknown type"));
+
+  auto by_ids = iceberg::Schema::Make(
+      {iceberg::SchemaField::MakeRequired(1, "mystery", iceberg::unknown())},
+      iceberg::Schema::kInitialSchemaId, std::vector<int32_t>{});
+  ASSERT_THAT(by_ids, iceberg::IsError(iceberg::ErrorKind::kInvalidArgument));
+  EXPECT_THAT(by_ids,
+              iceberg::HasErrorMessage("Unknown type field 'mystery' must be optional"));
+
+  auto by_names = iceberg::Schema::Make(
+      {iceberg::SchemaField::MakeRequired(1, "mystery", iceberg::unknown())},
+      iceberg::Schema::kInitialSchemaId, std::vector<std::string>{});
+  ASSERT_THAT(by_names, iceberg::IsError(iceberg::ErrorKind::kInvalidArgument));
+  EXPECT_THAT(by_names,
+              iceberg::HasErrorMessage("Unknown type field 'mystery' must be optional"));
 }
 
 TEST(SchemaTest, IdentifierFields) {
