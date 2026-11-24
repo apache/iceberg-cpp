@@ -68,11 +68,7 @@ constexpr int32_t kLastAdded = -1;
 constexpr std::string_view kMetadataFolderName = "metadata";
 
 Status ValidateTableLocation(std::string_view location, int8_t format_version) {
-  if (format_version >= kMinFormatVersionOptionalLocation) {
-    if (location.empty()) {
-      return NotSupported("V{} tables without a location are not supported yet",
-                          format_version);
-    }
+  if (format_version >= kMinFormatVersionOptionalLocation && !location.empty()) {
     ICEBERG_PRECHECK(LocationUtil::HasScheme(location),
                      "V{} table location must be absolute: {}", format_version, location);
   }
@@ -673,6 +669,10 @@ Result<std::string> TableMetadataUtil::NewTableMetadataFilePath(const TableMetad
     return std::format("{}/{}", LocationUtil::StripTrailingSlash(metadata_location),
                        filename);
   } else {
+    ICEBERG_PRECHECK(!meta.location.empty(),
+                     "Cannot generate a metadata file location without a table location; "
+                     "provide a table location or set '{}'",
+                     TableProperties::kWriteMetadataLocation.key());
     return std::format("{}/{}/{}", meta.location, kMetadataFolderName, filename);
   }
 }

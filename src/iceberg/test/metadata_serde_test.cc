@@ -582,6 +582,34 @@ TEST(MetadataSerdeTest, RejectsV4BeforeEnablement) {
                                "Cannot read unsupported version: 4");
 }
 
+TEST(MetadataSerdeTest, V4OptionalLocation) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto metadata, ReadTableMetadataFromResource("TableMetadataV3ValidMinimal.json"));
+  metadata->format_version = 4;
+  ICEBERG_UNWRAP_OR_FAIL(auto located, ToJson(*metadata));
+  EXPECT_EQ(located.at("location"), metadata->location);
+
+  metadata->location.clear();
+  ICEBERG_UNWRAP_OR_FAIL(auto unlocated, ToJson(*metadata));
+  EXPECT_FALSE(unlocated.contains("location"));
+}
+
+TEST(MetadataSerdeTest, EarlierVersionsRequireLocation) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto metadata, ReadTableMetadataFromResource("TableMetadataV2ValidMinimal.json"));
+  metadata->location.clear();
+  for (int version : {1, 2, 3}) {
+    SCOPED_TRACE(version);
+    metadata->format_version = version;
+    ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(*metadata));
+    EXPECT_EQ(json.at("location"), "");
+    json.erase("location");
+    EXPECT_THAT(TableMetadataFromJson(json), HasErrorMessage("Missing 'location'"));
+    json["location"] = nullptr;
+    EXPECT_THAT(TableMetadataFromJson(json), HasErrorMessage("Missing 'location'"));
+  }
+}
+
 TEST(MetadataSerdeTest, SerializationRejectsNullSnapshots) {
   auto snapshot_json = RootManifestSnapshotJson();
   snapshot_json.erase("root-manifest");

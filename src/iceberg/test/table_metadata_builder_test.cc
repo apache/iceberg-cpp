@@ -773,11 +773,16 @@ TEST(TableMetadataBuilderTest, V4RejectsRelativeLocation) {
               HasErrorMessage("location must be absolute"));
 }
 
-TEST(TableMetadataBuilderTest, V4RequiresLocationUntilSupported) {
+TEST(TableMetadataBuilderTest, V4OptionalLocation) {
   auto metadata = CreateBaseMetadata();
   metadata->format_version = 4;
   metadata->location.clear();
-  EXPECT_THAT(metadata->Validate(), IsError(ErrorKind::kNotSupported));
+  auto builder = TableMetadataBuilder::BuildFrom(metadata.get());
+  EXPECT_TRUE(builder->current().location.empty());
+  EXPECT_THAT(builder->current().Validate(), IsOk());
+  builder->SetLocation("s3://catalog/table");
+  EXPECT_EQ(builder->current().location, "s3://catalog/table");
+  EXPECT_THAT(builder->current().Validate(), IsOk());
 }
 
 // Test AddSortOrder
