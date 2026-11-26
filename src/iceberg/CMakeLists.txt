@@ -277,6 +277,7 @@ if(MSVC_TOOLCHAIN)
 endif()
 
 set(ICEBERG_DATA_SOURCES
+    action/position_delete_action.cc
     data/arrow_batch_sizer.cc
     data/data_writer.cc
     data/delete_filter.cc
@@ -284,6 +285,7 @@ set(ICEBERG_DATA_SOURCES
     data/equality_delete_writer.cc
     data/file_scan_task_reader.cc
     data/parallel_scan_reader.cc
+    data/position_deletes.cc
     data/position_delete_writer.cc
     data/writer.cc)
 
