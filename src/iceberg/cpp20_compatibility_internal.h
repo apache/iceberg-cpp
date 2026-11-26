@@ -24,12 +24,14 @@
 
 #pragma once
 
+#include "iceberg/action/compaction_executor.h"
 #include "iceberg/arrow_c_data.h"
 #include "iceberg/catalog.h"
 #include "iceberg/catalog/catalog_util.h"
 #include "iceberg/catalog/memory/in_memory_catalog.h"
 #include "iceberg/catalog/session_catalog.h"
 #include "iceberg/catalog/session_context.h"
+#include "iceberg/compaction_planner.h"
 #include "iceberg/compat/byte_swap.h"
 #include "iceberg/compat/compiler.h"
 #include "iceberg/compat/expected.h"
@@ -42,6 +44,7 @@
 #include "iceberg/data/file_scan_task_reader.h"
 #include "iceberg/data/parallel_scan_reader.h"
 #include "iceberg/data/position_delete_writer.h"
+#include "iceberg/data/position_deletes.h"
 #include "iceberg/data/writer.h"
 #include "iceberg/data_table_scan.h"
 #include "iceberg/delete_file_index.h"
