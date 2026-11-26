@@ -43,6 +43,9 @@ namespace {
 template <typename Builder>
 concept HasUseSnapshot = requires(Builder& b) { b.UseSnapshot(int64_t{0}); };
 template <typename Builder>
+concept HasUseSnapshotWithSchema =
+    requires(Builder& b) { b.UseSnapshot(int64_t{0}, false); };
+template <typename Builder>
 concept HasUseRef = requires(Builder& b) { b.UseRef(std::string{}); };
 template <typename Builder>
 concept HasAsOfTime = requires(Builder& b) { b.AsOfTime(int64_t{0}); };
@@ -52,10 +55,12 @@ static_assert(HasUseRef<DataTableScanBuilder>);
 static_assert(HasAsOfTime<DataTableScanBuilder>);
 
 static_assert(!HasUseSnapshot<IncrementalAppendScanBuilder>);
+static_assert(!HasUseSnapshotWithSchema<IncrementalAppendScanBuilder>);
 static_assert(!HasUseRef<IncrementalAppendScanBuilder>);
 static_assert(!HasAsOfTime<IncrementalAppendScanBuilder>);
 
 static_assert(!HasUseSnapshot<IncrementalChangelogScanBuilder>);
+static_assert(!HasUseSnapshotWithSchema<IncrementalChangelogScanBuilder>);
 static_assert(!HasUseRef<IncrementalChangelogScanBuilder>);
 static_assert(!HasAsOfTime<IncrementalChangelogScanBuilder>);
 
