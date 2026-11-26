@@ -24,12 +24,14 @@
 
 #pragma once
 
+#include "iceberg/action/compaction_executor.h"
 #include "iceberg/arrow_c_data.h"
 #include "iceberg/catalog.h"
 #include "iceberg/catalog/catalog_util.h"
 #include "iceberg/catalog/memory/in_memory_catalog.h"
 #include "iceberg/catalog/session_catalog.h"
 #include "iceberg/catalog/session_context.h"
+#include "iceberg/compaction_planner.h"
 #include "iceberg/compat/byte_swap.h"
 #include "iceberg/compat/compiler.h"
 #include "iceberg/compat/expected.h"
