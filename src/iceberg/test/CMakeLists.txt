@@ -206,6 +206,13 @@ add_iceberg_test(parallel_scan_test
                  arrow_batch_sizer_test.cc
                  parallel_scan_reader_test.cc)
 
+# Allocation replacement must reach the reader's allocations. With a static
+# library they are resolved by the test executable on every platform.
+if(TARGET iceberg_data_static)
+  target_sources(parallel_scan_test PRIVATE allocation_failure.cc)
+  target_compile_definitions(parallel_scan_test PRIVATE ICEBERG_TEST_ALLOCATION_FAILURE)
+endif()
+
 add_iceberg_test(puffin_test
                  USE_DATA
                  SOURCES

@@ -28,7 +28,6 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <new>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -57,6 +56,10 @@
 #include "iceberg/test/mock_io.h"
 #include "iceberg/type.h"
 
+#ifdef ICEBERG_TEST_ALLOCATION_FAILURE
+#  include "iceberg/test/allocation_failure.h"
+#endif
+
 namespace iceberg {
 
 namespace {
@@ -64,7 +67,6 @@ namespace {
 using internal::OpenParallelScan;
 using internal::ParallelScanMetrics;
 using internal::ParallelScanMetricsSnapshot;
-using internal::ParallelScanTestHooks;
 using ::testing::ElementsAreArray;
 using ::testing::HasSubstr;
 using ::testing::UnorderedElementsAreArray;
@@ -114,6 +116,10 @@ struct FakeFile {
   bool invalid_batch = false;
   std::function<void()> on_schema;
   std::function<void()> on_next;
+#ifdef ICEBERG_TEST_ALLOCATION_FAILURE
+  test::ScopedAllocationFailure* allocation_failure = nullptr;
+  size_t minimum_allocation_size = 0;
+#endif
 };
 
 class FakeFiles {
@@ -162,6 +168,11 @@ class FakeReader : public Reader {
   Status Close() override { return {}; }
 
   Result<std::optional<ArrowArray>> Next() override {
+#ifdef ICEBERG_TEST_ALLOCATION_FAILURE
+    if (file_.allocation_failure != nullptr) {
+      file_.allocation_failure->Disarm();
+    }
+#endif
     if (file_.on_next) {
       file_.on_next();
     }
@@ -179,7 +190,13 @@ class FakeReader : public Reader {
     if (file_.invalid_batch) {
       array.children[0]->length = -1;
     }
-    return Track(array);
+    auto tracked = Track(array);
+#ifdef ICEBERG_TEST_ALLOCATION_FAILURE
+    if (file_.allocation_failure != nullptr && index > 0) {
+      file_.allocation_failure->Arm(file_.minimum_allocation_size);
+    }
+#endif
+    return tracked;
   }
 
   Result<ArrowSchema> Schema() override {
@@ -475,15 +492,13 @@ class ParallelScanReaderTest : public ::testing::Test {
     return options;
   }
 
-  Result<OwnedStream> Open(
-      std::vector<std::shared_ptr<FileScanTaskGroup>> groups,
-      ParallelScanReader::Options options,
-      std::shared_ptr<ParallelScanMetrics> metrics = nullptr,
-      std::shared_ptr<const ParallelScanTestHooks> test_hooks = nullptr) {
+  Result<OwnedStream> Open(std::vector<std::shared_ptr<FileScanTaskGroup>> groups,
+                           ParallelScanReader::Options options,
+                           std::shared_ptr<ParallelScanMetrics> metrics = nullptr) {
     ICEBERG_ASSIGN_OR_RAISE(
         auto stream,
         OpenParallelScan(std::make_unique<FakeGroupStream>(std::move(groups)),
-                         std::move(options), std::move(metrics), std::move(test_hooks)));
+                         std::move(options), std::move(metrics)));
     return OwnedStream(stream);
   }
 
@@ -698,23 +713,26 @@ TEST_F(ParallelScanReaderTest, SizingErrorReleasesBatch) {
   EXPECT_EQ(g_live_arrays.load(), 0);
 }
 
+#ifdef ICEBERG_TEST_ALLOCATION_FAILURE
 TEST_F(ParallelScanReaderTest, SizingExceptionReleasesGuardedAndQueuedBatches) {
   test::InlineExecutor executor;
+  test::ScopedAllocationFailure failure;
   auto options = MakeOptions(1, 2, 1 << 20);
   options.executor = &executor;
   auto metrics = std::make_shared<ParallelScanMetrics>();
-  auto hooks = std::make_shared<ParallelScanTestHooks>();
-  int sizing_calls = 0;
-  hooks->before_sizing = [&] {
-    if (++sizing_calls == 2) {
-      throw std::runtime_error("injected sizing exception");
-    }
-  };
-  ICEBERG_UNWRAP_OR_FAIL(auto owned, Open(ManyFiles(1, 2), options, metrics, hooks));
+  FakeFile file;
+  file.batches = {{1}, {2}};
+  file.allocation_failure = &failure;
+  // The next C++ allocation is in the sizer's array-path vector. The first
+  // batch is already in the output queue.
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto owned, Open({Group({AddFile("sizing-throws", file)})}, options, metrics));
+  failure.Disarm();
   auto result = ReadAll(owned.stream);
   EXPECT_EQ(result.error_code, EIO);
-  EXPECT_THAT(result.error_message, HasSubstr("injected sizing exception"));
-  EXPECT_EQ(sizing_calls, 2);
+  EXPECT_THAT(result.error_message, HasSubstr("Parallel scan worker failed"));
+  EXPECT_THAT(result.error_message, HasSubstr("sizing-throws"));
+  EXPECT_GT(failure.failed_allocation_size(), 0U);
   EXPECT_EQ(metrics->Snapshot().batches_admitted, 1);
   EXPECT_EQ(g_released_arrays.load(), 2);
   EXPECT_EQ(g_live_arrays.load(), 0);
@@ -727,29 +745,39 @@ TEST_F(ParallelScanReaderTest, SizingExceptionReleasesGuardedAndQueuedBatches) {
 
 TEST_F(ParallelScanReaderTest, EnqueueExceptionReleasesPendingAndQueuedBatches) {
   test::InlineExecutor executor;
-  auto options = MakeOptions(1, 2, 1 << 20);
+  test::ScopedAllocationFailure failure;
+  constexpr int kBatchCount = 256;
+  auto options = MakeOptions(1, kBatchCount, 1 << 20);
   options.executor = &executor;
   auto metrics = std::make_shared<ParallelScanMetrics>();
-  auto hooks = std::make_shared<ParallelScanTestHooks>();
-  int enqueue_calls = 0;
-  hooks->before_enqueue = [&] {
-    if (++enqueue_calls == 2) {
-      throw std::bad_alloc();
-    }
-  };
-  ICEBERG_UNWRAP_OR_FAIL(auto owned, Open(ManyFiles(1, 2), options, metrics, hooks));
+  FakeFile file;
+  for (int index = 0; index < kBatchCount; ++index) {
+    file.batches.push_back({index});
+  }
+  file.allocation_failure = &failure;
+  // Skip the sizer's small path allocations and fail a deque block allocation.
+  // The block size and the batch that triggers growth vary between C++ libraries.
+  file.minimum_allocation_size = sizeof(ArrowArray);
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto owned, Open({Group({AddFile("enqueue-throws", file)})}, options, metrics));
+  failure.Disarm();
   auto result = ReadAll(owned.stream);
   EXPECT_EQ(result.error_code, EIO);
   EXPECT_THAT(result.error_message, HasSubstr("Parallel scan worker failed"));
-  EXPECT_EQ(enqueue_calls, 2);
-  EXPECT_EQ(metrics->Snapshot().batches_admitted, 1);
-  EXPECT_EQ(g_released_arrays.load(), 2);
+  EXPECT_THAT(result.error_message, HasSubstr("enqueue-throws"));
+  EXPECT_GE(failure.failed_allocation_size(), sizeof(ArrowArray));
+  const int64_t admitted = metrics->Snapshot().batches_admitted;
+  ASSERT_GE(admitted, 1);
+  ASSERT_LT(admitted, kBatchCount);
+  EXPECT_TRUE(result.batches.empty());
+  EXPECT_EQ(g_released_arrays.load(), admitted + 1);
   EXPECT_EQ(g_live_arrays.load(), 0);
   ArrowArray batch{};
   EXPECT_EQ(owned.stream.get_next(&owned.stream, &batch), EIO);
   owned.Release();
-  EXPECT_EQ(g_released_arrays.load(), 2);
+  EXPECT_EQ(g_released_arrays.load(), admitted + 1);
 }
+#endif
 
 TEST_F(ParallelScanReaderTest, ZeroGroupsEndsImmediately) {
   ICEBERG_UNWRAP_OR_FAIL(auto owned, Open({}, MakeOptions(4, 4, 1 << 20)));
