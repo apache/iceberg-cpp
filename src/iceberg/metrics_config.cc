@@ -192,7 +192,7 @@ Result<std::unordered_set<int32_t>> MetricsConfig::LimitFieldIds(const Schema& s
                                                                  int32_t limit) {
   class Visitor {
    public:
-    explicit Visitor(int32_t limit) : limit_(limit) {}
+    explicit Visitor(int32_t limit) : limit_(static_cast<size_t>(limit)) {}
 
     Status Visit(const Type& type) {
       if (type.is_nested()) {
@@ -231,7 +231,7 @@ Result<std::unordered_set<int32_t>> MetricsConfig::LimitFieldIds(const Schema& s
 
    private:
     std::unordered_set<int32_t> ids_;
-    int32_t limit_;
+    size_t limit_;
   };
 
   Visitor visitor(limit);

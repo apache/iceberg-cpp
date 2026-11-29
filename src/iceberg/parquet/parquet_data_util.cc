@@ -18,6 +18,7 @@
  */
 
 #include <algorithm>
+#include <utility>
 
 #include <arrow/array.h>
 #include <arrow/array/builder_primitive.h>
@@ -203,7 +204,7 @@ Result<std::shared_ptr<::arrow::Array>> ProjectStructArray(
         "Inconsistent number of fields ({}) and number of projections ({})",
         struct_type.fields().size(), projections.size());
   }
-  if (struct_type.fields().size() != output_struct_type->num_fields()) {
+  if (std::cmp_not_equal(struct_type.fields().size(), output_struct_type->num_fields())) {
     return InvalidSchema(
         "Inconsistent number of fields ({}) and number of output fields ({})",
         struct_type.fields().size(), output_struct_type->num_fields());
