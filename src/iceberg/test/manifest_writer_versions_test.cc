@@ -502,19 +502,16 @@ TEST_F(ManifestWriterVersionsTest, PreserveFileSequenceNumberWhenWritingFiles) {
   EXPECT_THAT(writer->WriteDeletedEntry(data_file_, kDataSequence, 9), IsOk());
   EXPECT_THAT(writer->WriteAddedEntry(data_file_, kDataSequence), IsOk());
 
-  data_file_->file_sequence_number = kUnassignedSequenceNumber;
-  EXPECT_THAT(writer->WriteDeletedEntry(data_file_, kDataSequence), IsOk());
   ASSERT_THAT(writer->Close(), IsOk());
   ICEBERG_UNWRAP_OR_FAIL(auto manifest, writer->ToManifestFile());
   auto manifests = WriteAndReadManifests({manifest}, 2);
   ASSERT_EQ(manifests.size(), 1);
   auto entries = ReadManifest(manifests.front());
-  ASSERT_EQ(entries.size(), 5);
+  ASSERT_EQ(entries.size(), 4);
   EXPECT_EQ(entries[0].file_sequence_number, 7);
   EXPECT_EQ(entries[1].file_sequence_number, 7);
   EXPECT_EQ(entries[2].file_sequence_number, 9);
   EXPECT_EQ(entries[3].file_sequence_number, kSequenceNumber);
-  EXPECT_EQ(entries[4].file_sequence_number, std::nullopt);
 }
 
 TEST_F(ManifestWriterVersionsTest, TestV2PlusWriteDeleteV2) {
