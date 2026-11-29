@@ -36,7 +36,6 @@
 #include "iceberg/parquet/parquet_dictionary_row_group_filter_internal.h"
 #include "iceberg/parquet/parquet_schema_util_internal.h"
 #include "iceberg/parquet/parquet_value_util_internal.h"
-#include "iceberg/util/checked_cast.h"
 #include "iceberg/util/macros.h"
 
 namespace iceberg::parquet {
@@ -335,32 +334,6 @@ class DictionaryVisitor : public BoundVisitor<bool> {
   std::unordered_map<int32_t, std::optional<std::vector<Literal>>> dictionaries_;
 };
 
-// Evaluating a predicate may read its column dictionary. Skip the right subtree
-// when the left subtree already determines whether to retain the row group.
-Result<bool> Evaluate(const std::shared_ptr<Expression>& expr,
-                      DictionaryVisitor& visitor) {
-  switch (expr->op()) {
-    case Expression::Operation::kAnd: {
-      auto conjunction = internal::checked_pointer_cast<And>(expr);
-      ICEBERG_ASSIGN_OR_RAISE(auto left, Evaluate(conjunction->left(), visitor));
-      if (!left) {
-        return kRowsCannotMatch;
-      }
-      return Evaluate(conjunction->right(), visitor);
-    }
-    case Expression::Operation::kOr: {
-      auto disjunction = internal::checked_pointer_cast<Or>(expr);
-      ICEBERG_ASSIGN_OR_RAISE(auto left, Evaluate(disjunction->left(), visitor));
-      if (left) {
-        return kRowsMightMatch;
-      }
-      return Evaluate(disjunction->right(), visitor);
-    }
-    default:
-      return Visit<bool>(expr, visitor);
-  }
-}
-
 }  // namespace
 
 Result<std::unique_ptr<ParquetDictionaryRowGroupFilter>>
@@ -393,7 +366,7 @@ Result<bool> ParquetDictionaryRowGroupFilter::ShouldRead(
   try {
     DictionaryVisitor visitor(manifest, *row_group, field_id_to_column_idx_, input,
                               properties, metadata.writer_version());
-    return Evaluate(bound_, visitor);
+    return VisitEvaluator(bound_, visitor);
   } catch (const ::parquet::ParquetException& e) {
     return Invalid("Cannot read Parquet dictionary: {}", e.what());
   }
