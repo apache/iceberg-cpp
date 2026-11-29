@@ -262,9 +262,9 @@ int64_t FileScanTask::estimated_row_count() const {
 
 FileScanTaskGroup::FileScanTaskGroup(std::vector<std::shared_ptr<FileScanTask>> tasks)
     : tasks_(std::move(tasks)) {
-  for (const auto& task : tasks_) {
-    ICEBERG_DCHECK(task != nullptr, "Task in a file scan task group cannot be null");
-  }
+  ICEBERG_DCHECK(
+      std::ranges::all_of(tasks_, [](const auto& task) { return task != nullptr; }),
+      "Task in a file scan task group cannot be null");
 }
 
 int64_t FileScanTaskGroup::size_bytes() const {
