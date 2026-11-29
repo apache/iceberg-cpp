@@ -67,8 +67,8 @@ class ICEBERG_EXPORT RollingManifestWriter {
   /// \param file_snapshot_id snapshot ID when the data file was added to the table
   /// \param data_sequence_number a data sequence number of the file (assigned when
   /// the file was added)
-  /// \param file_sequence_number a file sequence number (assigned when the file
-  /// was added)
+  /// \param file_sequence_number original file sequence number, defaulting to the
+  /// assigned value on the file
   /// \return Status indicating success or failure
   /// \note The original data and file sequence numbers, snapshot ID, which were
   /// assigned at commit, must be preserved when adding an existing entry.
@@ -81,8 +81,8 @@ class ICEBERG_EXPORT RollingManifestWriter {
   /// \param file a deleted data file
   /// \param data_sequence_number a data sequence number of the file (assigned when
   /// the file was added)
-  /// \param file_sequence_number a file sequence number (assigned when the file
-  /// was added)
+  /// \param file_sequence_number original file sequence number, defaulting to the
+  /// assigned value on the file
   /// \return Status indicating success or failure
   /// \note The entry's snapshot ID will be this manifest's snapshot ID. However,
   /// the original data and file sequence numbers of the file must be preserved

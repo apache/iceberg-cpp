@@ -555,6 +555,7 @@ TEST_P(TableScanTest, PlanRowLineage) {
   ASSERT_EQ(tasks.size(), 1);
   EXPECT_EQ(tasks[0]->data_file()->first_row_id, 0L);
   EXPECT_EQ(tasks[0]->data_file()->data_sequence_number, kDataSequenceNumber);
+  EXPECT_EQ(tasks[0]->data_file()->file_sequence_number, kFileSequenceNumber);
 }
 
 TEST_P(TableScanTest, PlanFilesWithMultipleManifests) {
@@ -812,6 +813,7 @@ TEST_P(TableScanTest, PlanFilesWithDeleteFiles) {
     ASSERT_EQ(planned_tasks.size(), 2);
     for (const auto& task : planned_tasks) {
       ASSERT_EQ(task->delete_files().size(), 1);
+      EXPECT_EQ(task->delete_files().front()->file_sequence_number, 2);
       if (task->data_file()->file_path == "/path/to/data1.parquet") {
         EXPECT_EQ(task->delete_files().front()->file_path, "/path/to/pos_delete.parquet");
       } else {

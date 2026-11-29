@@ -775,7 +775,10 @@ class ManifestEntryStreamImpl final : public ManifestEntryStream {
           continue;
         }
 
-        ICEBERG_DCHECK(entry.data_file != nullptr, "Data file cannot be null");
+        if (!entry.data_file) [[unlikely]] {
+          return InvalidManifest("Manifest entry has no data file");
+        }
+        entry.data_file->file_sequence_number = entry.file_sequence_number;
         if (evaluator_) {
           ICEBERG_ASSIGN_OR_RAISE(bool partition_match,
                                   evaluator_->Evaluate(entry.data_file->partition));

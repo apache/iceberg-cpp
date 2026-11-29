@@ -31,6 +31,7 @@
 #include "iceberg/constants.h"
 #include "iceberg/file_format.h"
 #include "iceberg/file_reader.h"
+#include "iceberg/inheritable_metadata.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/manifest/manifest_list.h"
 #include "iceberg/manifest/manifest_reader.h"
@@ -266,8 +267,7 @@ class ManifestWriterVersionsTest : public ::testing::Test {
       EXPECT_THAT(
           writer->WriteExistingEntry(
               entry.data_file, entry.snapshot_id.value_or(kSnapshotId),
-              entry.sequence_number.value_or(TableMetadata::kInitialSequenceNumber),
-              entry.file_sequence_number),
+              entry.sequence_number.value_or(TableMetadata::kInitialSequenceNumber)),
           IsOk());
     }
     EXPECT_THAT(writer->Close(), IsOk());
@@ -368,6 +368,7 @@ class ManifestWriterVersionsTest : public ::testing::Test {
     ASSERT_EQ(entry.snapshot_id, kSnapshotId);
     ASSERT_EQ(entry.sequence_number, expected_data_sequence_number);
     ASSERT_EQ(entry.file_sequence_number, expected_file_sequence_number);
+    ASSERT_EQ(entry.data_file->file_sequence_number, expected_file_sequence_number);
     if (entry.status == ManifestStatus::kAdded) {
       CheckDataFile(*entry.data_file, expected_content, expected_first_row_id);
     }
@@ -393,13 +394,12 @@ class ManifestWriterVersionsTest : public ::testing::Test {
                            std::optional<int64_t> expected_first_row_id = std::nullopt) {
     ASSERT_EQ(entry.status, ManifestStatus::kExisting);
     ASSERT_EQ(entry.snapshot_id, kSnapshotId);
-    // TODO(zhjwpku): Check the sequence_number and file_sequence_number of V1 manifest
+    // TODO(zhjwpku): Check the sequence_number of V1 manifest
     if (entry.sequence_number.has_value()) {
       ASSERT_EQ(entry.sequence_number.value(), expected_sequence_number);
     }
-    if (entry.file_sequence_number.has_value()) {
-      ASSERT_EQ(entry.file_sequence_number.value(), expected_sequence_number);
-    }
+    ASSERT_EQ(entry.file_sequence_number, expected_sequence_number);
+    ASSERT_EQ(entry.data_file->file_sequence_number, expected_sequence_number);
     CheckDataFile(*entry.data_file, expected_content, expected_first_row_id);
   }
 
@@ -483,6 +483,33 @@ TEST_F(ManifestWriterVersionsTest, TestV2WriteWithInheritance) {
   CheckEntry(entries[0], kSequenceNumber, kSequenceNumber, DataFile::Content::kData);
 }
 
+TEST_F(ManifestWriterVersionsTest, PreserveFileSequenceNumberWhenWritingFiles) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto writer, ManifestWriter::MakeWriter(
+                       /*format_version=*/2, kSnapshotId, CreateManifestPath(), file_io_,
+                       spec_, schema_));
+  constexpr int64_t kDataSequence = 5;
+  data_file_->file_sequence_number = 7;
+  EXPECT_THAT(writer->WriteExistingEntry(data_file_, kSnapshotId, kDataSequence), IsOk());
+  EXPECT_THAT(writer->WriteDeletedEntry(data_file_, kDataSequence), IsOk());
+  EXPECT_THAT(writer->WriteDeletedEntry(data_file_, kDataSequence, 9), IsOk());
+  EXPECT_THAT(writer->WriteAddedEntry(data_file_, kDataSequence), IsOk());
+
+  data_file_->file_sequence_number = kUnassignedSequenceNumber;
+  EXPECT_THAT(writer->WriteDeletedEntry(data_file_, kDataSequence), IsOk());
+  ASSERT_THAT(writer->Close(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto manifest, writer->ToManifestFile());
+  auto manifests = WriteAndReadManifests({manifest}, 2);
+  ASSERT_EQ(manifests.size(), 1);
+  auto entries = ReadManifest(manifests.front());
+  ASSERT_EQ(entries.size(), 5);
+  EXPECT_EQ(entries[0].file_sequence_number, 7);
+  EXPECT_EQ(entries[1].file_sequence_number, 7);
+  EXPECT_EQ(entries[2].file_sequence_number, 9);
+  EXPECT_EQ(entries[3].file_sequence_number, kSequenceNumber);
+  EXPECT_EQ(entries[4].file_sequence_number, std::nullopt);
+}
+
 TEST_F(ManifestWriterVersionsTest, TestV2PlusWriteDeleteV2) {
   auto manifest = WriteDeleteManifest(/*format_version=*/2, delete_file_);
   CheckManifest(manifest, kInvalidSequenceNumber, kInvalidSequenceNumber);
@@ -491,6 +518,23 @@ TEST_F(ManifestWriterVersionsTest, TestV2PlusWriteDeleteV2) {
   ASSERT_EQ(manifest.content, ManifestContent::kDeletes);
   CheckEntry(entries[0], kSequenceNumber, std::nullopt,
              DataFile::Content::kEqualityDeletes, ManifestStatus::kDeleted);
+}
+
+TEST_F(ManifestWriterVersionsTest, PreserveFileSequenceNumberWhenRewritingByPath) {
+  delete_file_->file_sequence_number = 7;
+  auto source = WriteDeleteManifest(2, delete_file_);
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto reader, ManifestReader::Make(source.manifest_path, source.manifest_length,
+                                        file_io_, schema_, spec_,
+                                        /*inheritable_metadata=*/nullptr));
+  ICEBERG_UNWRAP_OR_FAIL(auto entries, reader->Entries());
+  ASSERT_EQ(entries.size(), 1);
+  ASSERT_EQ(entries.front().file_sequence_number, 7);
+  EXPECT_EQ(entries.front().data_file->file_sequence_number, 7);
+
+  auto rewritten = ReadManifest(WriteDeleteManifest(2, entries.front().data_file));
+  ASSERT_EQ(rewritten.size(), 1);
+  EXPECT_EQ(rewritten.front().file_sequence_number, 7);
 }
 
 TEST_F(ManifestWriterVersionsTest, TestV2ManifestListRewriteWithInheritance) {
