@@ -55,6 +55,7 @@ class ICEBERG_EXPORT CherryPickOperation : public MergingSnapshotUpdate {
   CherryPickOperation& Cherrypick(int64_t snapshot_id);
 
  protected:
+  using MergingSnapshotUpdate::Apply;
   Result<ApplyResult> Apply() override;
 
   std::string operation() override;

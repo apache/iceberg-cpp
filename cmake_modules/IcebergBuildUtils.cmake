@@ -184,6 +184,10 @@ function(add_iceberg_lib LIB_NAME)
 
     if(MSVC_TOOLCHAIN)
       target_compile_options(${LIB_NAME}_shared PRIVATE /bigobj)
+    else()
+      target_compile_options(${LIB_NAME}_shared
+                             PRIVATE "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-Wall>"
+      )
     endif()
 
     install(TARGETS ${LIB_NAME}_shared
@@ -254,6 +258,10 @@ function(add_iceberg_lib LIB_NAME)
 
     if(MSVC_TOOLCHAIN)
       target_compile_options(${LIB_NAME}_static PRIVATE /bigobj)
+    else()
+      target_compile_options(${LIB_NAME}_static
+                             PRIVATE "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-Wall>"
+      )
     endif()
 
     install(TARGETS ${LIB_NAME}_static
