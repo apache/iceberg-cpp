@@ -28,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -63,6 +64,7 @@ namespace {
 using internal::OpenParallelScan;
 using internal::ParallelScanMetrics;
 using internal::ParallelScanMetricsSnapshot;
+using internal::ParallelScanTestHooks;
 using ::testing::ElementsAreArray;
 using ::testing::HasSubstr;
 using ::testing::UnorderedElementsAreArray;
@@ -72,6 +74,7 @@ constexpr int32_t kNameFieldId = 2;
 
 // Counts the root arrays created by fake readers that have not been released yet.
 std::atomic<int64_t> g_live_arrays{0};
+std::atomic<int64_t> g_released_arrays{0};
 
 struct TrackedArray {
   ArrowArray inner;
@@ -83,6 +86,7 @@ void ReleaseTracked(ArrowArray* array) {
   delete tracked;
   array->release = nullptr;
   g_live_arrays.fetch_sub(1);
+  g_released_arrays.fetch_add(1);
 }
 
 // Moves `array` behind a release callback that updates g_live_arrays.
@@ -422,6 +426,7 @@ class ParallelScanReaderTest : public ::testing::Test {
   void SetUp() override {
     FakeFiles::Get().Clear();
     g_live_arrays.store(0);
+    g_released_arrays.store(0);
     table_schema_ = std::make_shared<Schema>(std::vector<SchemaField>{
         SchemaField::MakeRequired(kIdFieldId, "id", int32()),
         SchemaField::MakeOptional(kNameFieldId, "name", string())});
@@ -470,13 +475,15 @@ class ParallelScanReaderTest : public ::testing::Test {
     return options;
   }
 
-  Result<OwnedStream> Open(std::vector<std::shared_ptr<FileScanTaskGroup>> groups,
-                           ParallelScanReader::Options options,
-                           std::shared_ptr<ParallelScanMetrics> metrics = nullptr) {
+  Result<OwnedStream> Open(
+      std::vector<std::shared_ptr<FileScanTaskGroup>> groups,
+      ParallelScanReader::Options options,
+      std::shared_ptr<ParallelScanMetrics> metrics = nullptr,
+      std::shared_ptr<const ParallelScanTestHooks> test_hooks = nullptr) {
     ICEBERG_ASSIGN_OR_RAISE(
         auto stream,
         OpenParallelScan(std::make_unique<FakeGroupStream>(std::move(groups)),
-                         std::move(options), std::move(metrics)));
+                         std::move(options), std::move(metrics), std::move(test_hooks)));
     return OwnedStream(stream);
   }
 
@@ -689,6 +696,59 @@ TEST_F(ParallelScanReaderTest, SizingErrorReleasesBatch) {
   EXPECT_THAT(result.error_message, HasSubstr("Failed to size a batch"));
   owned.Release();
   EXPECT_EQ(g_live_arrays.load(), 0);
+}
+
+TEST_F(ParallelScanReaderTest, SizingExceptionReleasesGuardedAndQueuedBatches) {
+  test::InlineExecutor executor;
+  auto options = MakeOptions(1, 2, 1 << 20);
+  options.executor = &executor;
+  auto metrics = std::make_shared<ParallelScanMetrics>();
+  auto hooks = std::make_shared<ParallelScanTestHooks>();
+  int sizing_calls = 0;
+  hooks->before_sizing = [&] {
+    if (++sizing_calls == 2) {
+      throw std::runtime_error("injected sizing exception");
+    }
+  };
+  ICEBERG_UNWRAP_OR_FAIL(auto owned, Open(ManyFiles(1, 2), options, metrics, hooks));
+  auto result = ReadAll(owned.stream);
+  EXPECT_EQ(result.error_code, EIO);
+  EXPECT_THAT(result.error_message, HasSubstr("injected sizing exception"));
+  EXPECT_EQ(sizing_calls, 2);
+  EXPECT_EQ(metrics->Snapshot().batches_admitted, 1);
+  EXPECT_EQ(g_released_arrays.load(), 2);
+  EXPECT_EQ(g_live_arrays.load(), 0);
+  // The error is sticky, and releasing the stream must not release a batch twice.
+  ArrowArray batch{};
+  EXPECT_EQ(owned.stream.get_next(&owned.stream, &batch), EIO);
+  owned.Release();
+  EXPECT_EQ(g_released_arrays.load(), 2);
+}
+
+TEST_F(ParallelScanReaderTest, EnqueueExceptionReleasesPendingAndQueuedBatches) {
+  test::InlineExecutor executor;
+  auto options = MakeOptions(1, 2, 1 << 20);
+  options.executor = &executor;
+  auto metrics = std::make_shared<ParallelScanMetrics>();
+  auto hooks = std::make_shared<ParallelScanTestHooks>();
+  int enqueue_calls = 0;
+  hooks->before_enqueue = [&] {
+    if (++enqueue_calls == 2) {
+      throw std::bad_alloc();
+    }
+  };
+  ICEBERG_UNWRAP_OR_FAIL(auto owned, Open(ManyFiles(1, 2), options, metrics, hooks));
+  auto result = ReadAll(owned.stream);
+  EXPECT_EQ(result.error_code, EIO);
+  EXPECT_THAT(result.error_message, HasSubstr("Parallel scan worker failed"));
+  EXPECT_EQ(enqueue_calls, 2);
+  EXPECT_EQ(metrics->Snapshot().batches_admitted, 1);
+  EXPECT_EQ(g_released_arrays.load(), 2);
+  EXPECT_EQ(g_live_arrays.load(), 0);
+  ArrowArray batch{};
+  EXPECT_EQ(owned.stream.get_next(&owned.stream, &batch), EIO);
+  owned.Release();
+  EXPECT_EQ(g_released_arrays.load(), 2);
 }
 
 TEST_F(ParallelScanReaderTest, ZeroGroupsEndsImmediately) {

@@ -24,6 +24,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 
@@ -77,11 +78,21 @@ class ICEBERG_DATA_EXPORT ParallelScanMetrics {
   ParallelScanMetricsSnapshot snapshot_;
 };
 
+/// \brief Per-scan exception injection for ownership tests. Not a stable API.
+struct ParallelScanTestHooks {
+  /// Called while the newly read batch is guarded, immediately before sizing.
+  std::function<void()> before_sizing;
+  /// Called immediately before queue insertion, while the worker owns the batch.
+  /// Runs under the queue mutex and must not reenter the scan.
+  std::function<void()> before_enqueue;
+};
+
 /// \brief Same as ParallelScanReader::Open(), also returning live metrics.
 ///
 /// `metrics` may be retained after the stream is released.
 ICEBERG_DATA_EXPORT Result<ArrowArrayStream> OpenParallelScan(
     FileScanTaskGroupStreamPtr groups, ParallelScanReader::Options options,
-    std::shared_ptr<ParallelScanMetrics> metrics);
+    std::shared_ptr<ParallelScanMetrics> metrics,
+    std::shared_ptr<const ParallelScanTestHooks> test_hooks = nullptr);
 
 }  // namespace iceberg::internal

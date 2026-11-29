@@ -19,6 +19,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <vector>
@@ -195,6 +196,74 @@ TEST(ArrowBatchSizerTest, StringViewChargesVariadicBuffers) {
   ASSERT_EQ(variadic_buffers, 1);
   // Two 16-byte views, one 40-byte variadic buffer, and one 8-byte size entry.
   EXPECT_THAT(Measure(batch), HasValue(::testing::Eq(32 + 40 + 8)));
+}
+
+TEST(ArrowBatchSizerTest, BinaryViewsChargeEveryVariadicBufferIncludingWhenSliced) {
+  for (auto type : {NANOARROW_TYPE_STRING_VIEW, NANOARROW_TYPE_BINARY_VIEW}) {
+    SCOPED_TRACE(ArrowTypeString(type));
+    OwnedBatch batch;
+    ASSERT_EQ(ArrowSchemaInitFromType(&batch.schema, type), NANOARROW_OK);
+    const std::string first(40, 'x');
+    const std::string second(61, 'y');
+    std::array<ArrowBinaryView, 2> views{};
+    views[0].ref.size = static_cast<int32_t>(first.size());
+    std::memcpy(views[0].ref.prefix, first.data(), sizeof(views[0].ref.prefix));
+    views[0].ref.buffer_index = 0;
+    views[1].ref.size = static_cast<int32_t>(second.size());
+    std::memcpy(views[1].ref.prefix, second.data(), sizeof(views[1].ref.prefix));
+    views[1].ref.buffer_index = 1;
+    std::array<int64_t, 2> sizes{static_cast<int64_t>(first.size()),
+                                 static_cast<int64_t>(second.size())};
+    std::array<const void*, 5> buffers{nullptr, views.data(), first.data(), second.data(),
+                                       sizes.data()};
+    batch.array.length = 2;
+    batch.array.n_buffers = static_cast<int64_t>(buffers.size());
+    batch.array.buffers = buffers.data();
+    batch.array.release = ReleaseNothing;
+    // Two 16-byte views, both data buffers, and two 8-byte size entries.
+    EXPECT_THAT(Measure(batch), HasValue(::testing::Eq(32 + 40 + 61 + 16)));
+    // Slicing retains both variadic buffers and the views' prefix.
+    batch.array.offset = 1;
+    batch.array.length = 1;
+    EXPECT_THAT(Measure(batch), HasValue(::testing::Eq(32 + 40 + 61 + 16)));
+  }
+}
+
+TEST(ArrowBatchSizerTest, InlineBinaryViewsNeedNoVariadicBuffers) {
+  for (auto type : {NANOARROW_TYPE_STRING_VIEW, NANOARROW_TYPE_BINARY_VIEW}) {
+    SCOPED_TRACE(ArrowTypeString(type));
+    OwnedBatch batch;
+    ASSERT_EQ(ArrowSchemaInitFromType(&batch.schema, type), NANOARROW_OK);
+    ArrowBinaryView view{};
+    view.inlined.size = 5;
+    std::memcpy(view.inlined.data, "short", 5);
+    std::array<const void*, 3> buffers{nullptr, &view, nullptr};
+    batch.array.length = 1;
+    batch.array.n_buffers = static_cast<int64_t>(buffers.size());
+    batch.array.buffers = buffers.data();
+    batch.array.release = ReleaseNothing;
+    // One inline view, with no validity, variadic data, or size buffer bytes.
+    EXPECT_THAT(Measure(batch), HasValue(::testing::Eq(16)));
+  }
+}
+
+TEST(ArrowBatchSizerTest, RejectsVariadicBufferSumOverflow) {
+  for (auto type : {NANOARROW_TYPE_STRING_VIEW, NANOARROW_TYPE_BINARY_VIEW}) {
+    SCOPED_TRACE(ArrowTypeString(type));
+    OwnedBatch batch;
+    ASSERT_EQ(ArrowSchemaInitFromType(&batch.schema, type), NANOARROW_OK);
+    // An empty array never reads the data buffers. Each declared size fits alone,
+    // but adding them must fail rather than wrapping the queue's byte charge.
+    const uint8_t unused = 0;
+    std::array<int64_t, 2> sizes{std::numeric_limits<int64_t>::max(), 1};
+    std::array<const void*, 5> buffers{nullptr, nullptr, &unused, &unused, sizes.data()};
+    batch.array.n_buffers = static_cast<int64_t>(buffers.size());
+    batch.array.buffers = buffers.data();
+    batch.array.release = ReleaseNothing;
+    auto result = Measure(batch);
+    EXPECT_THAT(result, IsError(ErrorKind::kInvalidArrowData));
+    EXPECT_THAT(result, HasErrorMessage("buffer sizes overflow"));
+  }
 }
 
 TEST(ArrowBatchSizerTest, ListViewIsUnsupported) {

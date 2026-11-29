@@ -173,7 +173,8 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
  public:
   ParallelScan(FileScanTaskGroupStreamPtr groups, ArrowSchema output_schema,
                const ParallelScanReader::Options& options,
-               std::shared_ptr<ParallelScanMetrics> metrics)
+               std::shared_ptr<ParallelScanMetrics> metrics,
+               std::shared_ptr<const ParallelScanTestHooks> test_hooks)
       : groups_(std::move(groups)),
         output_schema_(output_schema),
         executor_(*options.executor),
@@ -181,7 +182,8 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
         case_sensitive_(options.reader_options.case_sensitive),
         max_queued_batches_(options.max_queued_batches),
         max_queued_bytes_(options.max_queued_bytes),
-        metrics_(std::move(metrics)) {}
+        metrics_(std::move(metrics)),
+        test_hooks_(std::move(test_hooks)) {}
 
   ~ParallelScan() {
     Shutdown();
@@ -420,6 +422,9 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
           ++worker.task_index;
           continue;
         }
+        if (test_hooks_ != nullptr && test_hooks_->before_sizing) {
+          test_hooks_->before_sizing();
+        }
         auto charge = worker.sizer->Measure(batch);
         if (!charge.has_value()) {
           return unexpected(
@@ -553,6 +558,9 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
       worker.state = WorkerState::kWaitingAdmission;
       return false;
     }
+    if (test_hooks_ != nullptr && test_hooks_->before_enqueue) {
+      test_hooks_->before_enqueue();
+    }
     queue_.push_back(QueuedBatch{.array = worker.pending, .charge = worker.charge});
     worker.pending.release = nullptr;
     held_bytes_ -= worker.charge;
@@ -635,6 +643,7 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
   const int64_t max_queued_batches_;
   const int64_t max_queued_bytes_;
   std::shared_ptr<ParallelScanMetrics> metrics_;
+  std::shared_ptr<const ParallelScanTestHooks> test_hooks_;
   std::vector<std::unique_ptr<Worker>> workers_;
 
   std::mutex mutex_;
@@ -675,9 +684,10 @@ class ParallelScanSource {
 
 }  // namespace
 
-Result<ArrowArrayStream> OpenParallelScan(FileScanTaskGroupStreamPtr groups,
-                                          ParallelScanReader::Options options,
-                                          std::shared_ptr<ParallelScanMetrics> metrics) {
+Result<ArrowArrayStream> OpenParallelScan(
+    FileScanTaskGroupStreamPtr groups, ParallelScanReader::Options options,
+    std::shared_ptr<ParallelScanMetrics> metrics,
+    std::shared_ptr<const ParallelScanTestHooks> test_hooks) {
   ICEBERG_PRECHECK(groups != nullptr, "Task group stream must not be null");
   ICEBERG_PRECHECK(options.worker_count > 0, "Worker count must be positive: {}",
                    options.worker_count);
@@ -701,7 +711,7 @@ Result<ArrowArrayStream> OpenParallelScan(FileScanTaskGroupStreamPtr groups,
                     properties.Get(ReaderProperties::kArrowUseLargeList)));
 
   auto scan = std::make_shared<ParallelScan>(std::move(groups), output_schema, options,
-                                             std::move(metrics));
+                                             std::move(metrics), std::move(test_hooks));
   schema_guard.Release();
   if (auto status = scan->Start(options.reader_options, options.worker_count);
       !status.has_value()) {
