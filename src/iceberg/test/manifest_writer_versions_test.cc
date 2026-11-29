@@ -489,7 +489,14 @@ TEST_F(ManifestWriterVersionsTest, PreserveFileSequenceNumberWhenWritingFiles) {
                        /*format_version=*/2, kSnapshotId, CreateManifestPath(), file_io_,
                        spec_, schema_));
   constexpr int64_t kDataSequence = 5;
-  data_file_->file_sequence_number = 7;
+  BaseInheritableMetadata metadata(spec_->spec_id(), kSnapshotId, /*sequence_number=*/7,
+                                   "source.avro");
+  ManifestEntry source{.status = ManifestStatus::kAdded,
+                       .sequence_number = kDataSequence,
+                       .data_file = data_file_};
+  data_file_->file_sequence_number = 3;
+  ASSERT_THAT(metadata.Apply(source), IsOk());
+  EXPECT_EQ(source.file_sequence_number, 7);
   EXPECT_THAT(writer->WriteExistingEntry(data_file_, kSnapshotId, kDataSequence), IsOk());
   EXPECT_THAT(writer->WriteDeletedEntry(data_file_, kDataSequence), IsOk());
   EXPECT_THAT(writer->WriteDeletedEntry(data_file_, kDataSequence, 9), IsOk());

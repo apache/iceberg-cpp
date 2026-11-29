@@ -65,6 +65,7 @@ Status BaseInheritableMetadata::Apply(ManifestEntry& entry) {
   if (entry.data_file) {
     entry.data_file->partition_spec_id = spec_id_;
     entry.data_file->data_sequence_number = entry.sequence_number;
+    entry.data_file->file_sequence_number = entry.file_sequence_number;
     // TODO(gangwu): Propagate manifest_location when C++ adds a consumer for it.
   } else {
     return InvalidManifest("Manifest entry has no data file");

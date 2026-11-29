@@ -778,6 +778,7 @@ class ManifestEntryStreamImpl final : public ManifestEntryStream {
         if (!entry.data_file) [[unlikely]] {
           return InvalidManifest("Manifest entry has no data file");
         }
+        // Path-based reads can use empty or copy metadata that only acts on the entry.
         entry.data_file->file_sequence_number = entry.file_sequence_number;
         if (evaluator_) {
           ICEBERG_ASSIGN_OR_RAISE(bool partition_match,
