@@ -19,7 +19,10 @@
 
 #include "iceberg/puffin/puffin_format.h"
 
+#include <zstd.h>
+
 #include <cstddef>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -56,8 +59,25 @@ Result<std::vector<std::byte>> Compress(PuffinCompressionCodec codec,
       return std::vector<std::byte>(input.begin(), input.end());
     case PuffinCompressionCodec::kLz4:
       return NotSupported("LZ4 compression is not yet supported");
-    case PuffinCompressionCodec::kZstd:
-      return NotSupported("Zstd compression is not yet supported");
+    case PuffinCompressionCodec::kZstd: {
+      const size_t input_size = input.size();
+      if (input_size > std::numeric_limits<int32_t>::max()) {
+        // Matches Java, which rejects content sizes beyond the int range.
+        return CompressError("Input size {} is too large to compress", input_size);
+      }
+
+      const size_t max_compressed_size = ZSTD_compressBound(input_size);
+      std::vector<std::byte> output(max_compressed_size);
+      // Match Java's default compression level, which is 3.
+      const size_t compressed_size = ZSTD_compress(
+          output.data(), output.size(), input.data(), input.size(), ZSTD_CLEVEL_DEFAULT);
+      if (ZSTD_isError(compressed_size)) {
+        return CompressError("Failed to compress data: {}",
+                             ZSTD_getErrorName(compressed_size));
+      }
+      output.resize(compressed_size);
+      return output;
+    }
   }
   std::unreachable();
 }
@@ -69,8 +89,32 @@ Result<std::vector<std::byte>> Decompress(PuffinCompressionCodec codec,
       return std::vector<std::byte>(input.begin(), input.end());
     case PuffinCompressionCodec::kLz4:
       return NotSupported("LZ4 decompression is not yet supported");
-    case PuffinCompressionCodec::kZstd:
-      return NotSupported("Zstd decompression is not yet supported");
+    case PuffinCompressionCodec::kZstd: {
+      const uint64_t frame_size = ZSTD_getFrameContentSize(input.data(), input.size());
+      if (frame_size == ZSTD_CONTENTSIZE_ERROR) {
+        return DecompressError("Content size of the compressed data is invalid");
+      }
+      if (frame_size == ZSTD_CONTENTSIZE_UNKNOWN) {
+        return DecompressError("Content size of the compressed data is unknown");
+      }
+      if (frame_size > std::numeric_limits<int32_t>::max()) {
+        // Matches Java, which rejects content sizes beyond the int range.
+        return DecompressError("Content size of the compressed data is too large");
+      }
+
+      std::vector<std::byte> output(frame_size);
+      const size_t decompressed_size =
+          ZSTD_decompress(output.data(), output.size(), input.data(), input.size());
+      if (ZSTD_isError(decompressed_size)) {
+        return DecompressError("Failed to decompress data: {}",
+                               ZSTD_getErrorName(decompressed_size));
+      }
+      if (decompressed_size != frame_size) {
+        return DecompressError("Decompressed size {} does not match the expected size {}",
+                               decompressed_size, frame_size);
+      }
+      return output;
+    }
   }
   std::unreachable();
 }

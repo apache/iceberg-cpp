@@ -902,16 +902,86 @@ endfunction()
 
 # ----------------------------------------------------------------------
 # Zstd
+#
 
 function(resolve_zstd_dependency)
-  find_package(zstd CONFIG)
-  if(zstd_FOUND)
+  prepare_fetchcontent()
+
+  set(ZSTD_BUILD_PROGRAMS OFF)
+  set(ZSTD_BUILD_TESTS OFF)
+  set(ZSTD_BUILD_SHARED OFF)
+  set(ZSTD_BUILD_STATIC ON)
+  set(ZSTD_MULTITHREAD_SUPPORT OFF)
+
+  set(ICEBERG_ZSTD_BUILD_VERSION "1.5.7")
+  set(ICEBERG_ZSTD_BUILD_SHA256_CHECKSUM
+      "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3")
+
+  if(DEFINED ENV{ICEBERG_ZSTD_URL})
+    set(ZSTD_URL "$ENV{ICEBERG_ZSTD_URL}")
+  else()
+    set(ZSTD_URL
+        "https://github.com/facebook/zstd/releases/download/v${ICEBERG_ZSTD_BUILD_VERSION}/zstd-${ICEBERG_ZSTD_BUILD_VERSION}.tar.gz"
+    )
+  endif()
+
+  fetchcontent_declare(zstd
+                       ${FC_DECLARE_COMMON_OPTIONS}
+                       URL ${ZSTD_URL}
+                       URL_HASH "SHA256=${ICEBERG_ZSTD_BUILD_SHA256_CHECKSUM}"
+                       SOURCE_SUBDIR
+                       build/cmake
+                       FIND_PACKAGE_ARGS
+                       NAMES
+                       zstd
+                       CONFIG)
+  fetchcontent_makeavailable(zstd)
+
+  if(zstd_SOURCE_DIR)
+    set(ZSTD_VENDORED TRUE)
+    set_target_properties(libzstd_static PROPERTIES OUTPUT_NAME "iceberg_vendored_zstd"
+                                                    POSITION_INDEPENDENT_CODE ON)
+    install(TARGETS libzstd_static
+            EXPORT iceberg_targets
+            RUNTIME DESTINATION "${ICEBERG_INSTALL_BINDIR}"
+            ARCHIVE DESTINATION "${ICEBERG_INSTALL_LIBDIR}"
+            LIBRARY DESTINATION "${ICEBERG_INSTALL_LIBDIR}")
+    set(ICEBERG_ZSTD_STATIC_TARGET libzstd_static)
+    set(ICEBERG_ZSTD_SHARED_TARGET libzstd_static)
+  else()
+    set(ZSTD_VENDORED FALSE)
     list(APPEND ICEBERG_SYSTEM_DEPENDENCIES zstd)
     message(STATUS "Found zstd, version: ${zstd_VERSION}")
-    set(ICEBERG_SYSTEM_DEPENDENCIES
-        ${ICEBERG_SYSTEM_DEPENDENCIES}
-        PARENT_SCOPE)
+    # zstd exports libzstd_static and libzstd_shared; vcpkg may only provide the
+    # unified zstd::libzstd target.
+    if(TARGET zstd::libzstd_static)
+      set(ICEBERG_ZSTD_STATIC_TARGET zstd::libzstd_static)
+    elseif(TARGET zstd::libzstd_shared)
+      set(ICEBERG_ZSTD_STATIC_TARGET zstd::libzstd_shared)
+    else()
+      set(ICEBERG_ZSTD_STATIC_TARGET zstd::libzstd)
+    endif()
+    if(TARGET zstd::libzstd_shared)
+      set(ICEBERG_ZSTD_SHARED_TARGET zstd::libzstd_shared)
+    elseif(TARGET zstd::libzstd_static)
+      set(ICEBERG_ZSTD_SHARED_TARGET zstd::libzstd_static)
+    else()
+      set(ICEBERG_ZSTD_SHARED_TARGET zstd::libzstd)
+    endif()
   endif()
+
+  set(ICEBERG_SYSTEM_DEPENDENCIES
+      ${ICEBERG_SYSTEM_DEPENDENCIES}
+      PARENT_SCOPE)
+  set(ZSTD_VENDORED
+      ${ZSTD_VENDORED}
+      PARENT_SCOPE)
+  set(ICEBERG_ZSTD_STATIC_TARGET
+      ${ICEBERG_ZSTD_STATIC_TARGET}
+      PARENT_SCOPE)
+  set(ICEBERG_ZSTD_SHARED_TARGET
+      ${ICEBERG_ZSTD_SHARED_TARGET}
+      PARENT_SCOPE)
 endfunction()
 
 # ----------------------------------------------------------------------
@@ -992,8 +1062,9 @@ if(ICEBERG_BUILD_BUNDLE)
     resolve_aws_sdk_dependency()
   endif()
   resolve_avro_dependency()
-  resolve_zstd_dependency()
 endif()
+
+resolve_zstd_dependency()
 
 if(ICEBERG_BUILD_REST)
   resolve_cpr_dependency()
