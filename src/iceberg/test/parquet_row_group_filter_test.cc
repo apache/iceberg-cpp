@@ -1041,11 +1041,9 @@ TEST_F(ParquetDictionaryFilterTest, ComparisonsAndBooleanExpressions) {
                     {false, true, false});
   CheckDictionaries(Expressions::Or(equal, Expressions::AlwaysTrue()),
                     {true, true, true});
-  // Negating a bound range adds an IS_NULL branch (a required leaf can have
-  // an optional ancestor), which dictionary filtering leaves to statistics.
   CheckDictionaries(
       Expressions::Not(Expressions::GreaterThanOrEqual("key", Literal::Int(5))),
-      {true, true, true});
+      {true, false, true});
   CheckDictionaries(Expressions::Not(Expressions::NotEqual("key", Literal::Int(5))),
                     {false, true, false});
   Check(
@@ -1065,7 +1063,7 @@ TEST_F(ParquetDictionaryFilterTest, SetsNegativePredicatesAndNulls) {
                     {true, true, false});
   CheckDictionaries(Expressions::NotIn("key", {Literal::Int(5), Literal::Int(7)}),
                     {false, true, true});
-  CheckDictionaries(Expressions::IsNull("key"), {true, true, true});
+  CheckDictionaries(Expressions::IsNull("key"), {false, true, false});
   CheckDictionaries(Expressions::NotNull("key"), {true, true, true});
   ASSERT_THAT(Write(false, "[[5,0],[5,1],[5,2],[5,3]]"), IsOk());
   CheckDictionaries(Expressions::NotEqual("key", Literal::Int(5)), {true, true});
@@ -1337,7 +1335,7 @@ TEST_F(ParquetDictionaryFilterTest, MissingColumnWithDefaultRetainsGroups) {
 
 TEST_F(ParquetDictionaryFilterTest, RequiredLeafWithNullableParent) {
   SetKeyType(std::make_shared<StructType>(
-      std::vector<SchemaField>{SchemaField::MakeRequired(3, "nested", int32())}));
+      std::vector<SchemaField>{SchemaField::MakeRequired(3, "nested", float64())}));
   ASSERT_THAT(Write(true, "[[null,0],[null,1],[[10],2],[[11],3],[null,4],[null,5]]"),
               IsOk());
   auto is_null = Expressions::IsNull("key.nested");
@@ -1346,8 +1344,11 @@ TEST_F(ParquetDictionaryFilterTest, RequiredLeafWithNullableParent) {
   Check(Options(not_null), {2, 3});
   Check(Options(Expressions::Not(is_null)), {2, 3});
   Check(Options(Expressions::Not(not_null)), {0, 1, 4, 5});
-  Check(Options(Expressions::Not(Expressions::LessThan("key.nested", Literal::Int(100)))),
-        {0, 1, 4, 5});
+  // The footer filter skips floating-point bounds. The dictionary must rule out
+  // the non-null group, while the null parents keep the other groups.
+  auto negated_range =
+      Expressions::Not(Expressions::LessThan("key.nested", Literal::Double(100)));
+  Check(Options(negated_range), {0, 1, 4, 5});
 }
 
 TEST_F(ParquetDictionaryFilterTest, NestedPrimitiveStatistics) {

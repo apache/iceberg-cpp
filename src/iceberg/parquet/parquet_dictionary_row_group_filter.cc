@@ -128,78 +128,114 @@ class DictionaryVisitor : public BoundVisitor<bool> {
 
   Result<bool> AlwaysTrue() override { return kRowsMightMatch; }
   Result<bool> AlwaysFalse() override { return kRowsCannotMatch; }
-  // Make rewrites NOT. Negating an inclusive result would be unsafe.
+  // Make rewrites NOT before pruning. If a NOT remains, keep the group:
+  // some rows may match the child while others fail it.
   Result<bool> Not(bool) override { return kRowsMightMatch; }
   Result<bool> And(bool left, bool right) override { return left && right; }
   Result<bool> Or(bool left, bool right) override { return left || right; }
-  // Dictionaries contain only non-null values. A rewritten NOT(range) includes
-  // IS_NULL, which stays inclusive here; footer statistics may rule it out.
-  Result<bool> IsNull(const std::shared_ptr<Bound>&) override { return kRowsMightMatch; }
+  Result<bool> IsNull(const std::shared_ptr<Bound>& expr) override {
+    auto index = FindColumn(dynamic_cast<const BoundReference*>(expr.get()));
+    if (!index) {
+      return kRowsMightMatch;
+    }
+    // NOT(x < v) becomes IS_NULL(x) OR x >= v. A zero null count lets
+    // the range check use the dictionary.
+    const auto column = GetColumnChunk(*index);
+    return !column || MayContainNull(*column);
+  }
+
   Result<bool> NotNull(const std::shared_ptr<Bound>&) override { return kRowsMightMatch; }
 
   Result<bool> IsNaN(const std::shared_ptr<Bound>& expr) override {
-    return AnyMatch(expr, [](const Literal& value) { return value.IsNaN(); });
+    return AnyMatch(
+        expr, [](const Literal& value) { return value.IsNaN(); },
+        /*nulls_match=*/false);
   }
   Result<bool> NotNaN(const std::shared_ptr<Bound>& expr) override {
-    return AnyMatch(expr, [](const Literal& value) { return !value.IsNaN(); }, true);
+    return AnyMatch(
+        expr, [](const Literal& value) { return !value.IsNaN(); },
+        /*nulls_match=*/true);
   }
 
   Result<bool> Lt(const std::shared_ptr<Bound>& expr, const Literal& value) override {
-    return AnyMatch(expr, [&](const Literal& item) {
-      return (item <=> value) == std::partial_ordering::unordered || item < value;
-    });
+    return AnyMatch(
+        expr,
+        [&](const Literal& item) {
+          const auto order = item <=> value;
+          return order == std::partial_ordering::unordered || order < 0;
+        },
+        /*nulls_match=*/false);
   }
 
   Result<bool> LtEq(const std::shared_ptr<Bound>& expr, const Literal& value) override {
-    return AnyMatch(expr, [&](const Literal& item) {
-      return (item <=> value) == std::partial_ordering::unordered || item <= value;
-    });
+    return AnyMatch(
+        expr,
+        [&](const Literal& item) {
+          const auto order = item <=> value;
+          return order == std::partial_ordering::unordered || order <= 0;
+        },
+        /*nulls_match=*/false);
   }
 
   Result<bool> Gt(const std::shared_ptr<Bound>& expr, const Literal& value) override {
-    return AnyMatch(expr, [&](const Literal& item) {
-      return (item <=> value) == std::partial_ordering::unordered || item > value;
-    });
+    return AnyMatch(
+        expr,
+        [&](const Literal& item) {
+          const auto order = item <=> value;
+          return order == std::partial_ordering::unordered || order > 0;
+        },
+        /*nulls_match=*/false);
   }
 
   Result<bool> GtEq(const std::shared_ptr<Bound>& expr, const Literal& value) override {
-    return AnyMatch(expr, [&](const Literal& item) {
-      return (item <=> value) == std::partial_ordering::unordered || item >= value;
-    });
+    return AnyMatch(
+        expr,
+        [&](const Literal& item) {
+          const auto order = item <=> value;
+          return order == std::partial_ordering::unordered || order >= 0;
+        },
+        /*nulls_match=*/false);
   }
 
   Result<bool> Eq(const std::shared_ptr<Bound>& expr, const Literal& value) override {
-    return AnyMatch(expr, [&](const Literal& item) {
-      return (item <=> value) == std::partial_ordering::unordered || item == value;
-    });
+    return AnyMatch(
+        expr,
+        [&](const Literal& item) {
+          const auto order = item <=> value;
+          return order == std::partial_ordering::unordered || order == 0;
+        },
+        /*nulls_match=*/false);
   }
 
   Result<bool> NotEq(const std::shared_ptr<Bound>& expr, const Literal& value) override {
     return AnyMatch(
-        expr,
-        [&](const Literal& item) {
-          return (item <=> value) == std::partial_ordering::unordered || item != value;
-        },
-        true);
+        expr, [&](const Literal& item) { return item != value; },
+        /*nulls_match=*/true);
   }
 
   Result<bool> In(const std::shared_ptr<Bound>& expr,
                   const BoundSetPredicate::LiteralSet& values) override {
-    return AnyMatch(expr, [&](const Literal& item) { return values.contains(item); });
+    return AnyMatch(
+        expr, [&](const Literal& item) { return values.contains(item); },
+        /*nulls_match=*/false);
   }
 
   Result<bool> NotIn(const std::shared_ptr<Bound>& expr,
                      const BoundSetPredicate::LiteralSet& values) override {
     return AnyMatch(
-        expr, [&](const Literal& item) { return !values.contains(item); }, true);
+        expr, [&](const Literal& item) { return !values.contains(item); },
+        /*nulls_match=*/true);
   }
 
   Result<bool> StartsWith(const std::shared_ptr<Bound>& expr,
                           const Literal& value) override {
-    return AnyMatch(expr, [&](const Literal& item) {
-      return std::get<std::string>(item.value())
-          .starts_with(std::get<std::string>(value.value()));
-    });
+    return AnyMatch(
+        expr,
+        [&](const Literal& item) {
+          return std::get<std::string>(item.value())
+              .starts_with(std::get<std::string>(value.value()));
+        },
+        /*nulls_match=*/false);
   }
 
   Result<bool> NotStartsWith(const std::shared_ptr<Bound>& expr,
@@ -210,14 +246,14 @@ class DictionaryVisitor : public BoundVisitor<bool> {
           return !std::get<std::string>(item.value())
                       .starts_with(std::get<std::string>(value.value()));
         },
-        true);
+        /*nulls_match=*/true);
   }
 
  private:
   template <typename Predicate>
   Result<bool> AnyMatch(const std::shared_ptr<Bound>& expr, Predicate predicate,
-                        bool nulls_match = false) {
-    auto ref = std::dynamic_pointer_cast<BoundReference>(expr);
+                        bool nulls_match) {
+    const auto* ref = dynamic_cast<const BoundReference*>(expr.get());
     ICEBERG_ASSIGN_OR_RAISE(auto dictionary, GetDictionary(ref, nulls_match));
     if (!dictionary) {
       return kRowsMightMatch;
@@ -235,35 +271,57 @@ class DictionaryVisitor : public BoundVisitor<bool> {
     }
   }
 
-  Result<const std::vector<Literal>*> GetDictionary(
-      const std::shared_ptr<BoundReference>& ref, bool nulls_match) {
+  std::optional<int> FindColumn(const BoundReference* ref) const {
     if (!ref || !ref->type()->is_primitive() ||
         ref->type()->type_id() == TypeId::kUnknown ||
         MetadataColumns::IsMetadataColumn(ref->field_id())) {
-      return nullptr;
+      return std::nullopt;
     }
     auto index = columns_.find(ref->field_id());
     if (index == columns_.end()) {
       // Missing fields may have initial defaults.
-      return nullptr;
+      return std::nullopt;
     }
     auto field = manifest_.column_index_to_field.find(index->second);
     if (field == manifest_.column_index_to_field.end() ||
+        manifest_.descr->Column(index->second)->max_repetition_level() > 0 ||
         !ValidateParquetTypeCompatibility(*ref->type(), *field->second)) {
+      return std::nullopt;
+    }
+    return index->second;
+  }
+
+  std::unique_ptr<::parquet::ColumnChunkMetaData> GetColumnChunk(int index) const {
+    if (index < 0 || index >= row_group_.num_columns()) {
       return nullptr;
     }
-    const auto column = row_group_.ColumnChunk(index->second);
-    if (nulls_match && MayContainNull(*column)) {
-      // A matching null keeps this group without consulting its dictionary.
+    try {
+      return row_group_.ColumnChunk(index);
+    } catch (const ::parquet::ParquetException&) {
+      // Arrow can require a column key while constructing metadata. Pruning
+      // must allow plaintext projections to proceed when that key is unavailable.
+      return nullptr;
+    }
+  }
+
+  Result<const std::vector<Literal>*> GetDictionary(const BoundReference* ref,
+                                                    bool nulls_match) {
+    auto index = FindColumn(ref);
+    if (!index) {
+      return nullptr;
+    }
+    const auto column = GetColumnChunk(*index);
+    // Dictionaries contain only non-null values. If the predicate matches nulls
+    // and the group may contain them, keep it without reading the dictionary.
+    if (!column || (nulls_match && MayContainNull(*column))) {
       return nullptr;
     }
     auto [cached, inserted] = dictionaries_.try_emplace(ref->field_id());
     if (inserted) {
-      const auto* descriptor = manifest_.descr->Column(index->second);
+      const auto* descriptor = manifest_.descr->Column(*index);
       // A raw dictionary slice has no Parquet column decryption context. Leave
       // encrypted columns to the normal reader rather than interpreting ciphertext.
-      if (descriptor->max_repetition_level() > 0 ||
-          descriptor->physical_type() == ::parquet::Type::INT96 ||
+      if (descriptor->physical_type() == ::parquet::Type::INT96 ||
           descriptor->physical_type() == ::parquet::Type::BOOLEAN ||
           column->crypto_metadata() || !IsFullyDictionaryEncoded(*column)) {
         return nullptr;
@@ -319,8 +377,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
             return NotSupported("Unsupported Parquet dictionary type");
         }
       }();
-      ICEBERG_ASSIGN_OR_RAISE(auto values, std::move(decoded));
-      cached->second = std::move(values);
+      ICEBERG_ASSIGN_OR_RAISE(cached->second, std::move(decoded));
     }
     return cached->second ? &*cached->second : nullptr;
   }
@@ -359,6 +416,11 @@ Result<bool> ParquetDictionaryRowGroupFilter::ShouldRead(
     const ::parquet::FileMetaData& metadata, int row_group_index,
     const std::shared_ptr<::arrow::io::RandomAccessFile>& input,
     const ::parquet::ReaderProperties& properties) const {
+  const int num_row_groups = metadata.num_row_groups();
+  if (row_group_index < 0 || row_group_index >= num_row_groups) {
+    return InvalidArgument("Row group index {} out of bounds [0, {})", row_group_index,
+                           num_row_groups);
+  }
   auto row_group = metadata.RowGroup(row_group_index);
   if (row_group->num_rows() <= 0) {
     return kRowsCannotMatch;
