@@ -36,6 +36,21 @@
 
 namespace iceberg {
 
+namespace {
+
+std::optional<int64_t> OriginalFileSequenceNumber(
+    const DataFile& file, std::optional<int64_t> file_sequence_number) {
+  if (file_sequence_number.has_value()) {
+    return file_sequence_number;
+  }
+  // Files from uncommitted manifests may carry an unassigned sequence number.
+  return file.file_sequence_number >= TableMetadata::kInitialSequenceNumber
+             ? file.file_sequence_number
+             : std::nullopt;
+}
+
+}  // namespace
+
 ManifestWriter::ManifestWriter(std::unique_ptr<Writer> writer,
                                std::unique_ptr<ManifestEntryAdapter> adapter,
                                std::string_view manifest_location,
@@ -103,9 +118,9 @@ Status ManifestWriter::WriteExistingEntry(std::shared_ptr<DataFile> file,
   ManifestEntry existing;
   existing.status = ManifestStatus::kExisting;
   existing.snapshot_id = file_snapshot_id;
-  existing.data_file = std::move(file);
   existing.sequence_number = data_sequence_number;
-  existing.file_sequence_number = file_sequence_number;
+  existing.file_sequence_number = OriginalFileSequenceNumber(*file, file_sequence_number);
+  existing.data_file = std::move(file);
 
   return WriteEntry(existing);
 }
@@ -125,9 +140,9 @@ Status ManifestWriter::WriteDeletedEntry(std::shared_ptr<DataFile> file,
   ManifestEntry deleted;
   deleted.status = ManifestStatus::kDeleted;
   deleted.snapshot_id = adapter_->snapshot_id();
-  deleted.data_file = std::move(file);
   deleted.sequence_number = data_sequence_number;
-  deleted.file_sequence_number = file_sequence_number;
+  deleted.file_sequence_number = OriginalFileSequenceNumber(*file, file_sequence_number);
+  deleted.data_file = std::move(file);
 
   return WriteEntry(deleted);
 }

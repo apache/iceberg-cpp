@@ -1066,6 +1066,7 @@ TEST_F(MergingSnapshotUpdateTest, RetryRebuildsDeleteSummary) {
     EXPECT_EQ(entries[0].snapshot_id, snapshot->snapshot_id);
     auto expected_file = *del_file;
     expected_file.data_sequence_number = snapshot->sequence_number;
+    expected_file.file_sequence_number = snapshot->sequence_number;
     EXPECT_EQ(*entries[0].data_file, expected_file);
   });
   ICEBERG_UNWRAP_OR_FAIL(op, NewMergeAppend());
