@@ -25,6 +25,7 @@
 #include <unordered_set>
 
 #include "iceberg/schema.h"
+#include "iceberg/type.h"
 #include "iceberg/util/macros.h"
 #include "iceberg/util/string_util.h"
 #include "iceberg/util/type_util.h"
@@ -33,91 +34,114 @@
 
 namespace iceberg {
 
+namespace {
+
+Status ValidateViewSchema(const Schema& schema) {
+  std::unordered_map<int32_t, std::reference_wrapper<const SchemaField>> fields;
+  IdToFieldVisitor id_visitor(fields);
+  ICEBERG_RETURN_UNEXPECTED(VisitTypeInline(schema, &id_visitor));
+
+  for (const auto& [id, field_ref] : fields) {
+    const auto& field = field_ref.get();
+    if (!field.optional() && field.type()->type_id() == TypeId::kUnknown) {
+      return InvalidSchema("Unknown type field '{}' must be optional", field.name());
+    }
+  }
+
+  std::unordered_map<std::string, int32_t, StringHash, std::equal_to<>> name_to_id;
+  NameToIdVisitor name_visitor(name_to_id, /*id_to_name=*/nullptr);
+  return VisitTypeInline(schema, &name_visitor, /*path=*/"", /*short_path=*/"");
+}
+
+}  // namespace
+
+/// TODO(view): Current validation is much stricter than Java implementation.
 Status ViewMetadata::Validate() const {
   if (format_version != kSupportedViewFormatVersion) {
-    return Invalid("Unsupported view format version: {}",
-                   static_cast<int>(format_version));
+    return ValidationFailed("Unsupported view format version: {}",
+                            static_cast<int>(format_version));
   }
   if (auto uuid = Uuid::FromString(view_uuid); !uuid.has_value()) {
-    return Invalid("Invalid view UUID '{}': {}", view_uuid, uuid.error().message);
+    return ValidationFailed("Invalid view UUID '{}': {}", view_uuid,
+                            uuid.error().message);
   }
   if (location.empty()) {
-    return Invalid("View location must not be empty");
+    return ValidationFailed("View location must not be empty");
   }
   if (schemas.empty()) {
-    return Invalid("View metadata must list at least one schema");
+    return ValidationFailed("View metadata must list at least one schema");
   }
 
   std::unordered_set<int32_t> schema_ids;
   for (const auto& schema : schemas) {
     if (schema == nullptr) {
-      return Invalid("View schemas must not be null");
+      return ValidationFailed("View schemas must not be null");
     }
     if (!schema_ids.insert(schema->schema_id()).second) {
-      return Invalid("Duplicate view schema ID: {}", schema->schema_id());
+      return ValidationFailed("Duplicate view schema ID: {}", schema->schema_id());
     }
-    std::unordered_map<int32_t, std::reference_wrapper<const SchemaField>> fields;
-    IdToFieldVisitor visitor(fields);
-    if (auto status = VisitTypeInline(*schema, &visitor); !status.has_value()) {
-      return Invalid("Invalid view schema {}: {}", schema->schema_id(),
-                     status.error().message);
+    if (auto status = ValidateViewSchema(*schema); !status.has_value()) {
+      return ValidationFailed("Invalid view schema {}: {}", schema->schema_id(),
+                              status.error().message);
     }
   }
 
   if (versions.empty()) {
-    return Invalid("View metadata must list at least one version");
+    return ValidationFailed("View metadata must list at least one version");
   }
   std::unordered_set<int32_t> version_ids;
   for (const auto& version : versions) {
     if (version == nullptr) {
-      return Invalid("View versions must not be null");
+      return ValidationFailed("View versions must not be null");
     }
     if (!version_ids.insert(version->version_id).second) {
-      return Invalid("Duplicate view version ID: {}", version->version_id);
+      return ValidationFailed("Duplicate view version ID: {}", version->version_id);
     }
   }
   if (!version_ids.contains(current_version_id)) {
-    return Invalid("Current version ID {} is not a listed view version",
-                   current_version_id);
+    return ValidationFailed("Current version ID {} is not a listed view version",
+                            current_version_id);
   }
   for (const auto& entry : version_log) {
     if (!version_ids.contains(entry.version_id)) {
-      return Invalid("View history references unlisted version ID {}", entry.version_id);
+      return ValidationFailed("View history references unlisted version ID {}",
+                              entry.version_id);
     }
   }
 
   for (const auto& version : versions) {
     if (!schema_ids.contains(version->schema_id)) {
-      return Invalid("View version {} references unlisted schema ID {}",
-                     version->version_id, version->schema_id);
+      return ValidationFailed("View version {} references unlisted schema ID {}",
+                              version->version_id, version->schema_id);
     }
     std::unordered_set<std::string> dialects;
     for (const auto& repr : version->representations) {
       if (const auto* sql = GetSql(repr)) {
         if (sql->sql.empty()) {
-          return Invalid("View version {} has an SQL representation without SQL",
-                         version->version_id);
+          return ValidationFailed("View version {} has an SQL representation without SQL",
+                                  version->version_id);
         }
         if (sql->dialect.empty()) {
-          return Invalid("View version {} has an SQL representation without a dialect",
-                         version->version_id);
+          return ValidationFailed(
+              "View version {} has an SQL representation without a dialect",
+              version->version_id);
         }
         if (!dialects.insert(StringUtils::ToLower(sql->dialect)).second) {
-          return Invalid(
+          return ValidationFailed(
               "View version {} has multiple SQL representations for dialect '{}'",
               version->version_id, sql->dialect);
         }
       } else {
         const auto& unknown = std::get<UnknownViewRepresentation>(repr);
         if (unknown.type.empty()) {
-          return Invalid("View version {} has an unknown representation without a type",
-                         version->version_id);
+          return ValidationFailed(
+              "View version {} has an unknown representation without a type",
+              version->version_id);
         }
-        // Java's equalsIgnoreCase also recognizes the long s (U+017F) as 's'.
-        if (StringUtils::EqualsIgnoreCase(unknown.type, kSqlRepresentationType) ||
-            StringUtils::EqualsIgnoreCase(unknown.type, "ſql")) {
-          return Invalid("View version {} must use an SQL representation for type '{}'",
-                         version->version_id, unknown.type);
+        if (StringUtils::EqualsIgnoreCase(unknown.type, kSqlRepresentationType)) {
+          return ValidationFailed(
+              "View version {} must use an SQL representation for type '{}'",
+              version->version_id, unknown.type);
         }
       }
     }

@@ -110,10 +110,13 @@ TEST(ViewMetadataTest, ValidateAcceptsValidMetadata) {
 }
 
 TEST(ViewMetadataTest, ValidateAcceptsUnknownRepresentation) {
-  ViewMetadata metadata = MakeValidMetadata();
-  metadata.versions[0]->representations.emplace_back(
-      UnknownViewRepresentation{.type = "cypher"});
-  EXPECT_THAT(metadata.Validate(), IsOk());
+  for (const auto* type : {"cypher", "ſql"}) {
+    SCOPED_TRACE(type);
+    ViewMetadata metadata = MakeValidMetadata();
+    metadata.versions[0]->representations.emplace_back(
+        UnknownViewRepresentation{.type = type});
+    EXPECT_THAT(metadata.Validate(), IsOk());
+  }
 }
 
 TEST(ViewMetadataTest, ValidateAcceptsMultipleVersionsAndDialects) {
@@ -140,14 +143,14 @@ TEST(ViewMetadataTest, ValidateAcceptsMultipleVersionsAndDialects) {
 TEST(ViewMetadataTest, ValidateRejectsUnsupportedFormatVersion) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.format_version = 2;
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, DefaultConstructionInitializesScalars) {
   ViewMetadata metadata;
   EXPECT_EQ(metadata.format_version, ViewMetadata::kDefaultViewFormatVersion);
   EXPECT_EQ(metadata.current_version_id, -1);
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
   ViewVersion version;
   EXPECT_EQ(version.version_id, 0);
   EXPECT_EQ(version.schema_id, 0);
@@ -160,7 +163,7 @@ TEST(ViewMetadataTest, DefaultConstructionInitializesScalars) {
 TEST(ViewMetadataTest, ValidateRejectsEmptyUuid) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.view_uuid.clear();
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsMalformedUuid) {
@@ -169,7 +172,7 @@ TEST(ViewMetadataTest, ValidateRejectsMalformedUuid) {
     SCOPED_TRACE(uuid);
     auto metadata = MakeValidMetadata();
     metadata.view_uuid = uuid;
-    EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+    EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
   }
 }
 
@@ -182,25 +185,25 @@ TEST(ViewMetadataTest, ValidateAcceptsUppercaseUuid) {
 TEST(ViewMetadataTest, ValidateRejectsEmptyLocation) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.location.clear();
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsMissingSchemas) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.schemas.clear();
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsNullSchema) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.schemas.push_back(nullptr);
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsDuplicateSchemaIds) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.schemas.push_back(MakeSchema(0));
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsDuplicateFieldIds) {
@@ -208,7 +211,7 @@ TEST(ViewMetadataTest, ValidateRejectsDuplicateFieldIds) {
   metadata.schemas = {std::make_shared<Schema>(
       std::vector<SchemaField>{SchemaField::MakeOptional(1, "first", int32()),
                                SchemaField::MakeOptional(1, "second", string())})};
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsNestedDuplicateFieldIds) {
@@ -218,13 +221,43 @@ TEST(ViewMetadataTest, ValidateRejectsNestedDuplicateFieldIds) {
   metadata.schemas = {std::make_shared<Schema>(
       std::vector<SchemaField>{SchemaField::MakeOptional(1, "outer", int32()),
                                SchemaField::MakeOptional(2, "nested", nested)})};
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
-TEST(ViewMetadataTest, ValidateDoesNotApplyTableSchemaRestrictions) {
+TEST(ViewMetadataTest, ValidateRejectsMissingNestedFieldType) {
+  auto metadata = MakeValidMetadata();
+  auto nested = std::make_shared<StructType>(
+      std::vector<SchemaField>{SchemaField::MakeOptional(2, "inner", nullptr)});
+  metadata.schemas = {std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeOptional(1, "nested", nested)})};
+  auto result = metadata.Validate();
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("Field 'inner' has no type"));
+}
+
+TEST(ViewMetadataTest, ValidateRejectsDuplicateFieldNames) {
+  auto metadata = MakeValidMetadata();
+  metadata.schemas = {std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeOptional(1, "column", int32()),
+                               SchemaField::MakeOptional(2, "column", string())})};
+  auto result = metadata.Validate();
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("Duplicate path found: column"));
+}
+
+TEST(ViewMetadataTest, ValidateRejectsRequiredUnknownField) {
+  auto metadata = MakeValidMetadata();
+  metadata.schemas = {std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeRequired(1, "unknown", unknown())})};
+  auto result = metadata.Validate();
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("Unknown type field 'unknown' must be optional"));
+}
+
+TEST(ViewMetadataTest, ValidateAcceptsTypesFromLaterTableVersions) {
   auto metadata = MakeValidMetadata();
   metadata.schemas = {std::make_shared<Schema>(std::vector<SchemaField>{
-      SchemaField::MakeRequired(1, "unknown", unknown()),
+      SchemaField::MakeOptional(1, "unknown", unknown()),
       SchemaField::MakeOptional(2, "timestamp", timestamp_ns())})};
   EXPECT_THAT(metadata.Validate(), IsOk());
 }
@@ -232,26 +265,26 @@ TEST(ViewMetadataTest, ValidateDoesNotApplyTableSchemaRestrictions) {
 TEST(ViewMetadataTest, ValidateRejectsMissingVersions) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.versions.clear();
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsNullVersion) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.versions.push_back(nullptr);
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsDuplicateVersionIds) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.versions.push_back(std::make_shared<ViewVersion>(
       MakeVersion(0, 0, {SqlRepr("SELECT customer_id FROM customers", "trino")})));
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsUnlistedCurrentVersion) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.current_version_id = 7;
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 
   auto current = metadata.CurrentVersion();
   EXPECT_THAT(current, IsError(ErrorKind::kNotFound));
@@ -260,14 +293,14 @@ TEST(ViewMetadataTest, ValidateRejectsUnlistedCurrentVersion) {
 TEST(ViewMetadataTest, ValidateRejectsUnlistedSchemaReference) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.versions[0]->schema_id = 5;
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsUnlistedHistoryVersion) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.version_log[0].version_id = 999;
   auto result = metadata.Validate();
-  EXPECT_THAT(result, IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
   EXPECT_THAT(result, HasErrorMessage("View history references unlisted version ID 999"));
 }
 
@@ -294,47 +327,47 @@ TEST(ViewMetadataTest, ValidateRejectsDuplicateDialects) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.versions[0]->representations.push_back(
       SqlRepr("SELECT customer_id FROM customers", "spark"));
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsDuplicateDialectsWithCaseFolding) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.versions[0]->representations.push_back(
       SqlRepr("SELECT customer_id FROM customers", "SPARK"));
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsUnicodeDuplicateDialects) {
   auto metadata = MakeValidMetadata();
   metadata.versions[0]->representations = {SqlRepr("SELECT 1", "Éngine"),
                                            SqlRepr("SELECT 2", "éngine")};
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsSqlRepresentationWithoutSql) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.versions[0]->representations = {SqlRepr("", "spark")};
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsSqlRepresentationWithoutDialect) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.versions[0]->representations = {SqlRepr("SELECT 1", "")};
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsUnknownRepresentationWithoutType) {
   ViewMetadata metadata = MakeValidMetadata();
   metadata.versions[0]->representations = {UnknownViewRepresentation{.type = ""}};
-  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsUnknownSqlRepresentation) {
-  for (const auto* type : {"sql", "SQL", "SqL", "ſql"}) {
+  for (const auto* type : {"sql", "SQL", "SqL"}) {
     SCOPED_TRACE(type);
     auto metadata = MakeValidMetadata();
     metadata.versions[0]->representations = {UnknownViewRepresentation{.type = type}};
-    EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kInvalid));
+    EXPECT_THAT(metadata.Validate(), IsError(ErrorKind::kValidationFailed));
   }
 }
 

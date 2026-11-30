@@ -39,8 +39,7 @@ namespace iceberg {
 /// \brief The SQL representation of a view version's definition.
 ///
 /// Each SQL representation pairs a query with its engine dialect, such as
-/// "spark". Dialect strings are preserved verbatim and compared after Unicode
-/// lower-casing with StringUtils::ToLower.
+/// "spark". View validation uses Unicode lowercase dialects to detect duplicates.
 struct ICEBERG_EXPORT SqlViewRepresentation {
   /// The SQL SELECT statement that defines the view.
   std::string sql;
@@ -52,11 +51,7 @@ struct ICEBERG_EXPORT SqlViewRepresentation {
                          const SqlViewRepresentation& rhs) = default;
 };
 
-/// \brief An opaque representation type this library does not interpret.
-///
-/// Unknown representations are preserved so that metadata round trips and
-/// property edits do not lose them. Definition changes that involve them are
-/// rejected instead of being partially rewritten.
+/// \brief Stores the type identifier of an unsupported representation.
 struct ICEBERG_EXPORT UnknownViewRepresentation {
   /// The representation type identifier from the metadata, such as "cypher".
   std::string type;

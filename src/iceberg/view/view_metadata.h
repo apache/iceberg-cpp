@@ -53,10 +53,8 @@ struct ICEBERG_EXPORT ViewHistoryEntry {
 
 /// \brief Represents the metadata for an Iceberg view.
 ///
-/// View metadata follows view format version 1. Table-format schema
-/// restrictions are deliberately not applied to the view's schemas: view
-/// schemas are projections of the referenced tables' columns and may use
-/// types or nullability that table data would reject.
+/// View metadata follows view format version 1. View schemas may use types
+/// introduced in later table format versions.
 struct ICEBERG_EXPORT ViewMetadata {
   static constexpr int8_t kDefaultViewFormatVersion = 1;
   static constexpr int8_t kSupportedViewFormatVersion = 1;
@@ -68,7 +66,7 @@ struct ICEBERG_EXPORT ViewMetadata {
   /// The view's base location; used to create metadata file locations.
   std::string location;
   /// A list of known schemas.
-  std::vector<std::shared_ptr<iceberg::Schema>> schemas;
+  std::vector<std::shared_ptr<Schema>> schemas;
   /// ID of the current version of the view.
   int32_t current_version_id = -1;
   /// A list of known versions of the view.
@@ -77,16 +75,17 @@ struct ICEBERG_EXPORT ViewMetadata {
   /// current version.
   std::vector<ViewHistoryEntry> version_log;
   /// A string to string map of view properties.
+  /// TODO(view): Add a ViewProperties class to encapsulate view-specific
+  /// properties just like TableProperties.
   std::unordered_map<std::string, std::string> properties;
 
   /// \brief Validate view format v1 invariants.
   ///
-  /// Checks referential integrity, required fields, and per-dialect
-  /// uniqueness of SQL representations, without applying table-format schema
-  /// restrictions. Never modifies the metadata.
+  /// Checks referential integrity, schema structure, required fields, and
+  /// uniqueness of SQL dialects. Never modifies the metadata.
   ///
-  /// \return Status indicating success, or ErrorKind::kInvalid with the first
-  /// violated invariant.
+  /// \return Status indicating success, or ErrorKind::kValidationFailed with
+  /// the first violated invariant.
   Status Validate() const;
 
   /// \brief Get the current view version.
@@ -104,13 +103,13 @@ struct ICEBERG_EXPORT ViewMetadata {
   /// \return the current schema or ErrorKind::kNotFound if the current
   /// version or its schema is not listed.
   /// \note The returned schema is guaranteed to be not null.
-  Result<std::shared_ptr<iceberg::Schema>> CurrentSchema() const;
+  Result<std::shared_ptr<Schema>> CurrentSchema() const;
 
   /// \brief Get a view schema by ID.
   /// \param schema_id ID of the schema to look up
   /// \return the schema or ErrorKind::kNotFound if it is not listed.
   /// \note The returned schema is guaranteed to be not null.
-  Result<std::shared_ptr<iceberg::Schema>> SchemaById(int32_t schema_id) const;
+  Result<std::shared_ptr<Schema>> SchemaById(int32_t schema_id) const;
 
   /// \brief Compare two view metadata for equality.
   friend bool operator==(const ViewMetadata& lhs, const ViewMetadata& rhs) {
