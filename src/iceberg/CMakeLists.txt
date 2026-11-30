@@ -178,6 +178,7 @@ set(ICEBERG_SOURCES
     util/type_util.cc
     util/url_encoder.cc
     util/uuid.cc
+    view/json_serde.cc
     view/view_metadata.cc
     view/view_version.cc)
 
