@@ -267,6 +267,8 @@ Result<std::vector<SchemaField>> ApplyChangesVisitor::MoveFields(
             move.field_id, move.reference_field_id);
         ++insert_it;
         break;
+      default:
+        return NotSupported("Unsupported move type: {}", static_cast<int>(move.type));
     }
     fields.insert(insert_it, std::move(to_move));
   }
