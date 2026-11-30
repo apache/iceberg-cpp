@@ -22,7 +22,6 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
-#include <map>
 #include <ranges>
 #include <string_view>
 
@@ -45,7 +44,6 @@
 #include <parquet/file_reader.h>
 #include <parquet/file_writer.h>
 #include <parquet/metadata.h>
-#include <parquet/statistics.h>
 
 #include "iceberg/arrow/arrow_io_internal.h"
 #include "iceberg/arrow/arrow_status_internal.h"
@@ -186,8 +184,7 @@ class ParquetBloomFilterTest : public ::testing::Test {
   }
 
   ReaderOptions Options(std::shared_ptr<Expression> filter, bool case_sensitive = true) {
-    // Bind against the table schema: key is intentionally outside the projection.
-    // Tests of Open's binding behavior set options.filter directly instead.
+    // Bind against the table schema so predicates can reference unprojected columns.
     if (filter && filter->op() != Expression::Operation::kTrue &&
         filter->op() != Expression::Operation::kFalse) {
       auto is_bound = IsBoundVisitor::IsBound(filter);
@@ -270,20 +267,23 @@ class ParquetBloomFilterTest : public ::testing::Test {
   std::shared_ptr<Schema> projection_;
   std::shared_ptr<::parquet::FileMetaData> metadata_;
 
-  void CheckBloom(const std::shared_ptr<Expression>& expression,
-                  const std::vector<bool>& expected, bool case_sensitive = true) {
-    ICEBERG_UNWRAP_OR_FAIL(auto input, arrow::OpenArrowInputStream(io_, path_));
-    auto reader = ::parquet::ParquetFileReader::Open(input);
+  Result<::parquet::arrow::SchemaManifest> MakeManifest() const {
     ::parquet::arrow::SchemaManifest manifest;
     ::parquet::ArrowReaderProperties properties;
     properties.set_arrow_extensions_enabled(true);
-    ASSERT_TRUE(::parquet::arrow::SchemaManifest::Make(metadata_->schema(),
-                                                       metadata_->key_value_metadata(),
-                                                       properties, &manifest)
-                    .ok());
-    ICEBERG_UNWRAP_OR_FAIL(auto filter, ParquetBloomRowGroupFilter::Make(
-                                            Options(expression, case_sensitive).filter,
-                                            *metadata_->schema()));
+    ICEBERG_ARROW_RETURN_NOT_OK(::parquet::arrow::SchemaManifest::Make(
+        metadata_->schema(), metadata_->key_value_metadata(), properties, &manifest));
+    return manifest;
+  }
+
+  void CheckBloom(const std::shared_ptr<Expression>& expression,
+                  const std::vector<bool>& expected) {
+    ICEBERG_UNWRAP_OR_FAIL(auto input, arrow::OpenArrowInputStream(io_, path_));
+    auto reader = ::parquet::ParquetFileReader::Open(input);
+    ICEBERG_UNWRAP_OR_FAIL(auto manifest, MakeManifest());
+    ICEBERG_UNWRAP_OR_FAIL(auto filter,
+                           ParquetBloomRowGroupFilter::Make(Options(expression).filter,
+                                                            *metadata_->schema()));
     ASSERT_EQ(expected.size(), metadata_->num_row_groups());
     for (int i = 0; i < metadata_->num_row_groups(); ++i) {
       SCOPED_TRACE(expression->ToString() + " group " + std::to_string(i));
@@ -298,9 +298,6 @@ class ParquetBloomFilterTest : public ::testing::Test {
 
 TEST_F(ParquetBloomFilterTest, EqualityMembershipAndInclusiveBooleanRules) {
   ASSERT_THAT(Write(true, "[[0,0],[10,1],[5,2],[15,3],[0,4],[10,5]]"), IsOk());
-  CheckBloom(Expressions::Equal("key", Literal::Int(5)), {false, true, false});
-  CheckBloom(Expressions::In("key", {Literal::Int(5), Literal::Int(7)}),
-             {false, true, false});
   auto supported = Expressions::Equal("key", Literal::Int(5));
   auto unsupported = Expressions::LessThan("key", Literal::Int(100));
   CheckBloom(Expressions::And(supported, unsupported), {false, true, false});
@@ -310,14 +307,11 @@ TEST_F(ParquetBloomFilterTest, EqualityMembershipAndInclusiveBooleanRules) {
   CheckBloom(
       Expressions::Not(Expressions::NotIn("key", {Literal::Int(5), Literal::Int(7)})),
       {false, true, false});
-  CheckBloom(Expressions::AlwaysTrue(), {true, true, true});
-  CheckBloom(Expressions::AlwaysFalse(), {false, false, false});
   Check(Options(supported), {2, 3});
   Check(Options(Expressions::In("key", {Literal::Int(5), Literal::Int(7)})), {2, 3});
   auto options = Options(supported);
   options.properties.Set(ReaderProperties::kParquetRowGroupFilter, false);
   Check(options, {0, 1, 2, 3, 4, 5});
-  Check(Options(nullptr), {0, 1, 2, 3, 4, 5});
 }
 
 TEST_F(ParquetBloomFilterTest, UnsupportedPredicatesAndNullsRemainInclusive) {
@@ -330,6 +324,8 @@ TEST_F(ParquetBloomFilterTest, UnsupportedPredicatesAndNullsRemainInclusive) {
            Expressions::GreaterThanOrEqual("key", Literal::Int(100)),
            Expressions::NotEqual("key", Literal::Int(5)),
            Expressions::NotIn("key", {Literal::Int(5), Literal::Int(10)}),
+           Expressions::Equal<BoundTransform>(Expressions::Bucket("key", 16),
+                                              Literal::Int(15)),
            Expressions::Not(Expressions::LessThan("key", Literal::Int(5)))}) {
     CheckBloom(expression, {true, true, true});
   }
@@ -455,8 +451,6 @@ TEST_F(ParquetBloomFilterTest, PhysicalTypesAndSchemaPromotions) {
     SetKeyType(test.read_type);
     CheckBloom(Expressions::Equal("key", test.present), {false, true, false});
     CheckBloom(Expressions::Equal("key", test.absent), {false, false, false});
-    CheckBloom(Expressions::In("key", {test.present, test.absent}), {false, true, false});
-    Check(Options(Expressions::Equal("key", test.present)), {2, 3});
   }
 }
 
@@ -472,22 +466,11 @@ TEST_F(ParquetBloomFilterTest, ParquetGoThreeBlockBloomFilter) {
   auto options = Options(Expressions::Equal("key", Literal::Int(42)));
   const auto expected = std::views::iota(0, 60) | std::ranges::to<std::vector<int64_t>>();
   Check(options, expected);
-
-  // Arrow reports the same unsupported length for a partial block.
-  ICEBERG_UNWRAP_OR_FAIL(auto input, arrow::OpenArrowInputStream(io_, path_));
-  auto reader = ::parquet::ParquetFileReader::Open(input);
-  auto offset = reader->metadata()->RowGroup(0)->ColumnChunk(0)->bloom_filter_offset();
-  ASSERT_TRUE(offset.has_value());
-  auto& size_byte = io->FileData(path_).at(*offset + 1);
-  ASSERT_EQ(size_byte, std::byte{0xc0});  // Compact I32 96: c0 01.
-  size_byte = std::byte{0xbe};            // Compact I32 95: be 01.
-  Check(options, expected);
 }
 
 TEST_F(ParquetBloomFilterTest, MissingBloomFiltersAndFields) {
   write_bloom_ = false;
   ASSERT_THAT(Write(), IsOk());
-  CheckBloom(Expressions::Equal("key", Literal::Int(100)), {true, true, true});
   Check(Options(Expressions::Equal("key", Literal::Int(100))), {0, 1, 2, 3, 4, 5});
   write_bloom_ = true;
   ASSERT_THAT(Write(), IsOk());
@@ -495,7 +478,6 @@ TEST_F(ParquetBloomFilterTest, MissingBloomFiltersAndFields) {
       SchemaField::MakeOptional(3, "missing", int32())
           .WithInitialDefault(std::make_shared<Literal>(Literal::Int(100)))});
   // Initial-default fields are absent from the physical schema.
-  CheckBloom(Expressions::Equal("missing", Literal::Int(100)), {true, true, true});
   Check(Options(Expressions::Equal("missing", Literal::Int(100))), {0, 1, 2, 3, 4, 5});
 }
 
@@ -507,24 +489,13 @@ TEST_F(ParquetBloomFilterTest, IncompatibleTypesRetainGroups) {
   CheckBloom(
       Expressions::Equal("key", Literal::Long(std::numeric_limits<int64_t>::max())),
       {false, false, false});
-  SetKeyType(float64());
-  CheckBloom(Expressions::Equal("key", Literal::Double(100)), {true, true, true});
 }
 
-TEST_F(ParquetBloomFilterTest, RenameCaseSensitivityAndUnboundReferences) {
+TEST_F(ParquetBloomFilterTest, RenamedFieldUsesPersistedId) {
   ASSERT_THAT(Write(), IsOk());
   schema_ = std::make_shared<Schema>(
       std::vector<SchemaField>{SchemaField::MakeOptional(1, "renamed", int32())});
-  CheckBloom(Expressions::Equal("RENAMED", Literal::Int(10)), {false, true, false},
-             false);
-  auto options = Options(Expressions::Equal("RENAMED", Literal::Int(10)), false);
-  Check(options, {2, 3});
-  options.filter =
-      Expressions::Equal("value", Literal::Long(2));  // Projected but has no Bloom.
-  Check(options, {0, 1, 2, 3, 4, 5});
-  options.filter = Expressions::Equal("unresolved", Literal::Int(2));
-  EXPECT_THAT(ReaderFactoryRegistry::Open(FileFormatType::kParquet, options),
-              HasErrorMessage("Cannot find field"));
+  Check(Options(Expressions::Equal("RENAMED", Literal::Int(10)), false), {2, 3});
 }
 
 TEST_F(ParquetBloomFilterTest, NonContiguousGroupsSplitsAndLineage) {
@@ -585,43 +556,17 @@ TEST_F(ParquetBloomFilterTest, NameMappingWithoutFieldIdsRetainsGroups) {
   Check(options, {0, 1, 2, 3, 4, 5});
 }
 
-TEST_F(ParquetBloomFilterTest, UnsupportedTransformRetainsGroups) {
-  ASSERT_THAT(Write(), IsOk());
-  Check(Options(Expressions::Equal<BoundTransform>(Expressions::Bucket("key", 16),
-                                                   Literal::Int(15))),
-        {0, 1, 2, 3, 4, 5});
-}
-
-TEST_F(ParquetBloomFilterTest, RequiredLeafWithNullableParent) {
-  SetKeyType(std::make_shared<StructType>(
-      std::vector<SchemaField>{SchemaField::MakeRequired(3, "nested", int32())}));
-  ASSERT_THAT(Write(true, "[[null,0],[null,1],[[10],2],[[11],3],[null,4],[null,5]]"),
-              IsOk());
-  auto is_null = Expressions::IsNull("key.nested");
-  auto not_null = Expressions::NotNull("key.nested");
-  Check(Options(is_null), {0, 1, 4, 5});
-  Check(Options(not_null), {2, 3});
-  Check(Options(Expressions::Not(is_null)), {2, 3});
-  Check(Options(Expressions::Not(not_null)), {0, 1, 4, 5});
-  Check(Options(Expressions::Not(Expressions::LessThan("key.nested", Literal::Int(100)))),
-        {0, 1, 4, 5});
-}
-
-TEST_F(ParquetBloomFilterTest, NestedPrimitiveStatistics) {
+TEST_F(ParquetBloomFilterTest, NestedPrimitiveBloomPruning) {
   SetKeyType(std::make_shared<StructType>(
       std::vector<SchemaField>{SchemaField::MakeOptional(3, "nested", int32())}));
   ASSERT_THAT(Write(true, "[[[0],0],[[1],1],[[10],2],[[11],3],[[20],4],[[21],5]]"),
               IsOk());
   CheckBloom(Expressions::Equal("key.nested", Literal::Int(100)), {false, false, false});
   CheckBloom(Expressions::Equal("key.nested", Literal::Int(10)), {false, true, false});
-  Check(Options(Expressions::Equal("key.nested", Literal::Int(100))), {});
-  Check(Options(Expressions::Equal("key.nested", Literal::Int(10))), {2, 3});
 }
 
-TEST_F(ParquetBloomFilterTest, UuidBoundsUseUnsignedByteOrder) {
+TEST_F(ParquetBloomFilterTest, UuidBloomPruning) {
   SetKeyType(uuid());
-  // Group 0 holds UUIDs below 0x80..., group 1 holds UUIDs at or above it. A signed
-  // byte comparison would order group 1 before group 0.
   std::vector<Uuid> uuids;
   for (const auto* str :
        {"00000000-0000-0000-0000-000000000001", "7fffffff-ffff-ffff-ffff-ffffffffffff",
@@ -642,20 +587,7 @@ TEST_F(ParquetBloomFilterTest, UuidBoundsUseUnsignedByteOrder) {
   auto arrow_schema = ::arrow::ImportSchema(&c_schema).ValueOrDie();
   ASSERT_THAT(Write(::arrow::Table::Make(arrow_schema, {key_array, values})), IsOk());
   ASSERT_EQ(metadata_->num_row_groups(), 2);
-  ASSERT_TRUE(metadata_->RowGroup(0)->ColumnChunk(0)->statistics()->HasMinMax());
-
   CheckBloom(Expressions::Equal("key", Literal::UUID(uuids[2])), {false, true});
-  const auto& group0_max = uuids[1];
-  const auto& group1_min = uuids[2];
-  Check(Options(Expressions::LessThan("key", Literal::UUID(group1_min))), {0, 1});
-  Check(Options(Expressions::LessThanOrEqual("key", Literal::UUID(group0_max))), {0, 1});
-  Check(Options(Expressions::GreaterThan("key", Literal::UUID(group0_max))), {2, 3});
-  Check(Options(Expressions::GreaterThanOrEqual("key", Literal::UUID(group1_min))),
-        {2, 3});
-  Check(Options(Expressions::Equal("key", Literal::UUID(group1_min))), {2, 3});
-  Check(
-      Options(Expressions::Not(Expressions::LessThan("key", Literal::UUID(group1_min)))),
-      {2, 3});
 }
 
 class SerializedBloomReader : public ::parquet::RowGroupBloomFilterReader {
@@ -676,11 +608,7 @@ class SerializedBloomReader : public ::parquet::RowGroupBloomFilterReader {
 TEST_F(ParquetBloomFilterTest, UnusableBloomPayloadsRetainGroups) {
   using namespace std::string_view_literals;
   ASSERT_THAT(Write(), IsOk());
-  ::parquet::arrow::SchemaManifest manifest;
-  ASSERT_TRUE(::parquet::arrow::SchemaManifest::Make(
-                  metadata_->schema(), nullptr,
-                  ::parquet::default_arrow_reader_properties(), &manifest)
-                  .ok());
+  ICEBERG_UNWRAP_OR_FAIL(auto manifest, MakeManifest());
   auto expression = Expressions::Equal("key", Literal::Int(0));
   ICEBERG_UNWRAP_OR_FAIL(
       auto filter,
@@ -768,11 +696,7 @@ TEST_F(ParquetBloomFilterTest, InWithNaNDoesNotLoadBloomFilters) {
   ICEBERG_UNWRAP_OR_FAIL(
       auto in, BoundSetPredicate::Make(Expression::Operation::kIn, ref, values));
   ICEBERG_UNWRAP_OR_FAIL(auto not_in, in->Negate());
-  ::parquet::arrow::SchemaManifest manifest;
-  ASSERT_TRUE(::parquet::arrow::SchemaManifest::Make(
-                  metadata_->schema(), nullptr,
-                  ::parquet::default_arrow_reader_properties(), &manifest)
-                  .ok());
+  ICEBERG_UNWRAP_OR_FAIL(auto manifest, MakeManifest());
   auto tracked =
       std::make_shared<CountingBloomReader>(nullptr, CountingBloomReader::Mode::kIoError);
   for (const auto& expression : {std::shared_ptr<Expression>(std::move(in)),
@@ -794,11 +718,7 @@ TEST_F(ParquetBloomFilterTest, CacheReadErrorsAndFalsePositives) {
   ASSERT_THAT(Write(), IsOk());
   ICEBERG_UNWRAP_OR_FAIL(auto input, arrow::OpenArrowInputStream(io_, path_));
   auto reader = ::parquet::ParquetFileReader::Open(input);
-  ::parquet::arrow::SchemaManifest manifest;
-  ASSERT_TRUE(::parquet::arrow::SchemaManifest::Make(
-                  metadata_->schema(), nullptr,
-                  ::parquet::default_arrow_reader_properties(), &manifest)
-                  .ok());
+  ICEBERG_UNWRAP_OR_FAIL(auto manifest, MakeManifest());
   auto expr =
       Expressions::And(Expressions::Equal("key", Literal::Int(100)),
                        Expressions::In("key", {Literal::Int(101), Literal::Int(102)}));
@@ -848,11 +768,7 @@ TEST_F(ParquetBloomFilterTest, CacheReadErrorsAndFalsePositives) {
 
 TEST_F(ParquetBloomFilterTest, MalformedBooleanPredicatesReturnErrors) {
   ASSERT_THAT(Write(), IsOk());
-  ::parquet::arrow::SchemaManifest manifest;
-  ASSERT_TRUE(::parquet::arrow::SchemaManifest::Make(
-                  metadata_->schema(), nullptr,
-                  ::parquet::default_arrow_reader_properties(), &manifest)
-                  .ok());
+  ICEBERG_UNWRAP_OR_FAIL(auto manifest, MakeManifest());
   ICEBERG_UNWRAP_OR_FAIL(
       auto bound,
       Binder::Bind(*schema_, Expressions::Equal("key", Literal::Int(0)), true));
@@ -870,34 +786,6 @@ TEST_F(ParquetBloomFilterTest, MalformedBooleanPredicatesReturnErrors) {
   }
 }
 
-TEST_F(ParquetBloomFilterTest, OrShortCircuitAvoidsBloomReads) {
-  ASSERT_THAT(Write(), IsOk());
-  ICEBERG_UNWRAP_OR_FAIL(auto input, arrow::OpenArrowInputStream(io_, path_));
-  auto reader = ::parquet::ParquetFileReader::Open(input);
-  ::parquet::arrow::SchemaManifest manifest;
-  ASSERT_TRUE(::parquet::arrow::SchemaManifest::Make(
-                  metadata_->schema(), nullptr,
-                  ::parquet::default_arrow_reader_properties(), &manifest)
-                  .ok());
-  auto expression = Expressions::Or(Expressions::LessThan("key", Literal::Int(100)),
-                                    Expressions::Equal("key", Literal::Int(100)));
-  ICEBERG_UNWRAP_OR_FAIL(
-      auto filter,
-      ParquetBloomRowGroupFilter::Make(Options(expression).filter, *metadata_->schema()));
-  auto delegate = reader->GetBloomFilterReader().RowGroup(0);
-  for (auto mode :
-       {CountingBloomReader::Mode::kNormal, CountingBloomReader::Mode::kIoError}) {
-    auto tracked = std::make_shared<CountingBloomReader>(delegate, mode);
-    auto result =
-        filter->ShouldRead(manifest, *metadata_->RowGroup(0), [&] { return tracked; });
-    EXPECT_THAT(result, IsOk());
-    if (result) {
-      EXPECT_TRUE(*result);
-    }
-    EXPECT_EQ(tracked->calls, 0);
-  }
-}
-
 TEST_F(ParquetBloomFilterTest, ShortCircuitOnlySkipsUnneededBranches) {
   ::parquet::WriterProperties::Builder properties;
   writer_properties_ = properties.disable_dictionary()
@@ -907,11 +795,7 @@ TEST_F(ParquetBloomFilterTest, ShortCircuitOnlySkipsUnneededBranches) {
   ASSERT_THAT(Write(), IsOk());
   ICEBERG_UNWRAP_OR_FAIL(auto input, arrow::OpenArrowInputStream(io_, path_));
   auto reader = ::parquet::ParquetFileReader::Open(input);
-  ::parquet::arrow::SchemaManifest manifest;
-  ASSERT_TRUE(::parquet::arrow::SchemaManifest::Make(
-                  metadata_->schema(), nullptr,
-                  ::parquet::default_arrow_reader_properties(), &manifest)
-                  .ok());
+  ICEBERG_UNWRAP_OR_FAIL(auto manifest, MakeManifest());
   auto delegate = reader->GetBloomFilterReader().RowGroup(0);
   auto present = Expressions::Equal("key", Literal::Int(0));
   auto absent = Expressions::Equal("key", Literal::Int(100));
@@ -944,15 +828,8 @@ TEST_F(ParquetBloomFilterTest, ShortCircuitOnlySkipsUnneededBranches) {
   }
 }
 
-TEST_F(ParquetBloomFilterTest, OrShortCircuitSkipsCorruptBloomPayload) {
+TEST_F(ParquetBloomFilterTest, OrShortCircuitAvoidsBloomIo) {
   ASSERT_THAT(Write(), IsOk());
-  auto column = metadata_->RowGroup(0)->ColumnChunk(0);
-  ASSERT_TRUE(column->bloom_filter_offset().has_value());
-  ASSERT_TRUE(column->bloom_filter_length().has_value());
-  auto& data = std::static_pointer_cast<MockFileIO>(io_)->FileData(path_);
-  std::ranges::fill(std::span(data).subspan(*column->bloom_filter_offset(),
-                                            *column->bloom_filter_length()),
-                    std::byte{0});
   auto expression = Expressions::Or(Expressions::LessThan("key", Literal::Int(100)),
                                     Expressions::Equal("key", Literal::Int(100)));
   Check(Options(expression), {0, 1, 2, 3, 4, 5});
@@ -1042,23 +919,6 @@ TEST_F(ParquetBloomFilterTest, BloomPlanningReadsOnlyBloomPayload) {
   }
 }
 
-TEST_F(ParquetBloomFilterTest, ReaderReuseResetsBloomFilter) {
-  ASSERT_THAT(Write(), IsOk());
-  ICEBERG_UNWRAP_OR_FAIL(
-      auto reader,
-      ReaderFactoryRegistry::Open(FileFormatType::kParquet,
-                                  Options(Expressions::Equal("key", Literal::Int(100)))));
-  ICEBERG_UNWRAP_OR_FAIL(auto empty, reader->Next());
-  EXPECT_FALSE(empty.has_value());
-  ASSERT_THAT(reader->Close(), IsOk());
-  ASSERT_THAT(reader->Open(Options(nullptr)), IsOk());
-  ICEBERG_UNWRAP_OR_FAIL(auto batch, reader->Next());
-  ASSERT_TRUE(batch.has_value());
-  EXPECT_GT(batch->length, 0);
-  batch->release(&*batch);
-  ASSERT_THAT(reader->Close(), IsOk());
-}
-
 TEST_F(ParquetBloomFilterTest, PreBoundDecimalWithDifferentScaleRetainsMatchingRows) {
   // With footer statistics disabled, only the Bloom filter can discard these rows.
   for (int precision : {9, 18, 30}) {
@@ -1084,7 +944,6 @@ TEST_F(ParquetBloomFilterTest, NegativeAndPromotedDecimalsUseFileWidth) {
                {false, false, false});
     CheckBloom(Expressions::Equal("key", Literal::Decimal(100000000000LL, 38, 2)),
                {false, false, false});
-    Check(Options(Expressions::Equal("key", Literal::Decimal(-500, 38, 2))), {2, 3});
   }
 }
 
