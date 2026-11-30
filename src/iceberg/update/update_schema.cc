@@ -247,16 +247,26 @@ Result<std::vector<SchemaField>> ApplyChangesVisitor::MoveFields(
     fields.erase(it);
 
     auto insert_it = fields.begin();
-    if (move.type != UpdateSchema::Move::MoveType::kFirst) {
-      insert_it =
-          std::ranges::find(fields, move.reference_field_id, &SchemaField::field_id);
-      ICEBERG_CHECK(insert_it != fields.end(),
-                    "Cannot move column with id {}: missing reference column with id {}",
-                    move.field_id, move.reference_field_id);
-      // Before inserts at the reference iterator; After advances it by one.
-      if (move.type == UpdateSchema::Move::MoveType::kAfter) {
+    switch (move.type) {
+      case UpdateSchema::Move::MoveType::kFirst:
+        break;
+      case UpdateSchema::Move::MoveType::kBefore:
+        insert_it =
+            std::ranges::find(fields, move.reference_field_id, &SchemaField::field_id);
+        ICEBERG_CHECK(
+            insert_it != fields.end(),
+            "Cannot move column with id {} before missing reference column with id {}",
+            move.field_id, move.reference_field_id);
+        break;
+      case UpdateSchema::Move::MoveType::kAfter:
+        insert_it =
+            std::ranges::find(fields, move.reference_field_id, &SchemaField::field_id);
+        ICEBERG_CHECK(
+            insert_it != fields.end(),
+            "Cannot move column with id {} after missing reference column with id {}",
+            move.field_id, move.reference_field_id);
         ++insert_it;
-      }
+        break;
     }
     fields.insert(insert_it, std::move(to_move));
   }

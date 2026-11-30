@@ -2389,13 +2389,13 @@ TEST_F(UpdateSchemaTest, TestMoveWithDeletedColumnFails) {
   update2->SetIdentifierFields({}).MoveBefore("x", "z").DeleteColumn("z");
   auto result2 = update2->Apply();
   EXPECT_THAT(result2, IsError(ErrorKind::kValidationFailed));
-  EXPECT_THAT(result2, HasErrorMessage("missing reference column with id"));
+  EXPECT_THAT(result2, HasErrorMessage("before missing reference column with id"));
 
   ICEBERG_UNWRAP_OR_FAIL(auto update3, table_->NewUpdateSchema());
   update3->SetIdentifierFields({}).MoveAfter("x", "z").DeleteColumn("z");
   auto result3 = update3->Apply();
   EXPECT_THAT(result3, IsError(ErrorKind::kValidationFailed));
-  EXPECT_THAT(result3, HasErrorMessage("missing reference column with id"));
+  EXPECT_THAT(result3, HasErrorMessage("after missing reference column with id"));
 }
 
 TEST_F(UpdateSchemaTest, TestMovePrimitiveMapKeyFails) {
