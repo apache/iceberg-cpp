@@ -34,6 +34,7 @@
 #include "iceberg/util/json_util_internal.h"
 #include "iceberg/util/timepoint.h"
 #include "iceberg/view/json_serde_internal.h"
+#include "iceberg/view/view_properties.h"
 
 namespace iceberg {
 namespace {
@@ -56,6 +57,7 @@ struct ReferenceFixture {
   std::string name;
   std::string_view source;
   std::optional<ErrorKind> error;
+  bool valid_for_creation = true;
 };
 
 class ViewMetadataReferenceJsonTest : public ::testing::TestWithParam<ReferenceFixture> {
@@ -69,7 +71,11 @@ TEST_P(ViewMetadataReferenceJsonTest, ParseAndRoundTrip) {
     return;
   }
   ASSERT_THAT(parsed, IsOk());
-  EXPECT_THAT((*parsed)->Validate(), IsOk());
+  if (fixture.valid_for_creation) {
+    EXPECT_THAT((*parsed)->Validate(), IsOk());
+  } else {
+    EXPECT_THAT((*parsed)->Validate(), IsError(ErrorKind::kValidationFailed));
+  }
   ICEBERG_UNWRAP_OR_FAIL(auto serialized, ToJson(**parsed));
   auto expected = json::parse(fixture.source);
   // Java's fixture carries a legacy field outside the view format. The current
@@ -88,32 +94,32 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(
         ReferenceFixture{"JavaValid", test::kJavaValidViewMetadata, std::nullopt},
         ReferenceFixture{"JavaInvalidSchema", test::kJavaViewMetadataInvalidCurrentSchema,
-                         ErrorKind::kInvalid},
+                         std::nullopt, false},
         ReferenceFixture{"JavaInvalidVersion",
-                         test::kJavaViewMetadataInvalidCurrentVersion,
-                         ErrorKind::kInvalid},
+                         test::kJavaViewMetadataInvalidCurrentVersion, std::nullopt,
+                         false},
         ReferenceFixture{"JavaMissingVersion",
                          test::kJavaViewMetadataMissingCurrentVersion,
                          ErrorKind::kJsonParseError},
         ReferenceFixture{"JavaMissingLocation", test::kJavaViewMetadataMissingLocation,
                          ErrorKind::kJsonParseError},
         ReferenceFixture{"JavaDuplicateDialects",
-                         test::kJavaViewMetadataMultipleSQLsForDialect,
-                         ErrorKind::kInvalid},
+                         test::kJavaViewMetadataMultipleSQLsForDialect, std::nullopt,
+                         false},
         ReferenceFixture{"RustValid", test::kRustViewMetadataV1Valid, std::nullopt},
         ReferenceFixture{"RustUnsupportedVersion",
                          test::kRustViewMetadataUnsupportedVersion,
                          ErrorKind::kJsonParseError},
         ReferenceFixture{"RustVersionNotFound",
-                         test::kRustViewMetadataV1CurrentVersionNotFound,
-                         ErrorKind::kInvalid},
+                         test::kRustViewMetadataV1CurrentVersionNotFound, std::nullopt,
+                         false},
         ReferenceFixture{"RustMissingVersion",
                          test::kRustViewMetadataV1MissingCurrentVersion,
                          ErrorKind::kJsonParseError},
         ReferenceFixture{"RustMissingSchema", test::kRustViewMetadataV1MissingSchema,
                          ErrorKind::kJsonParseError},
         ReferenceFixture{"RustSchemaNotFound", test::kRustViewMetadataV1SchemaNotFound,
-                         ErrorKind::kInvalid}),
+                         std::nullopt, false}),
     [](const ::testing::TestParamInfo<ReferenceFixture>& info) {
       return info.param.name;
     });
@@ -299,7 +305,7 @@ TEST(ViewMetadataJsonTest, AcceptsOptionalFieldsAndEmptyNamespace) {
   EXPECT_THAT(ViewMetadataFromJson(value), IsError(ErrorKind::kJsonParseError));
 }
 
-TEST(ViewMetadataJsonTest, ValidatesReferencesAndMetadataValues) {
+TEST(ViewMetadataJsonTest, PreservesValuesRejectedByCreationValidation) {
   const std::vector<std::pair<std::string, json>> invalid_values{
       {"/view-uuid", "x"},
       {"/location", ""},
@@ -315,26 +321,40 @@ TEST(ViewMetadataJsonTest, ValidatesReferencesAndMetadataValues) {
     SCOPED_TRACE(path);
     auto value = ValidMetadataJson();
     value[json::json_pointer(path)] = invalid;
-    EXPECT_THAT(ViewMetadataFromJson(value), IsError(ErrorKind::kInvalid));
+    ICEBERG_UNWRAP_OR_FAIL(auto metadata, ViewMetadataFromJson(value));
+    EXPECT_THAT(metadata->Validate(), IsError(ErrorKind::kValidationFailed));
+    metadata->properties["comment"] = "updated property";
+    value["properties"]["comment"] = "updated property";
+    ICEBERG_UNWRAP_OR_FAIL(auto serialized, ToJson(*metadata));
+    EXPECT_EQ(serialized, value);
+    ICEBERG_UNWRAP_OR_FAIL(auto text, ToJsonString(*metadata));
+    ICEBERG_UNWRAP_OR_FAIL(auto restored, ViewMetadataFromJsonString(text));
+    EXPECT_EQ(*metadata, *restored);
   }
+}
+
+TEST(ViewMetadataJsonTest, RejectsAmbiguousIdsAndMalformedSchemaStructure) {
   for (const auto* key : {"schemas", "versions"}) {
     auto value = ValidMetadataJson();
     value[key].push_back(value[key][0]);
-    EXPECT_THAT(ViewMetadataFromJson(value), IsError(ErrorKind::kInvalid));
+    EXPECT_THAT(ViewMetadataFromJson(value), IsError(ErrorKind::kValidationFailed));
   }
   auto value = ValidMetadataJson();
   value["schemas"][0]["fields"][1]["id"] = 1;
-  EXPECT_THAT(ViewMetadataFromJson(value), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(ViewMetadataFromJson(value), IsError(ErrorKind::kValidationFailed));
 }
 
-TEST(ViewMetadataJsonTest, RejectsUnicodeDuplicateDialects) {
+TEST(ViewMetadataJsonTest, ReadsUnicodeDuplicateDialectsButCreationRejectsThem) {
   auto value = ValidMetadataJson();
   auto& representations = value["versions"][0]["representations"];
   representations[0]["dialect"] = "Éngine";
   auto duplicate = representations[0];
   duplicate["dialect"] = "éngine";
   representations.push_back(std::move(duplicate));
-  EXPECT_THAT(ViewMetadataFromJson(value), IsError(ErrorKind::kInvalid));
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata, ViewMetadataFromJson(value));
+  EXPECT_THAT(metadata->Validate(), IsError(ErrorKind::kValidationFailed));
+  ICEBERG_UNWRAP_OR_FAIL(auto serialized, ToJson(*metadata));
+  EXPECT_EQ(serialized, value);
 }
 
 TEST(ViewMetadataJsonTest, PreservesUnknownRepresentationFieldsAndValueEquality) {
@@ -409,18 +429,18 @@ TEST(ViewMetadataJsonTest, ReservesTheSqlDiscriminator) {
     EXPECT_THAT(ViewRepresentationFromJson(json{{"type", type}}),
                 IsError(ErrorKind::kJsonParseError));
     ViewRepresentation invalid = UnknownViewRepresentation{.type = type};
-    EXPECT_THAT(ToJson(invalid), IsError(ErrorKind::kInvalid));
+    EXPECT_THAT(ToJson(invalid), IsError(ErrorKind::kValidationFailed));
   }
 }
 
 TEST(ViewMetadataJsonTest, RejectsAnUnknownPayloadThatOverridesType) {
   ViewRepresentation invalid = UnknownViewRepresentation{
       .type = "cypher", .extra_fields = {{"type", "sql"}, {"sql", "SELECT 1"}}};
-  EXPECT_THAT(ToJson(invalid), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(ToJson(invalid), IsError(ErrorKind::kValidationFailed));
   ICEBERG_UNWRAP_OR_FAIL(auto metadata, ViewMetadataFromJson(ValidMetadataJson()));
   metadata->versions[0]->representations.push_back(std::move(invalid));
-  EXPECT_THAT(metadata->Validate(), IsError(ErrorKind::kInvalid));
-  EXPECT_THAT(ToJson(*metadata), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(metadata->Validate(), IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(ToJson(*metadata), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataJsonTest, ValidatesBeforeSerializationAndDoesNotMutateMetadata) {
@@ -429,21 +449,74 @@ TEST(ViewMetadataJsonTest, ValidatesBeforeSerializationAndDoesNotMutateMetadata)
   EXPECT_THAT(ToJson(*metadata), IsOk());
   EXPECT_EQ(*metadata, *before);
   metadata->schemas.push_back(nullptr);
-  EXPECT_THAT(ToJson(*metadata), IsError(ErrorKind::kInvalid));
-  EXPECT_THAT(ToJsonString(*metadata), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(ToJson(*metadata), IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(ToJsonString(*metadata), IsError(ErrorKind::kValidationFailed));
   metadata->schemas.pop_back();
   metadata->versions.push_back(nullptr);
-  EXPECT_THAT(ToJson(*metadata), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(ToJson(*metadata), IsError(ErrorKind::kValidationFailed));
 }
 
 TEST(ViewMetadataJsonTest, ReusesViewSchemaRules) {
   auto value = ValidMetadataJson();
   value["schemas"][0]["fields"] = json::array(
-      {{{"id", 1}, {"name", "unknown"}, {"required", true}, {"type", "unknown"}},
+      {{{"id", 1}, {"name", "unknown"}, {"required", false}, {"type", "unknown"}},
        {{"id", 2}, {"name", "ts"}, {"required", false}, {"type", "timestamp_ns"}}});
   ICEBERG_UNWRAP_OR_FAIL(auto metadata, ViewMetadataFromJson(value));
   ICEBERG_UNWRAP_OR_FAIL(auto serialized, ToJson(*metadata));
   EXPECT_EQ(serialized, value);
+}
+
+TEST(ViewMetadataJsonTest, DefersMissingReferencesUntilAccess) {
+  auto value = ValidMetadataJson();
+  value["versions"][0]["schema-id"] = 99;
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata, ViewMetadataFromJson(value));
+  EXPECT_THAT(metadata->CurrentVersion(), IsOk());
+  EXPECT_THAT(metadata->CurrentSchema(), IsError(ErrorKind::kNotFound));
+  EXPECT_THAT(metadata->SchemaById(99), IsError(ErrorKind::kNotFound));
+  value["current-version-id"] = 99;
+  ICEBERG_UNWRAP_OR_FAIL(auto missing_version, ViewMetadataFromJson(value));
+  EXPECT_THAT(missing_version->CurrentVersion(), IsError(ErrorKind::kNotFound));
+  EXPECT_THAT(missing_version->CurrentSchema(), IsError(ErrorKind::kNotFound));
+  EXPECT_THAT(missing_version->VersionById(99), IsError(ErrorKind::kNotFound));
+}
+
+TEST(ViewMetadataJsonTest, PreservesLegacyRepresentationsInStandaloneSerde) {
+  for (const auto& value : {json{{"type", "sql"}, {"sql", ""}, {"dialect", ""}},
+                            json{{"type", ""}, {"payload", "future"}}}) {
+    ICEBERG_UNWRAP_OR_FAIL(auto representation, ViewRepresentationFromJson(value));
+    ICEBERG_UNWRAP_OR_FAIL(auto serialized, ToJson(representation));
+    EXPECT_EQ(serialized, value);
+  }
+}
+
+TEST(ViewMetadataJsonTest, RejectsRequiredUnknownFieldsAndDuplicateNames) {
+  auto value = ValidMetadataJson();
+  value["schemas"][0]["fields"][0]["required"] = true;
+  value["schemas"][0]["fields"][0]["type"] = "unknown";
+  EXPECT_THAT(ViewMetadataFromJson(value), IsError(ErrorKind::kValidationFailed));
+  value = ValidMetadataJson();
+  value["schemas"][0]["fields"][1]["name"] = value["schemas"][0]["fields"][0]["name"];
+  EXPECT_THAT(ViewMetadataFromJson(value), IsError(ErrorKind::kValidationFailed));
+}
+
+TEST(ViewMetadataJsonTest, UsesTypedPropertiesWithoutChangingStringMapRepresentation) {
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata, ViewMetadataFromJson(ValidMetadataJson()));
+  auto properties = ViewProperties::FromMap(metadata->properties);
+  EXPECT_EQ(properties.Get(ViewProperties::kVersionHistorySize), 10);
+  EXPECT_EQ(properties.Get(ViewProperties::kMetadataCompression), "gzip");
+  properties.Set(ViewProperties::kVersionHistorySize, 25);
+  properties.Set(ViewProperties::kReplaceDropDialectAllowed, true);
+  properties.mutable_configs()["custom.property"] = "preserved";
+  metadata->properties = properties.configs();
+  ICEBERG_UNWRAP_OR_FAIL(auto serialized, ToJson(*metadata));
+  EXPECT_EQ(serialized["properties"]["version.history.num-entries"], "25");
+  EXPECT_EQ(serialized["properties"]["replace.drop-dialect.allowed"], "true");
+  EXPECT_FALSE(serialized["properties"].contains("write.metadata.compression-codec"));
+  ICEBERG_UNWRAP_OR_FAIL(auto restored, ViewMetadataFromJson(serialized));
+  const auto restored_properties = ViewProperties::FromMap(restored->properties);
+  EXPECT_EQ(restored_properties.Get(ViewProperties::kVersionHistorySize), 25);
+  EXPECT_TRUE(restored_properties.Get(ViewProperties::kReplaceDropDialectAllowed));
+  EXPECT_EQ(restored_properties.configs().at("custom.property"), "preserved");
 }
 
 TEST(ViewMetadataJsonTest, RejectsMalformedStringsAndExcessiveNesting) {

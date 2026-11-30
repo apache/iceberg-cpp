@@ -45,12 +45,16 @@ ICEBERG_EXPORT nlohmann::json ToJson(const ViewHistoryEntry& entry);
 ICEBERG_EXPORT Result<ViewHistoryEntry> ViewHistoryEntryFromJson(
     const nlohmann::json& json);
 
-/// \brief Validate and serialize view metadata.
+/// \brief Serialize view metadata using the same structural checks as parsing.
+/// Does not enforce the stricter ViewMetadata::Validate() creation checks.
 ICEBERG_EXPORT Result<nlohmann::json> ToJson(const ViewMetadata& metadata);
 ICEBERG_EXPORT Result<std::string> ToJsonString(const ViewMetadata& metadata);
 
-/// \brief Parse structural JSON fields, then validate the complete metadata.
-/// Structural errors return kJsonParseError; metadata invariants return kInvalid.
+/// \brief Parse view metadata, checking supported format, schema structure and IDs.
+/// Missing references and duplicate dialects are accepted for compatibility with
+/// existing metadata. Use ViewMetadata::Validate() for strict creation checks.
+/// Structural JSON errors return kJsonParseError; invalid schema structure and
+/// duplicate IDs return kValidationFailed.
 ICEBERG_EXPORT Result<std::unique_ptr<ViewMetadata>> ViewMetadataFromJson(
     const nlohmann::json& json);
 
