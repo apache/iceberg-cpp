@@ -418,9 +418,12 @@ class StrictMetricsVisitor : public BoundVisitor<bool> {
     if (upper_it != data_file_.upper_bounds.cend()) {
       ICEBERG_ASSIGN_OR_RAISE(auto upper, ParseBound(expr, upper_it->second));
       if (upper.IsNaN()) {
-        return kRowsMightNotMatch;
+        if (std::ranges::any_of(literal_set, &Literal::IsNaN)) {
+          return kRowsMightNotMatch;
+        }
+      } else {
+        upper_bound = std::move(upper);
       }
-      upper_bound = std::move(upper);
     }
 
     if (!lower_bound.has_value() && !upper_bound.has_value()) {

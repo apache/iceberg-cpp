@@ -1234,46 +1234,63 @@ TEST_F(StrictMetricsEvaluatorMigratedTest, NotStartsWithRejectsInvalidBind) {
 }
 
 TEST_F(StrictMetricsEvaluatorMigratedTest, NegativeNaNUpperBound) {
-  const float neg_float_nan = -std::numeric_limits<float>::quiet_NaN();
-  const double neg_double_nan = -std::numeric_limits<double>::quiet_NaN();
+  const float float_nan = std::numeric_limits<float>::quiet_NaN();
+  const double double_nan = std::numeric_limits<double>::quiet_NaN();
 
-  auto check = [&](const std::string& col, int32_t field_id, std::optional<Literal> lower,
-                   const Literal& upper, const Literal& lit, const Literal& other) {
+  auto make_file = [](int32_t id, std::optional<Literal> lower, const Literal& upper) {
     auto file = std::make_shared<DataFile>();
-    file->file_path = "nan_bounds.orc";
-    file->file_format = FileFormatType::kOrc;
     file->record_count = 50;
-    file->value_counts = {{field_id, 50L}};
-    file->null_value_counts = {{field_id, 0L}};
-    file->nan_value_counts = {{field_id, 0L}};
-    if (lower.has_value()) {
-      file->lower_bounds = {{field_id, lower->Serialize().value()}};
+    file->value_counts = {{id, 50L}};
+    file->null_value_counts = {{id, 0L}};
+    file->nan_value_counts = {{id, 0L}};
+    if (lower) {
+      file->lower_bounds = {{id, lower->Serialize().value()}};
     }
-    file->upper_bounds = {{field_id, upper.Serialize().value()}};
-
-    ExpectShouldRead(Expressions::LessThan(col, lit), kRowsMightNotMatch, file);
-    ExpectShouldRead(Expressions::LessThanOrEqual(col, lit), kRowsMightNotMatch, file);
-    ExpectShouldRead(Expressions::NotEqual(col, lit), kRowsMightNotMatch, file);
-    ExpectShouldRead(Expressions::NotIn(col, {lit, other}), kRowsMightNotMatch, file);
+    file->upper_bounds = {{id, upper.Serialize().value()}};
+    return file;
   };
 
-  // Both bounds -NaN.
-  check("no_nans", 10, Literal::Float(neg_float_nan), Literal::Float(neg_float_nan),
-        Literal::Float(50.0F), Literal::Float(60.0F));
-  check("no_nan_stats", 14, Literal::Double(neg_double_nan),
-        Literal::Double(neg_double_nan), Literal::Double(50.0), Literal::Double(60.0));
+  // Both bounds -NaN, missing lower, and lower=10 with upper=-NaN must not match 50.
+  for (const auto& lower : std::vector<std::optional<Literal>>{
+           Literal::Float(-float_nan), std::nullopt, Literal::Float(10.0F)}) {
+    auto file = make_file(10, lower, Literal::Float(-float_nan));
+    ExpectShouldRead(Expressions::LessThan("no_nans", Literal::Float(50.0F)),
+                     kRowsMightNotMatch, file);
+    ExpectShouldRead(Expressions::LessThanOrEqual("no_nans", Literal::Float(50.0F)),
+                     kRowsMightNotMatch, file);
+    ExpectShouldRead(Expressions::NotEqual("no_nans", Literal::Float(50.0F)),
+                     kRowsMightNotMatch, file);
+    ExpectShouldRead(
+        Expressions::NotIn("no_nans", {Literal::Float(50.0F), Literal::Float(60.0F)}),
+        kRowsMightNotMatch, file);
+  }
+  for (const auto& lower : std::vector<std::optional<Literal>>{
+           Literal::Double(-double_nan), std::nullopt, Literal::Double(10.0)}) {
+    auto file = make_file(14, lower, Literal::Double(-double_nan));
+    ExpectShouldRead(Expressions::LessThan("no_nan_stats", Literal::Double(50.0)),
+                     kRowsMightNotMatch, file);
+    ExpectShouldRead(Expressions::LessThanOrEqual("no_nan_stats", Literal::Double(50.0)),
+                     kRowsMightNotMatch, file);
+    ExpectShouldRead(Expressions::NotEqual("no_nan_stats", Literal::Double(50.0)),
+                     kRowsMightNotMatch, file);
+    ExpectShouldRead(Expressions::NotIn("no_nan_stats",
+                                        {Literal::Double(50.0), Literal::Double(60.0)}),
+                     kRowsMightNotMatch, file);
+  }
 
-  // Missing lower bound with -NaN upper bound (reaches upper check in NotEq/NotIn).
-  check("no_nans", 10, std::nullopt, Literal::Float(neg_float_nan), Literal::Float(50.0F),
-        Literal::Float(60.0F));
-  check("no_nan_stats", 14, std::nullopt, Literal::Double(neg_double_nan),
-        Literal::Double(50.0), Literal::Double(60.0));
-
-  // Finite lower bound with -NaN upper bound.
-  check("no_nans", 10, Literal::Float(1.0F), Literal::Float(neg_float_nan),
-        Literal::Float(50.0F), Literal::Float(60.0F));
-  check("no_nan_stats", 14, Literal::Double(1.0), Literal::Double(neg_double_nan),
-        Literal::Double(50.0), Literal::Double(60.0));
+  // With lower=10 and NaN upper, NotIn still use lower unless the set contains NaN.
+  for (double upper : {double_nan, -double_nan}) {
+    auto file = make_file(14, Literal::Double(10.0), Literal::Double(upper));
+    ExpectShouldRead(
+        Expressions::NotIn("no_nan_stats", {Literal::Double(1.0), Literal::Double(2.0)}),
+        kRowsMustMatch, file);
+    ExpectShouldRead(Expressions::NotIn("no_nan_stats", {Literal::Double(1.0),
+                                                         Literal::Double(double_nan)}),
+                     kRowsMightNotMatch, file);
+    ExpectShouldRead(Expressions::NotIn("no_nan_stats", {Literal::Double(1.0),
+                                                         Literal::Double(-double_nan)}),
+                     kRowsMightNotMatch, file);
+  }
 }
 
 TEST(StrictMetricsEvaluatorRegressionTest, MissingNullCountForField) {
