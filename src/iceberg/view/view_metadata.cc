@@ -31,6 +31,7 @@
 #include "iceberg/util/type_util.h"
 #include "iceberg/util/uuid.h"
 #include "iceberg/util/visit_type.h"
+#include "iceberg/view/view_metadata_internal.h"
 
 namespace iceberg {
 
@@ -55,25 +56,15 @@ Status ValidateViewSchema(const Schema& schema) {
 
 }  // namespace
 
-/// TODO(view): Current validation is much stricter than Java implementation.
-Status ViewMetadata::Validate() const {
-  if (format_version != kSupportedViewFormatVersion) {
-    return ValidationFailed("Unsupported view format version: {}",
-                            static_cast<int>(format_version));
-  }
-  if (auto uuid = Uuid::FromString(view_uuid); !uuid.has_value()) {
-    return ValidationFailed("Invalid view UUID '{}': {}", view_uuid,
-                            uuid.error().message);
-  }
-  if (location.empty()) {
-    return ValidationFailed("View location must not be empty");
-  }
-  if (schemas.empty()) {
-    return ValidationFailed("View metadata must list at least one schema");
-  }
+namespace internal {
 
+Status ValidateViewMetadataForRead(const ViewMetadata& metadata) {
+  if (metadata.format_version != ViewMetadata::kSupportedViewFormatVersion) {
+    return ValidationFailed("Unsupported view format version: {}",
+                            static_cast<int>(metadata.format_version));
+  }
   std::unordered_set<int32_t> schema_ids;
-  for (const auto& schema : schemas) {
+  for (const auto& schema : metadata.schemas) {
     if (schema == nullptr) {
       return ValidationFailed("View schemas must not be null");
     }
@@ -85,18 +76,42 @@ Status ViewMetadata::Validate() const {
                               status.error().message);
     }
   }
-
-  if (versions.empty()) {
-    return ValidationFailed("View metadata must list at least one version");
-  }
   std::unordered_set<int32_t> version_ids;
-  for (const auto& version : versions) {
+  for (const auto& version : metadata.versions) {
     if (version == nullptr) {
       return ValidationFailed("View versions must not be null");
     }
     if (!version_ids.insert(version->version_id).second) {
       return ValidationFailed("Duplicate view version ID: {}", version->version_id);
     }
+  }
+  return {};
+}
+
+}  // namespace internal
+
+Status ViewMetadata::Validate() const {
+  ICEBERG_RETURN_UNEXPECTED(internal::ValidateViewMetadataForRead(*this));
+  if (auto uuid = Uuid::FromString(view_uuid); !uuid.has_value()) {
+    return ValidationFailed("Invalid view UUID '{}': {}", view_uuid,
+                            uuid.error().message);
+  }
+  if (location.empty()) {
+    return ValidationFailed("View location must not be empty");
+  }
+  if (schemas.empty()) {
+    return ValidationFailed("View metadata must list at least one schema");
+  }
+  if (versions.empty()) {
+    return ValidationFailed("View metadata must list at least one version");
+  }
+  std::unordered_set<int32_t> schema_ids;
+  for (const auto& schema : schemas) {
+    schema_ids.insert(schema->schema_id());
+  }
+  std::unordered_set<int32_t> version_ids;
+  for (const auto& version : versions) {
+    version_ids.insert(version->version_id);
   }
   if (!version_ids.contains(current_version_id)) {
     return ValidationFailed("Current version ID {} is not a listed view version",
@@ -139,7 +154,8 @@ Status ViewMetadata::Validate() const {
               version->version_id);
         }
         if (unknown.extra_fields.contains("type")) {
-          return ValidationFailed("Unknown view representation fields must not contain 'type'");
+          return ValidationFailed(
+              "Unknown view representation fields must not contain 'type'");
         }
         if (StringUtils::EqualsIgnoreCase(unknown.type, kSqlRepresentationType)) {
           return ValidationFailed(

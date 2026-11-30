@@ -180,6 +180,7 @@ set(ICEBERG_SOURCES
     util/uuid.cc
     view/json_serde.cc
     view/view_metadata.cc
+    view/view_properties.cc
     view/view_version.cc)
 
 set(ICEBERG_STATIC_BUILD_INTERFACE_LIBS)

@@ -33,6 +33,7 @@
 #include "iceberg/util/string_util.h"
 #include "iceberg/util/timepoint.h"
 #include "iceberg/view/json_serde_internal.h"
+#include "iceberg/view/view_metadata_internal.h"
 
 namespace iceberg {
 namespace {
@@ -102,17 +103,14 @@ bool IsSqlType(std::string_view type) {
 }
 
 Status ValidateRepresentation(const ViewRepresentation& representation) {
-  if (const auto* sql = GetSql(representation)) {
-    if (sql->sql.empty() || sql->dialect.empty()) {
-      return Invalid("SQL view representations require non-empty SQL and dialect");
-    }
-  } else {
-    const auto& unknown = std::get<UnknownViewRepresentation>(representation);
-    if (unknown.type.empty() || IsSqlType(unknown.type)) {
-      return Invalid("Unknown view representation must have a non-SQL type");
+  if (const auto* unknown_ptr = std::get_if<UnknownViewRepresentation>(&representation)) {
+    const auto& unknown = *unknown_ptr;
+    if (IsSqlType(unknown.type)) {
+      return ValidationFailed("Unknown view representation must have a non-SQL type");
     }
     if (unknown.extra_fields.contains("type")) {
-      return Invalid("Unknown view representation fields must not contain 'type'");
+      return ValidationFailed(
+          "Unknown view representation fields must not contain 'type'");
     }
   }
   return {};
@@ -204,7 +202,7 @@ Result<ViewHistoryEntry> ViewHistoryEntryFromJson(const nlohmann::json& json) {
 }
 
 Result<nlohmann::json> ToJson(const ViewMetadata& metadata) {
-  ICEBERG_RETURN_UNEXPECTED(metadata.Validate());
+  ICEBERG_RETURN_UNEXPECTED(internal::ValidateViewMetadataForRead(metadata));
   nlohmann::json schemas = nlohmann::json::array();
   for (const auto& schema : metadata.schemas) {
     ICEBERG_ASSIGN_OR_RAISE(auto value, ToJson(*schema));
@@ -264,7 +262,7 @@ Result<std::unique_ptr<ViewMetadata>> ViewMetadataFromJson(const nlohmann::json&
     metadata->version_log.push_back(value);
   }
   ICEBERG_ASSIGN_OR_RAISE(metadata->properties, FromJsonMap(json, kProperties));
-  ICEBERG_RETURN_UNEXPECTED(metadata->Validate());
+  ICEBERG_RETURN_UNEXPECTED(internal::ValidateViewMetadataForRead(*metadata));
   return metadata;
 }
 
