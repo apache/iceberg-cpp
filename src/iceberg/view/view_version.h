@@ -30,6 +30,8 @@
 #include <variant>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "iceberg/iceberg_export.h"
 #include "iceberg/table_identifier.h"
 #include "iceberg/util/timepoint.h"
@@ -55,6 +57,8 @@ struct ICEBERG_EXPORT SqlViewRepresentation {
 struct ICEBERG_EXPORT UnknownViewRepresentation {
   /// The representation type identifier from the metadata, such as "cypher".
   std::string type;
+  /// Representation-specific JSON fields, excluding the type discriminator.
+  nlohmann::json::object_t extra_fields;
 
   /// \brief Compare two unknown representations for equality.
   friend bool operator==(const UnknownViewRepresentation& lhs,

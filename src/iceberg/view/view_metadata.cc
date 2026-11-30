@@ -138,6 +138,9 @@ Status ViewMetadata::Validate() const {
               "View version {} has an unknown representation without a type",
               version->version_id);
         }
+        if (unknown.extra_fields.contains("type")) {
+          return ValidationFailed("Unknown view representation fields must not contain 'type'");
+        }
         if (StringUtils::EqualsIgnoreCase(unknown.type, kSqlRepresentationType)) {
           return ValidationFailed(
               "View version {} must use an SQL representation for type '{}'",
