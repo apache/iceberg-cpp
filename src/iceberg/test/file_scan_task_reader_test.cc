@@ -290,6 +290,22 @@ class FileScanTaskReaderTest : public TempFileTestBase {
     });
   }
 
+  Result<std::shared_ptr<DataFile>> MakeDataFileWithStoredSchema(
+      const std::shared_ptr<::arrow::Schema>& schema, const std::string& json) {
+    ICEBERG_ASSIGN_OR_RAISE(auto batch, MakeRecordBatch(schema, json));
+    ICEBERG_ARROW_ASSIGN_OR_RETURN(auto table,
+                                   ::arrow::Table::FromRecordBatches(schema, {batch}));
+    auto path = CreateNewTempFilePathWithSuffix(".parquet");
+    ICEBERG_ASSIGN_OR_RAISE(auto output, arrow::OpenArrowOutputStream(file_io_, path));
+    auto writer_properties =
+        ::parquet::ArrowWriterProperties::Builder().store_schema()->build();
+    ICEBERG_ARROW_RETURN_NOT_OK(::parquet::arrow::WriteTable(
+        *table, ::arrow::default_memory_pool(), output, table->num_rows(),
+        ::parquet::default_writer_properties(), writer_properties));
+    ICEBERG_ARROW_RETURN_NOT_OK(output->Close());
+    return MakeDataFileForPath(path, table->num_rows());
+  }
+
   Result<std::shared_ptr<DataFile>> MakeDataFile(std::shared_ptr<Schema> schema,
                                                  const std::string& json_data,
                                                  int64_t record_count = 3) {
@@ -844,6 +860,27 @@ TEST_F(FileScanTaskReaderTest, OpenRejectsCaseSensitiveResidualWithDifferentCase
               HasErrorMessage("Cannot find field 'ID' in struct"));
 }
 
+TEST_F(FileScanTaskReaderTest, ResidualFilterPreservesLargeStringOffsets) {
+  ICEBERG_UNWRAP_OR_FAIL(auto schema, MakeArrowSchema(*projected_schema_));
+  auto fields = schema->fields();
+  fields[1] = fields[1]->WithType(::arrow::large_utf8());
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto file, MakeDataFileWithStoredSchema(::arrow::schema(std::move(fields)),
+                                              R"([[1,"drop"],[2,null],[3,"keep"]])"));
+  FileScanTask task(file, {}, Expressions::Equal("name", Literal::String("keep")));
+  ICEBERG_UNWRAP_OR_FAIL(auto reader,
+                         FileScanTaskReader::Make({.io = file_io_,
+                                                   .table_schema = table_schema_,
+                                                   .projected_schema = projected_schema_,
+                                                   .apply_residuals = true}));
+  ICEBERG_UNWRAP_OR_FAIL(auto opened, reader->Open(task));
+  nanoarrow::UniqueArrayStream stream(&opened);
+  nanoarrow::UniqueSchema declared;
+  ASSERT_EQ(stream->get_schema(stream.get(), declared.get()), 0);
+  ASSERT_STREQ(declared->children[1]->format, "U");
+  ASSERT_NO_FATAL_FAILURE(VerifyStream(stream.get(), R"([[3,"keep"]])"));
+}
+
 TEST_F(FileScanTaskReaderTest, OpenAppliesResidualFilterOnNullValues) {
   // Null values never satisfy a comparison residual.
   ASSERT_NO_FATAL_FAILURE(VerifyResidualStream(
@@ -1373,25 +1410,6 @@ class FileScanTaskPhysicalSchemaTest
                                  "StoredMixedLargeList"};
     name += layouts[static_cast<size_t>(layout)];
     return name;
-  }
-
- protected:
-  Result<std::shared_ptr<DataFile>> MakeDataFileWithStoredSchema(
-      const std::shared_ptr<::arrow::Schema>& schema, const std::string& json) {
-    ICEBERG_ASSIGN_OR_RAISE(auto batch, MakeRecordBatch(schema, json));
-    ICEBERG_ARROW_ASSIGN_OR_RETURN(auto table,
-                                   ::arrow::Table::FromRecordBatches(schema, {batch}));
-    auto path = CreateNewTempFilePathWithSuffix(".parquet");
-    ICEBERG_ASSIGN_OR_RAISE(auto output, arrow::OpenArrowOutputStream(file_io_, path));
-    // store_schema() embeds the ARROW:schema metadata so the file keeps the exact
-    // list/large_list layout of `schema` instead of the reader's configured type.
-    auto writer_properties =
-        ::parquet::ArrowWriterProperties::Builder().store_schema()->build();
-    ICEBERG_ARROW_RETURN_NOT_OK(::parquet::arrow::WriteTable(
-        *table, ::arrow::default_memory_pool(), output, table->num_rows(),
-        ::parquet::default_writer_properties(), writer_properties));
-    ICEBERG_ARROW_RETURN_NOT_OK(output->Close());
-    return MakeDataFileForPath(path, table->num_rows());
   }
 };
 

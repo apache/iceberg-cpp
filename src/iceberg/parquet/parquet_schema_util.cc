@@ -429,7 +429,8 @@ Status ValidateParquetTypeCompatibility(
       }
       break;
     case TypeId::kString:
-      if (arrow_type->id() == ::arrow::Type::STRING) {
+      if (arrow_type->id() == ::arrow::Type::STRING ||
+          arrow_type->id() == ::arrow::Type::LARGE_STRING) {
         return {};
       }
       break;

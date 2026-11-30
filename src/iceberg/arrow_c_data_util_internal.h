@@ -71,6 +71,8 @@ class ICEBERG_EXPORT ProjectionContext {
   /// \param validate_batch Whether to perform full content validation. Disable only for
   /// trusted input.
   /// \param use_large_list Whether lists use 64-bit offsets. Must match the reader.
+  /// \param reader_schema Physical input schema when string offset widths are
+  /// determined by a file reader.
   /// \note It validates that output_schema selects or reorders complete top-level fields
   /// by field id. Nested pruning and type changes are rejected. Schema inputs are only
   /// used during construction; the context owns its physical Arrow schemas.
@@ -80,7 +82,8 @@ class ICEBERG_EXPORT ProjectionContext {
                                         const Schema& output_schema,
                                         ProjectBatchFunction project_batch_function,
                                         bool validate_batch = true,
-                                        bool use_large_list = false);
+                                        bool use_large_list = false,
+                                        const ArrowSchema* reader_schema = nullptr);
 
   ProjectionContext(ProjectionContext&&) noexcept;
   ProjectionContext& operator=(ProjectionContext&&) noexcept;

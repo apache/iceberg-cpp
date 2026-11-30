@@ -478,6 +478,8 @@ INSTANTIATE_TEST_SUITE_P(
             .iceberg_type = iceberg::timestamptz_ns()},
         FromArrowSchemaParam{.arrow_type = ::arrow::utf8(),
                              .iceberg_type = iceberg::string()},
+        FromArrowSchemaParam{.arrow_type = ::arrow::large_utf8(),
+                             .iceberg_type = iceberg::string()},
         FromArrowSchemaParam{.arrow_type = ::arrow::binary(),
                              .iceberg_type = iceberg::binary()},
         FromArrowSchemaParam{.arrow_type = ::arrow::extension::uuid(),

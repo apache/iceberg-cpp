@@ -343,6 +343,7 @@ Result<std::shared_ptr<Type>> FromArrowSchema(const ArrowSchema& schema) {
       }
     }
     case NANOARROW_TYPE_STRING:
+    case NANOARROW_TYPE_LARGE_STRING:
       return iceberg::string();
     case NANOARROW_TYPE_BINARY:
       return iceberg::binary();

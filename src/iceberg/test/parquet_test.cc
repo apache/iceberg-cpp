@@ -771,6 +771,40 @@ TEST_F(ParquetReaderTest, ReadSmallDecimalsWithStoredArrowSchema) {
   }
 }
 
+TEST_F(ParquetReaderTest, PreserveStoredStringOffsetWidths) {
+  auto field_id = [](int id) {
+    return ::arrow::key_value_metadata({"PARQUET:field_id"}, {std::to_string(id)});
+  };
+  auto lists =
+      ::arrow::list(::arrow::field("element", ::arrow::large_utf8(), true, field_id(4)));
+  auto stored =
+      ::arrow::struct_({::arrow::field("plain", ::arrow::utf8(), true, field_id(1)),
+                        ::arrow::field("large", ::arrow::large_utf8(), true, field_id(2)),
+                        ::arrow::field("nested", lists, true, field_id(3))});
+  ASSERT_NO_FATAL_FAILURE(CreateParquetFileWithArrowSchema(
+      stored,
+      R"([["a","first",["x",null]],["b",null,[]],["c","",null],["d","\u96ea",["y"]]])"));
+  auto projection = std::make_shared<Schema>(std::vector<SchemaField>{
+      SchemaField::MakeOptional(2, "renamed", string()),
+      SchemaField::MakeOptional(1, "plain", string()),
+      SchemaField::MakeOptional(
+          3, "nested", list(SchemaField::MakeOptional(4, "element", string())))});
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto reader,
+      ReaderFactoryRegistry::Open(
+          FileFormatType::kParquet,
+          {.path = temp_parquet_file_, .io = file_io_, .projection = projection}));
+  ICEBERG_UNWRAP_OR_FAIL(auto c_schema, reader->Schema());
+  auto schema = ::arrow::ImportSchema(&c_schema).ValueOrDie();
+  ASSERT_EQ(schema->field(0)->name(), "renamed");
+  ASSERT_EQ(schema->field(0)->type()->id(), ::arrow::Type::LARGE_STRING);
+  ASSERT_EQ(schema->field(1)->type()->id(), ::arrow::Type::STRING);
+  ASSERT_TRUE(schema->field(2)->type()->Equals(lists));
+  ASSERT_NO_FATAL_FAILURE(VerifyNextBatch(
+      *reader,
+      R"([["first","a",["x",null]],[null,"b",[]],["","c",null],["\u96ea","d",["y"]]])"));
+}
+
 TEST_F(ParquetReaderTest, ReadReorderedFieldsWithNulls) {
   CreateSimpleParquetFile();
 

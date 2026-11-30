@@ -40,7 +40,9 @@
 #include "iceberg/arrow/arrow_io_internal.h"
 #include "iceberg/arrow/arrow_status_internal.h"
 #include "iceberg/arrow/metadata_column_util_internal.h"
+#include "iceberg/arrow_c_data_guard_internal.h"
 #include "iceberg/expression/binder.h"
+#include "iceberg/nanoarrow_status_internal.h"
 #include "iceberg/parquet/parquet_data_util_internal.h"
 #include "iceberg/parquet/parquet_dictionary_row_group_filter_internal.h"
 #include "iceberg/parquet/parquet_metrics_row_group_filter_internal.h"
@@ -81,6 +83,40 @@ Result<SchemaProjection> BuildProjection(::parquet::arrow::FileReader* reader,
 
   ICEBERG_ASSIGN_OR_RAISE(auto projection, Project(read_schema, reader->manifest()));
   return projection;
+}
+
+// Follow the same projected indices as ProjectRecordBatch so renamed and reordered
+// fields inherit their physical string width. Synthesized fields keep their defaults.
+Status PreserveStringOffsets(const std::vector<FieldProjection>& projections,
+                             const ::arrow::FieldVector& source, ArrowSchema* output) {
+  ICEBERG_PRECHECK(std::cmp_equal(projections.size(), output->n_children),
+                   "Parquet projection does not match the output field count");
+  for (size_t i = 0; i < projections.size(); ++i) {
+    const auto& projection = projections[i];
+    if (projection.kind != FieldProjection::Kind::kProjected) {
+      continue;
+    }
+    auto source_index = std::get<size_t>(projection.from);
+    ICEBERG_PRECHECK(source_index < source.size(),
+                     "Projected field index {} exceeds the Parquet field count {}",
+                     source_index, source.size());
+    const auto& type = source[source_index]->type();
+    auto* field = output->children[i];
+    if (type->id() == ::arrow::Type::LARGE_STRING) {
+      ICEBERG_NANOARROW_RETURN_UNEXPECTED(
+          ArrowSchemaSetType(field, NANOARROW_TYPE_LARGE_STRING));
+    } else if (!projection.children.empty()) {
+      // Arrow wraps map keys and values in an entries struct.
+      if (type->id() == ::arrow::Type::MAP) {
+        ICEBERG_RETURN_UNEXPECTED(PreserveStringOffsets(
+            projection.children, type->field(0)->type()->fields(), field->children[0]));
+      } else {
+        ICEBERG_RETURN_UNEXPECTED(
+            PreserveStringOffsets(projection.children, type->fields(), field));
+      }
+    }
+  }
+  return {};
 }
 
 // Stored ARROW:schema metadata can override ArrowReaderProperties::set_list_type().
@@ -345,6 +381,10 @@ class ParquetReader::Impl {
     ArrowSchema arrow_schema;
     ICEBERG_RETURN_UNEXPECTED(
         ToArrowSchema(*read_schema_, &arrow_schema, use_large_list_));
+    internal::ArrowSchemaGuard schema_guard(&arrow_schema);
+    ICEBERG_RETURN_UNEXPECTED(PreserveStringOffsets(
+        projection_.fields, context->record_batch_reader_->schema()->fields(),
+        &arrow_schema));
     ICEBERG_ARROW_ASSIGN_OR_RETURN(context->output_arrow_schema_,
                                    ::arrow::ImportSchema(&arrow_schema));
 

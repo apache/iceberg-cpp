@@ -101,6 +101,20 @@ Result<std::vector<int32_t>> BuildSelectedFieldIndices(
   return selected_field_indices;
 }
 
+Status CopyStringOffsets(const ArrowSchema& source, ArrowSchema* target) {
+  if (std::string_view(source.format) == "U" && std::string_view(target->format) == "u") {
+    ICEBERG_NANOARROW_RETURN_UNEXPECTED(
+        ArrowSchemaSetType(target, NANOARROW_TYPE_LARGE_STRING));
+  }
+  ICEBERG_PRECHECK(source.n_children == target->n_children,
+                   "Reader and projected Arrow schemas have different child counts");
+  for (int64_t i = 0; i < target->n_children; ++i) {
+    ICEBERG_RETURN_UNEXPECTED(
+        CopyStringOffsets(*source.children[i], target->children[i]));
+  }
+  return {};
+}
+
 Status AppendValue(const ArrowSchema& input_schema, const ArrowArray& input_array,
                    const ArrowArrayView& input_view, int64_t row_index,
                    ArrowArray* output_array);
@@ -278,7 +292,7 @@ ProjectionContext::~ProjectionContext() {
 Result<ProjectionContext> ProjectionContext::Make(
     const Schema& input_schema, const Schema& output_schema,
     ProjectionContext::ProjectBatchFunction project_batch_function, bool validate_batch,
-    bool use_large_list) {
+    bool use_large_list, const ArrowSchema* reader_schema) {
   ICEBERG_ASSIGN_OR_RAISE(
       auto selected_field_indices,
       BuildSelectedFieldIndices(input_schema.fields(), output_schema.fields()));
@@ -287,9 +301,22 @@ Result<ProjectionContext> ProjectionContext::Make(
   context.project_batch_function_ = project_batch_function;
   context.validate_batch_ = validate_batch;
   ICEBERG_RETURN_UNEXPECTED(
-      ToArrowSchema(input_schema, &context.input_arrow_schema_, use_large_list));
-  ICEBERG_RETURN_UNEXPECTED(
       ToArrowSchema(output_schema, &context.output_arrow_schema_, use_large_list));
+  if (reader_schema != nullptr) {
+    ICEBERG_PRECHECK(
+        std::cmp_equal(reader_schema->n_children, input_schema.fields().size()),
+        "Reader schema does not match the number of input fields");
+    ICEBERG_NANOARROW_RETURN_UNEXPECTED(
+        ArrowSchemaDeepCopy(reader_schema, &context.input_arrow_schema_));
+    for (size_t i = 0; i < context.selected_field_indices_.size(); ++i) {
+      ICEBERG_RETURN_UNEXPECTED(
+          CopyStringOffsets(*reader_schema->children[context.selected_field_indices_[i]],
+                            context.output_arrow_schema_.children[i]));
+    }
+  } else {
+    ICEBERG_RETURN_UNEXPECTED(
+        ToArrowSchema(input_schema, &context.input_arrow_schema_, use_large_list));
+  }
   return context;
 }
 
