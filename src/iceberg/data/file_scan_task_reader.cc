@@ -295,6 +295,8 @@ class FileScanTaskReader::Impl {
 
     ICEBERG_ASSIGN_OR_RAISE(auto reader_schema, reader->Schema());
     internal::ArrowSchemaGuard reader_schema_guard(&reader_schema);
+    // Readers enforce the configured list type. Use the same setting for projection
+    // so pass-through and filtered batches match the stream's declared schema.
     ICEBERG_ASSIGN_OR_RAISE(
         auto projection_context,
         ProjectionContext::Make(*required_schema, *projected_schema_,

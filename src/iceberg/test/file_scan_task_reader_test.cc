@@ -297,6 +297,8 @@ class FileScanTaskReaderTest : public TempFileTestBase {
                                    ::arrow::Table::FromRecordBatches(schema, {batch}));
     auto path = CreateNewTempFilePathWithSuffix(".parquet");
     ICEBERG_ASSIGN_OR_RAISE(auto output, arrow::OpenArrowOutputStream(file_io_, path));
+    // store_schema() embeds the ARROW:schema metadata so the file keeps the exact
+    // list/large_list layout of `schema` instead of the reader's configured type.
     auto writer_properties =
         ::parquet::ArrowWriterProperties::Builder().store_schema()->build();
     ICEBERG_ARROW_RETURN_NOT_OK(::parquet::arrow::WriteTable(
