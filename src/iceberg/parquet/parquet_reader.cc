@@ -35,7 +35,6 @@
 #include <parquet/arrow/reader.h>
 #include <parquet/arrow/schema.h>
 #include <parquet/bloom_filter_reader.h>
-#include <parquet/exception.h>
 #include <parquet/file_reader.h>
 #include <parquet/properties.h>
 
@@ -319,17 +318,13 @@ class ParquetReader::Impl {
                                                           reader_properties));
         }
         if (should_read && bloom_filter_) {
-          try {
-            auto bloom_reader =
-                reader_->parquet_reader()->GetBloomFilterReader().RowGroup(
-                    row_group_index);
-            ICEBERG_ASSIGN_OR_RAISE(
-                should_read,
-                bloom_filter_->ShouldRead(reader_->manifest(), *row_group,
-                                          bloom_reader.get(), input_stream_.get()));
-          } catch (const ::parquet::ParquetException& e) {
-            return Invalid("Cannot read Parquet Bloom filter: {}", e.what());
-          }
+          auto make_bloom_reader = [this, row_group_index] {
+            return reader_->parquet_reader()->GetBloomFilterReader().RowGroup(
+                row_group_index);
+          };
+          ICEBERG_ASSIGN_OR_RAISE(
+              should_read, bloom_filter_->ShouldRead(reader_->manifest(), *row_group,
+                                                     make_bloom_reader));
         }
         if (should_read) {
           row_group_indices_[selected_count++] = row_group_index;

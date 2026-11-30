@@ -20,17 +20,25 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <unordered_map>
 
-#include <arrow/io/type_fwd.h>
-#include <parquet/arrow/schema.h>
-#include <parquet/bloom_filter_reader.h>
-#include <parquet/metadata.h>
+#include <parquet/type_fwd.h>
 
 #include "iceberg/iceberg_bundle_export.h"
 #include "iceberg/result.h"
 #include "iceberg/type_fwd.h"
+
+namespace parquet {
+
+class RowGroupBloomFilterReader;
+
+namespace arrow {
+struct SchemaManifest;
+}  // namespace arrow
+
+}  // namespace parquet
 
 namespace iceberg::parquet {
 
@@ -38,14 +46,16 @@ namespace iceberg::parquet {
 // False proves that no row can match; true still requires residual evaluation.
 class ICEBERG_BUNDLE_EXPORT ParquetBloomRowGroupFilter {
  public:
+  using BloomReaderFactory =
+      std::function<std::shared_ptr<::parquet::RowGroupBloomFilterReader>()>;
+
   static Result<std::unique_ptr<ParquetBloomRowGroupFilter>> Make(
       const std::shared_ptr<Expression>& filter,
       const ::parquet::SchemaDescriptor& file_schema);
 
   Result<bool> ShouldRead(const ::parquet::arrow::SchemaManifest& manifest,
                           const ::parquet::RowGroupMetaData& row_group,
-                          ::parquet::RowGroupBloomFilterReader* bloom_reader,
-                          ::arrow::io::RandomAccessFile* input = nullptr) const;
+                          const BloomReaderFactory& make_bloom_reader) const;
 
  private:
   ParquetBloomRowGroupFilter() = default;

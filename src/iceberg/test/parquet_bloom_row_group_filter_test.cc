@@ -24,19 +24,24 @@
 #include <limits>
 #include <map>
 #include <ranges>
+#include <string_view>
 
 #include <arrow/array.h>
+#include <arrow/buffer.h>
 #include <arrow/builder.h>
 #include <arrow/c/bridge.h>
 #include <arrow/extension/uuid.h>
 #include <arrow/io/memory.h>
 #include <arrow/json/from_string.h>
 #include <arrow/record_batch.h>
+#include <arrow/status.h>
 #include <arrow/table.h>
+#include <parquet/arrow/schema.h>
 #include <parquet/arrow/writer.h>
 #include <parquet/bloom_filter.h>
 #include <parquet/bloom_filter_reader.h>
 #include <parquet/column_writer.h>
+#include <parquet/exception.h>
 #include <parquet/file_reader.h>
 #include <parquet/file_writer.h>
 #include <parquet/metadata.h>
@@ -282,10 +287,10 @@ class ParquetBloomFilterTest : public ::testing::Test {
     ASSERT_EQ(expected.size(), metadata_->num_row_groups());
     for (int i = 0; i < metadata_->num_row_groups(); ++i) {
       SCOPED_TRACE(expression->ToString() + " group " + std::to_string(i));
-      auto bloom_reader = reader->GetBloomFilterReader().RowGroup(i);
       ICEBERG_UNWRAP_OR_FAIL(auto actual,
-                             filter->ShouldRead(manifest, *metadata_->RowGroup(i),
-                                                bloom_reader.get(), input.get()));
+                             filter->ShouldRead(manifest, *metadata_->RowGroup(i), [&] {
+                               return reader->GetBloomFilterReader().RowGroup(i);
+                             }));
       EXPECT_EQ(actual, expected[i]);
     }
   }
@@ -348,102 +353,102 @@ TEST_F(ParquetBloomFilterTest, PhysicalTypesAndSchemaPromotions) {
   const std::string timestamps =
       R"([["1970-01-01 00:00:00",0],["1970-01-01 00:00:10",1],["1970-01-01 00:00:05",2],["1970-01-01 00:00:15",3],["1970-01-01 00:00:00",4],["1970-01-01 00:00:10",5]])";
   const std::string strings = R"([["a",0],["z",1],["m",2],["z",3],["a",4],["z",5]])";
-  for (const auto& test :
-       std::vector<Case>{{.file_type = int32(),
-                          .read_type = int32(),
-                          .json = numbers,
-                          .present = Literal::Int(5),
-                          .absent = Literal::Int(7)},
-                         {.file_type = int32(),
-                          .read_type = int64(),
-                          .json = numbers,
-                          .present = Literal::Long(5),
-                          .absent = Literal::Long(7)},
-                         {.file_type = int64(),
-                          .read_type = int64(),
-                          .json = numbers,
-                          .present = Literal::Long(5),
-                          .absent = Literal::Long(7)},
-                         {.file_type = float32(),
-                          .read_type = float32(),
-                          .json = numbers,
-                          .present = Literal::Float(5),
-                          .absent = Literal::Float(7)},
-                         {.file_type = float32(),
-                          .read_type = float64(),
-                          .json = numbers,
-                          .present = Literal::Double(5),
-                          .absent = Literal::Double(7)},
-                         {.file_type = float64(),
-                          .read_type = float64(),
-                          .json = numbers,
-                          .present = Literal::Double(5),
-                          .absent = Literal::Double(7)},
-                         {.file_type = date(),
-                          .read_type = date(),
-                          .json = numbers,
-                          .present = Literal::Date(5),
-                          .absent = Literal::Date(7)},
-                         {.file_type = time(),
-                          .read_type = time(),
-                          .json = numbers,
-                          .present = Literal::Time(5),
-                          .absent = Literal::Time(7)},
-                         {.file_type = timestamp(),
-                          .read_type = timestamp(),
-                          .json = timestamps,
-                          .present = Literal::Timestamp(5000000),
-                          .absent = Literal::Timestamp(7000000)},
-                         {.file_type = timestamp_tz(),
-                          .read_type = timestamp_tz(),
-                          .json = timestamps,
-                          .present = Literal::TimestampTz(5000000),
-                          .absent = Literal::TimestampTz(7000000)},
-                         {.file_type = timestamp_ns(),
-                          .read_type = timestamp_ns(),
-                          .json = timestamps,
-                          .present = Literal::TimestampNs(5000000000),
-                          .absent = Literal::TimestampNs(7000000000)},
-                         {.file_type = timestamptz_ns(),
-                          .read_type = timestamptz_ns(),
-                          .json = timestamps,
-                          .present = Literal::TimestampTzNs(5000000000),
-                          .absent = Literal::TimestampTzNs(7000000000)},
-                         {.file_type = string(),
-                          .read_type = string(),
-                          .json = strings,
-                          .present = Literal::String("m"),
-                          .absent = Literal::String("x")},
-                         {.file_type = binary(),
-                          .read_type = binary(),
-                          .json = strings,
-                          .present = Literal::Binary({'m'}),
-                          .absent = Literal::Binary({'x'})},
-                         {.file_type = fixed(1),
-                          .read_type = fixed(1),
-                          .json = strings,
-                          .present = Literal::Fixed({'m'}),
-                          .absent = Literal::Fixed({'x'})},
-                         {.file_type = decimal(9, 2),
-                          .read_type = decimal(9, 2),
-                          .json = decimals,
-                          .present = Literal::Decimal(500, 9, 2),
-                          .absent = Literal::Decimal(700, 9, 2)},
-                         {.file_type = decimal(9, 2),
-                          .read_type = decimal(18, 2),
-                          .json = decimals,
-                          .present = Literal::Decimal(500, 18, 2),
-                          .absent = Literal::Decimal(700, 18, 2)},
-                         {.file_type = decimal(18, 2),
-                          .read_type = decimal(18, 2),
-                          .json = decimals,
-                          .present = Literal::Decimal(500, 18, 2),
-                          .absent = Literal::Decimal(700, 18, 2)},
-                         {.file_type = decimal(30, 2),
-                          .read_type = decimal(38, 2),
-                          .json = decimals,
-                          .present = Literal::Decimal(500, 38, 2),
-                          .absent = Literal::Decimal(700, 38, 2)}}) {
+  for (const auto& test : std::vector<Case>{
+           {.file_type = int32(),
+            .read_type = int32(),
+            .json = numbers,
+            .present = Literal::Int(5),
+            .absent = Literal::Int(7)},
+           {.file_type = int32(),
+            .read_type = int64(),
+            .json = numbers,
+            .present = Literal::Long(5),
+            .absent = Literal::Long(7)},
+           {.file_type = int64(),
+            .read_type = int64(),
+            .json = numbers,
+            .present = Literal::Long(5),
+            .absent = Literal::Long(7)},
+           {.file_type = float32(),
+            .read_type = float32(),
+            .json = numbers,
+            .present = Literal::Float(5),
+            .absent = Literal::Float(7)},
+           {.file_type = float32(),
+            .read_type = float64(),
+            .json = numbers,
+            .present = Literal::Double(5),
+            .absent = Literal::Double(7)},
+           {.file_type = float64(),
+            .read_type = float64(),
+            .json = numbers,
+            .present = Literal::Double(5),
+            .absent = Literal::Double(7)},
+           {.file_type = date(),
+            .read_type = date(),
+            .json = numbers,
+            .present = Literal::Date(5),
+            .absent = Literal::Date(7)},
+           {.file_type = time(),
+            .read_type = time(),
+            .json = numbers,
+            .present = Literal::Time(5),
+            .absent = Literal::Time(7)},
+           {.file_type = timestamp(),
+            .read_type = timestamp(),
+            .json = timestamps,
+            .present = Literal::Timestamp(5000000),
+            .absent = Literal::Timestamp(7000000)},
+           {.file_type = timestamp_tz(),
+            .read_type = timestamp_tz(),
+            .json = timestamps,
+            .present = Literal::TimestampTz(5000000),
+            .absent = Literal::TimestampTz(7000000)},
+           {.file_type = timestamp_ns(),
+            .read_type = timestamp_ns(),
+            .json = timestamps,
+            .present = Literal::TimestampNs(5000000000),
+            .absent = Literal::TimestampNs(7000000000)},
+           {.file_type = timestamptz_ns(),
+            .read_type = timestamptz_ns(),
+            .json = timestamps,
+            .present = Literal::TimestampTzNs(5000000000),
+            .absent = Literal::TimestampTzNs(7000000000)},
+           {.file_type = string(),
+            .read_type = string(),
+            .json = strings,
+            .present = Literal::String("m"),
+            .absent = Literal::String("x")},
+           {.file_type = binary(),
+            .read_type = binary(),
+            .json = R"([["a",0],["z",1],["m\u0000p",2],["z",3],["m\u0000q",4],["z",5]])",
+            .present = Literal::Binary({'m', 0, 'p'}),
+            .absent = Literal::Binary({'m', 0, 'x'})},
+           {.file_type = fixed(1),
+            .read_type = fixed(1),
+            .json = strings,
+            .present = Literal::Fixed({'m'}),
+            .absent = Literal::Fixed({'x'})},
+           {.file_type = decimal(9, 2),
+            .read_type = decimal(9, 2),
+            .json = decimals,
+            .present = Literal::Decimal(500, 9, 2),
+            .absent = Literal::Decimal(700, 9, 2)},
+           {.file_type = decimal(9, 2),
+            .read_type = decimal(18, 2),
+            .json = decimals,
+            .present = Literal::Decimal(500, 18, 2),
+            .absent = Literal::Decimal(700, 18, 2)},
+           {.file_type = decimal(18, 2),
+            .read_type = decimal(18, 2),
+            .json = decimals,
+            .present = Literal::Decimal(500, 18, 2),
+            .absent = Literal::Decimal(700, 18, 2)},
+           {.file_type = decimal(30, 2),
+            .read_type = decimal(38, 2),
+            .json = decimals,
+            .present = Literal::Decimal(500, 38, 2),
+            .absent = Literal::Decimal(700, 38, 2)}}) {
     SCOPED_TRACE(test.file_type->ToString() + " -> " + test.read_type->ToString());
     SetKeyType(test.file_type);
     ASSERT_THAT(Write(false, test.json), IsOk());
@@ -465,9 +470,10 @@ TEST_F(ParquetBloomFilterTest, ParquetGoThreeBlockBloomFilter) {
   auto io = std::static_pointer_cast<MockFileIO>(io_);
   io->AddFile(path_, std::string(std::istreambuf_iterator<char>(file), {}));
   auto options = Options(Expressions::Equal("key", Literal::Int(42)));
-  Check(options, std::views::iota(0, 60) | std::ranges::to<std::vector<int64_t>>());
+  const auto expected = std::views::iota(0, 60) | std::ranges::to<std::vector<int64_t>>();
+  Check(options, expected);
 
-  // A 95-byte bitset ends in a partial block and must still report an error.
+  // Arrow reports the same unsupported length for a partial block.
   ICEBERG_UNWRAP_OR_FAIL(auto input, arrow::OpenArrowInputStream(io_, path_));
   auto reader = ::parquet::ParquetFileReader::Open(input);
   auto offset = reader->metadata()->RowGroup(0)->ColumnChunk(0)->bloom_filter_offset();
@@ -475,7 +481,7 @@ TEST_F(ParquetBloomFilterTest, ParquetGoThreeBlockBloomFilter) {
   auto& size_byte = io->FileData(path_).at(*offset + 1);
   ASSERT_EQ(size_byte, std::byte{0xc0});  // Compact I32 96: c0 01.
   size_byte = std::byte{0xbe};            // Compact I32 95: be 01.
-  EXPECT_THAT(Read(options), HasErrorMessage("Cannot read Parquet Bloom filter"));
+  Check(options, expected);
 }
 
 TEST_F(ParquetBloomFilterTest, MissingBloomFiltersAndFields) {
@@ -652,24 +658,89 @@ TEST_F(ParquetBloomFilterTest, UuidBoundsUseUnsignedByteOrder) {
       {2, 3});
 }
 
+class SerializedBloomReader : public ::parquet::RowGroupBloomFilterReader {
+ public:
+  explicit SerializedBloomReader(std::string_view bytes) : bytes_(bytes) {}
+
+  std::unique_ptr<::parquet::BloomFilter> GetColumnBloomFilter(int) override {
+    ::arrow::io::BufferReader input(::arrow::Buffer::Wrap(bytes_.data(), bytes_.size()));
+    return std::make_unique<::parquet::BlockSplitBloomFilter>(
+        ::parquet::BlockSplitBloomFilter::Deserialize(
+            ::parquet::default_reader_properties(), &input));
+  }
+
+ private:
+  std::string_view bytes_;
+};
+
+TEST_F(ParquetBloomFilterTest, UnusableBloomPayloadsRetainGroups) {
+  using namespace std::string_view_literals;
+  ASSERT_THAT(Write(), IsOk());
+  ::parquet::arrow::SchemaManifest manifest;
+  ASSERT_TRUE(::parquet::arrow::SchemaManifest::Make(
+                  metadata_->schema(), nullptr,
+                  ::parquet::default_arrow_reader_properties(), &manifest)
+                  .ok());
+  auto expression = Expressions::Equal("key", Literal::Int(0));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto filter,
+      ParquetBloomRowGroupFilter::Make(Options(expression).filter, *metadata_->schema()));
+  auto row_group = metadata_->RowGroup(0);
+  auto read_with = [&](std::string_view bytes) {
+    return filter->ShouldRead(manifest, *row_group, [bytes] {
+      return std::make_shared<SerializedBloomReader>(bytes);
+    });
+  };
+
+  // Compact Thrift with algorithm (field 2) before numBytes (field 1, value 96).
+  constexpr auto reordered_header =
+      "\x2c\x1c\x00\x00\x05\x02\xc0\x01\x2c\x1c\x00\x00\x1c\x1c\x00\x00\x00"sv;
+  auto three_blocks = std::string(reordered_header);
+  three_blocks.append(96, static_cast<char>(0xff));
+  EXPECT_THAT(read_with(three_blocks), HasValue(::testing::Eq(true)));
+
+  constexpr auto standard_fields =
+      "\x1c\x1c\x00\x00\x1c\x1c\x00\x00\x1c\x1c\x00\x00\x00"sv;
+  // Arrow checks the 128 MiB limit during header validation.
+  auto oversized_header = std::string("\x15\xc0\x80\x80\x80\x01"sv);
+  oversized_header.append(standard_fields);
+  EXPECT_THAT(read_with(oversized_header), HasValue(::testing::Eq(true)));
+
+  auto empty_header = std::string("\x15\x00"sv);
+  empty_header.append(standard_fields);
+  EXPECT_THAT(read_with(empty_header), HasValue(::testing::Eq(true)));
+  EXPECT_THAT(read_with(reordered_header), HasValue(::testing::Eq(true)));
+}
+
 class CountingBloomReader : public ::parquet::RowGroupBloomFilterReader {
  public:
-  enum class Mode { kNormal, kMissing, kThrow, kSaturated, kThrowSecondColumn };
+  enum class Mode {
+    kNormal,
+    kMissing,
+    kMalformed,
+    kIoError,
+    kSaturated,
+    kSecondColumnIoError
+  };
   CountingBloomReader(std::shared_ptr<::parquet::RowGroupBloomFilterReader> delegate,
                       Mode mode)
       : delegate_(std::move(delegate)), mode_(mode) {}
   std::unique_ptr<::parquet::BloomFilter> GetColumnBloomFilter(int i) override {
     ++calls;
     switch (mode_) {
-      case Mode::kThrowSecondColumn:
+      case Mode::kSecondColumnIoError:
         if (i == 1) {
-          throw ::parquet::ParquetException("test Bloom read failure");
+          throw ::parquet::ParquetStatusException(
+              ::arrow::Status::IOError("test Bloom read failure"));
         }
         return delegate_->GetColumnBloomFilter(i);
       case Mode::kMissing:
         return nullptr;
-      case Mode::kThrow:
-        throw ::parquet::ParquetException("test Bloom read failure");
+      case Mode::kMalformed:
+        throw ::parquet::ParquetException("test malformed Bloom payload");
+      case Mode::kIoError:
+        throw ::parquet::ParquetStatusException(
+            ::arrow::Status::IOError("test Bloom read failure"));
       case Mode::kSaturated: {
         std::array<uint8_t, 32> bits;
         bits.fill(0xff);
@@ -702,7 +773,8 @@ TEST_F(ParquetBloomFilterTest, InWithNaNDoesNotLoadBloomFilters) {
                   metadata_->schema(), nullptr,
                   ::parquet::default_arrow_reader_properties(), &manifest)
                   .ok());
-  CountingBloomReader tracked(nullptr, CountingBloomReader::Mode::kThrow);
+  auto tracked =
+      std::make_shared<CountingBloomReader>(nullptr, CountingBloomReader::Mode::kIoError);
   for (const auto& expression : {std::shared_ptr<Expression>(std::move(in)),
                                  Expressions::Not(std::move(not_in))}) {
     ICEBERG_UNWRAP_OR_FAIL(auto filter,
@@ -710,11 +782,12 @@ TEST_F(ParquetBloomFilterTest, InWithNaNDoesNotLoadBloomFilters) {
                                                             *metadata_->schema()));
     for (int i = 0; i < metadata_->num_row_groups(); ++i) {
       ICEBERG_UNWRAP_OR_FAIL(
-          auto read, filter->ShouldRead(manifest, *metadata_->RowGroup(i), &tracked));
+          auto read,
+          filter->ShouldRead(manifest, *metadata_->RowGroup(i), [&] { return tracked; }));
       EXPECT_TRUE(read);
     }
   }
-  EXPECT_EQ(tracked.calls, 0);
+  EXPECT_EQ(tracked->calls, 0);
 }
 
 TEST_F(ParquetBloomFilterTest, CacheReadErrorsAndFalsePositives) {
@@ -731,20 +804,29 @@ TEST_F(ParquetBloomFilterTest, CacheReadErrorsAndFalsePositives) {
                        Expressions::In("key", {Literal::Int(101), Literal::Int(102)}));
   ICEBERG_UNWRAP_OR_FAIL(auto filter, ParquetBloomRowGroupFilter::Make(
                                           Options(expr).filter, *metadata_->schema()));
+  auto fail_to_create_reader =
+      []() -> std::shared_ptr<::parquet::RowGroupBloomFilterReader> {
+    throw ::parquet::ParquetException("test Bloom reader creation failure");
+  };
+  EXPECT_THAT(
+      filter->ShouldRead(manifest, *metadata_->RowGroup(0), fail_to_create_reader),
+      HasErrorMessage(
+          "Cannot read Parquet Bloom filter: test Bloom reader creation failure"));
   auto delegate = reader->GetBloomFilterReader().RowGroup(0);
   for (auto mode :
        {CountingBloomReader::Mode::kNormal, CountingBloomReader::Mode::kMissing,
-        CountingBloomReader::Mode::kThrow, CountingBloomReader::Mode::kSaturated}) {
-    CountingBloomReader tracked(delegate, mode);
-    auto result = filter->ShouldRead(manifest, *metadata_->RowGroup(0), &tracked);
-    if (mode == CountingBloomReader::Mode::kMissing ||
-        mode == CountingBloomReader::Mode::kThrow) {
-      EXPECT_FALSE(result.has_value());
+        CountingBloomReader::Mode::kMalformed, CountingBloomReader::Mode::kIoError,
+        CountingBloomReader::Mode::kSaturated}) {
+    auto tracked = std::make_shared<CountingBloomReader>(delegate, mode);
+    auto result =
+        filter->ShouldRead(manifest, *metadata_->RowGroup(0), [&] { return tracked; });
+    if (mode == CountingBloomReader::Mode::kIoError) {
+      EXPECT_THAT(result, HasErrorMessage("test Bloom read failure"));
     } else {
       ASSERT_THAT(result, IsOk());
-      EXPECT_EQ(*result, mode == CountingBloomReader::Mode::kSaturated);
+      EXPECT_EQ(*result, mode != CountingBloomReader::Mode::kNormal);
     }
-    EXPECT_EQ(tracked.calls, 1);
+    EXPECT_EQ(tracked->calls, 1);
   }
   // Unsupported predicates must not load any Bloom payload.
   for (const auto& unsupported : std::vector<std::shared_ptr<Expression>>{
@@ -754,11 +836,13 @@ TEST_F(ParquetBloomFilterTest, CacheReadErrorsAndFalsePositives) {
     ICEBERG_UNWRAP_OR_FAIL(auto unsupported_filter,
                            ParquetBloomRowGroupFilter::Make(Options(unsupported).filter,
                                                             *metadata_->schema()));
-    CountingBloomReader tracked(delegate, CountingBloomReader::Mode::kThrow);
-    ICEBERG_UNWRAP_OR_FAIL(auto result, unsupported_filter->ShouldRead(
-                                            manifest, *metadata_->RowGroup(0), &tracked));
+    auto tracked = std::make_shared<CountingBloomReader>(
+        delegate, CountingBloomReader::Mode::kIoError);
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto result, unsupported_filter->ShouldRead(manifest, *metadata_->RowGroup(0),
+                                                    [&] { return tracked; }));
     EXPECT_TRUE(result);
-    EXPECT_EQ(tracked.calls, 0);
+    EXPECT_EQ(tracked->calls, 0);
   }
 }
 
@@ -780,8 +864,9 @@ TEST_F(ParquetBloomFilterTest, MalformedBooleanPredicatesReturnErrors) {
     std::shared_ptr<Expression> expression = std::move(malformed);
     ICEBERG_UNWRAP_OR_FAIL(
         auto filter, ParquetBloomRowGroupFilter::Make(expression, *metadata_->schema()));
-    EXPECT_THAT(filter->ShouldRead(manifest, *metadata_->RowGroup(0), nullptr),
-                HasErrorMessage("Invalid operation for BoundLiteralPredicate"));
+    EXPECT_THAT(
+        filter->ShouldRead(manifest, *metadata_->RowGroup(0), [] { return nullptr; }),
+        HasErrorMessage("Invalid operation for BoundLiteralPredicate"));
   }
 }
 
@@ -801,14 +886,15 @@ TEST_F(ParquetBloomFilterTest, OrShortCircuitAvoidsBloomReads) {
       ParquetBloomRowGroupFilter::Make(Options(expression).filter, *metadata_->schema()));
   auto delegate = reader->GetBloomFilterReader().RowGroup(0);
   for (auto mode :
-       {CountingBloomReader::Mode::kNormal, CountingBloomReader::Mode::kThrow}) {
-    CountingBloomReader tracked(delegate, mode);
-    auto result = filter->ShouldRead(manifest, *metadata_->RowGroup(0), &tracked);
+       {CountingBloomReader::Mode::kNormal, CountingBloomReader::Mode::kIoError}) {
+    auto tracked = std::make_shared<CountingBloomReader>(delegate, mode);
+    auto result =
+        filter->ShouldRead(manifest, *metadata_->RowGroup(0), [&] { return tracked; });
     EXPECT_THAT(result, IsOk());
     if (result) {
       EXPECT_TRUE(*result);
     }
-    EXPECT_EQ(tracked.calls, 0);
+    EXPECT_EQ(tracked->calls, 0);
   }
 }
 
@@ -843,15 +929,17 @@ TEST_F(ParquetBloomFilterTest, ShortCircuitOnlySkipsUnneededBranches) {
     ICEBERG_UNWRAP_OR_FAIL(
         auto filter, ParquetBloomRowGroupFilter::Make(Options(test.expression).filter,
                                                       *metadata_->schema()));
-    CountingBloomReader tracked(delegate, CountingBloomReader::Mode::kThrowSecondColumn);
-    auto result = filter->ShouldRead(manifest, *metadata_->RowGroup(0), &tracked);
+    auto tracked = std::make_shared<CountingBloomReader>(
+        delegate, CountingBloomReader::Mode::kSecondColumnIoError);
+    auto result =
+        filter->ShouldRead(manifest, *metadata_->RowGroup(0), [&] { return tracked; });
     if (test.expected.has_value()) {
       ASSERT_THAT(result, IsOk());
       EXPECT_EQ(*result, *test.expected);
-      EXPECT_EQ(tracked.calls, 1);
+      EXPECT_EQ(tracked->calls, 1);
     } else {
       EXPECT_THAT(result, HasErrorMessage("Cannot read Parquet Bloom filter"));
-      EXPECT_EQ(tracked.calls, 2);
+      EXPECT_EQ(tracked->calls, 2);
     }
   }
 }
@@ -868,9 +956,12 @@ TEST_F(ParquetBloomFilterTest, OrShortCircuitSkipsCorruptBloomPayload) {
   auto expression = Expressions::Or(Expressions::LessThan("key", Literal::Int(100)),
                                     Expressions::Equal("key", Literal::Int(100)));
   Check(Options(expression), {0, 1, 2, 3, 4, 5});
+  ICEBERG_UNWRAP_OR_FAIL(auto unfiltered_reads, RecordOpenReads(Options(nullptr)));
+  ICEBERG_UNWRAP_OR_FAIL(auto filtered_reads, RecordOpenReads(Options(expression)));
+  EXPECT_EQ(filtered_reads, unfiltered_reads);
 }
 
-TEST_F(ParquetBloomFilterTest, CorruptBloomPayloadFailsOpen) {
+TEST_F(ParquetBloomFilterTest, CorruptBloomPayloadRetainsOnlyAffectedGroup) {
   ASSERT_THAT(Write(), IsOk());
   auto column = metadata_->RowGroup(0)->ColumnChunk(0);
   ASSERT_TRUE(column->bloom_filter_offset().has_value());
@@ -879,10 +970,7 @@ TEST_F(ParquetBloomFilterTest, CorruptBloomPayloadFailsOpen) {
   std::ranges::fill(std::span(data).subspan(*column->bloom_filter_offset(),
                                             *column->bloom_filter_length()),
                     std::byte{0});
-  EXPECT_THAT(
-      ReaderFactoryRegistry::Open(FileFormatType::kParquet,
-                                  Options(Expressions::Equal("key", Literal::Int(100)))),
-      HasErrorMessage("Cannot read Parquet Bloom filter"));
+  Check(Options(Expressions::Equal("key", Literal::Int(100))), {0, 1});
 }
 
 TEST_F(ParquetBloomFilterTest, FooterPruningAndDisabledOptionAvoidBloomReads) {
@@ -1000,52 +1088,54 @@ TEST_F(ParquetBloomFilterTest, NegativeAndPromotedDecimalsUseFileWidth) {
   }
 }
 
-TEST_F(ParquetBloomFilterTest, BinaryDecimalsWithDifferentSignExtensionWidths) {
+TEST_F(ParquetBloomFilterTest, VariableWidthDecimalSkipsBloomReads) {
   SetKeyType(decimal(18, 2));
-  for (int width : {2, 4, 8}) {
-    // Decimal precision 8 normally uses four bytes in Java. A variable-length
-    // binary can also use minimal bytes or additional sign extension.
-    auto key_node = ::parquet::schema::PrimitiveNode::Make(
-        "key", ::parquet::Repetition::REQUIRED, ::parquet::LogicalType::Decimal(8, 2),
-        ::parquet::Type::BYTE_ARRAY, -1, 1);
-    auto value_node = ::parquet::schema::PrimitiveNode::Make(
-        "value", ::parquet::Repetition::REQUIRED, ::parquet::Type::INT64,
-        ::parquet::ConvertedType::NONE, -1, -1, -1, 2);
-    auto file_schema = std::static_pointer_cast<::parquet::schema::GroupNode>(
-        ::parquet::schema::GroupNode::Make("schema", ::parquet::Repetition::REQUIRED,
-                                           {key_node, value_node}));
-    ::parquet::WriterProperties::Builder properties;
-    auto props = properties.disable_dictionary()
-                     ->disable_statistics()
-                     ->enable_bloom_filter("key", {.ndv = 1000, .fpp = 0.0001})
-                     ->build();
-    ICEBERG_UNWRAP_OR_FAIL(auto out, arrow::OpenArrowOutputStream(io_, path_));
-    auto writer = ::parquet::ParquetFileWriter::Open(out, file_schema, props);
-    auto group = writer->AppendRowGroup();
-    auto positive = Decimal(500).ToBigEndian();
-    auto negative = Decimal(-500).ToBigEndian();
-    positive.insert(positive.begin(), width - positive.size(), 0x00);
-    negative.insert(negative.begin(), width - negative.size(), 0xff);
-    std::array<::parquet::ByteArray, 2> values{
-        {{static_cast<uint32_t>(positive.size()), positive.data()},
-         {static_cast<uint32_t>(negative.size()), negative.data()}}};
-    auto keys = static_cast<::parquet::ByteArrayWriter*>(group->NextColumn());
-    keys->WriteBatch(2, nullptr, nullptr, values.data());
-    keys->Close();
-    std::array<int64_t, 2> positions{0, 1};
-    auto data = static_cast<::parquet::Int64Writer*>(group->NextColumn());
-    data->WriteBatch(2, nullptr, nullptr, positions.data());
-    data->Close();
-    group->Close();
-    writer->Close();
-    ASSERT_TRUE(out->Close().ok());
-    ICEBERG_UNWRAP_OR_FAIL(auto input, arrow::OpenArrowInputStream(io_, path_));
-    metadata_ = ::parquet::ParquetFileReader::Open(input)->metadata();
-    CheckBloom(Expressions::Equal("key", Literal::Decimal(500, 18, 2)), {true});
-    CheckBloom(Expressions::Equal("key", Literal::Decimal(-500, 18, 2)), {true});
-    CheckBloom(Expressions::Equal("key", Literal::Decimal(700, 18, 2)), {false});
-    Check(Options(Expressions::Equal("key", Literal::Decimal(-500, 18, 2))), {0, 1});
-    CheckPreBoundEquality(Literal::Decimal(-50, 18, 1), {0, 1});
+  auto key_node = ::parquet::schema::PrimitiveNode::Make(
+      "key", ::parquet::Repetition::REQUIRED, ::parquet::LogicalType::Decimal(8, 2),
+      ::parquet::Type::BYTE_ARRAY, -1, 1);
+  auto value_node = ::parquet::schema::PrimitiveNode::Make(
+      "value", ::parquet::Repetition::REQUIRED, ::parquet::Type::INT64,
+      ::parquet::ConvertedType::NONE, -1, -1, -1, 2);
+  auto file_schema = std::static_pointer_cast<::parquet::schema::GroupNode>(
+      ::parquet::schema::GroupNode::Make("schema", ::parquet::Repetition::REQUIRED,
+                                         {key_node, value_node}));
+  ::parquet::WriterProperties::Builder properties;
+  auto props = properties.disable_dictionary()
+                   ->disable_statistics()
+                   ->enable_bloom_filter("key", {.ndv = 1000, .fpp = 0.0001})
+                   ->build();
+  ICEBERG_UNWRAP_OR_FAIL(auto out, arrow::OpenArrowOutputStream(io_, path_));
+  auto writer = ::parquet::ParquetFileWriter::Open(out, file_schema, props);
+  auto group = writer->AppendRowGroup();
+  // Unscaled 500 uses two bytes, while -500 is sign-extended to four bytes.
+  constexpr std::array<uint8_t, 2> positive{0x01, 0xf4};
+  constexpr std::array<uint8_t, 4> negative{0xff, 0xff, 0xfe, 0x0c};
+  std::array<::parquet::ByteArray, 2> values{
+      {{positive.size(), positive.data()}, {negative.size(), negative.data()}}};
+  auto keys = static_cast<::parquet::ByteArrayWriter*>(group->NextColumn());
+  keys->WriteBatch(2, nullptr, nullptr, values.data());
+  keys->Close();
+  std::array<int64_t, 2> positions{0, 1};
+  auto data = static_cast<::parquet::Int64Writer*>(group->NextColumn());
+  data->WriteBatch(2, nullptr, nullptr, positions.data());
+  data->Close();
+  group->Close();
+  writer->Close();
+  ASSERT_TRUE(out->Close().ok());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto input, arrow::OpenArrowInputStream(io_, path_));
+  metadata_ = ::parquet::ParquetFileReader::Open(input)->metadata();
+  ASSERT_TRUE(metadata_->RowGroup(0)->ColumnChunk(0)->bloom_filter_offset().has_value());
+  projection_ = std::make_shared<Schema>(std::vector<SchemaField>{
+      SchemaField::MakeRequired(2, "value", int64()), MetadataColumns::kRowPosition,
+      MetadataColumns::kRowId, SchemaField::MakeRequired(1, "key", decimal(18, 2))});
+
+  ICEBERG_UNWRAP_OR_FAIL(auto unfiltered_reads, RecordOpenReads(Options(nullptr)));
+  for (int unscaled : {-500, 700}) {
+    auto options = Options(Expressions::Equal("key", Literal::Decimal(unscaled, 18, 2)));
+    Check(options, {0, 1});
+    ICEBERG_UNWRAP_OR_FAIL(auto reads, RecordOpenReads(options));
+    EXPECT_EQ(reads, unfiltered_reads);
   }
 }
 

@@ -18,17 +18,19 @@
  */
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <limits>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include <arrow/io/interfaces.h>
+#include <parquet/arrow/schema.h>
 #include <parquet/bloom_filter.h>
+#include <parquet/bloom_filter_reader.h>
+#include <parquet/exception.h>
+#include <parquet/metadata.h>
+#include <parquet/schema.h>
 
-#include "iceberg/arrow/arrow_status_internal.h"
 #include "iceberg/expression/expression_visitor.h"
 #include "iceberg/expression/rewrite_not.h"
 #include "iceberg/metadata_columns.h"
@@ -44,20 +46,8 @@ namespace {
 constexpr bool kRowsMightMatch = true;
 constexpr bool kRowsCannotMatch = false;
 
-// Arrow 25 rejects non-power-of-two bitsets even if they contain whole 32-byte
-// blocks. It reports the same exception for malformed sizes. Inspect the compact
-// header only on that error, after Arrow has validated the header and read the bitset.
-Result<bool> HasWholeBloomBlocks(::arrow::io::RandomAccessFile& input, int64_t offset) {
-  std::array<uint8_t, 2> prefix{};
-  ICEBERG_ARROW_ASSIGN_OR_RETURN(auto count,
-                                 input.ReadAt(offset, prefix.size(), prefix.data()));
-  // parquet-go writes numBytes first: field 1, compact I32 (0x15). A positive
-  // zigzag varint encodes size << 1, so its low six bits identify 32-byte alignment.
-  return count == 2 && prefix[0] == 0x15 && (prefix[1] & 0x3f) == 0;
-}
-
 bool FindBytes(const ::parquet::BloomFilter& bloom, std::span<const uint8_t> bytes) {
-  ::parquet::ByteArray value{static_cast<uint32_t>(bytes.size()), bytes.data()};
+  const std::string_view value(reinterpret_cast<const char*>(bytes.data()), bytes.size());
   return bloom.FindHash(bloom.Hash(value));
 }
 
@@ -66,8 +56,7 @@ bool FindBytes(const ::parquet::BloomFilter& bloom, std::span<const uint8_t> byt
 bool MightContain(const ::parquet::ColumnDescriptor& column, const Literal& value,
                   const ::parquet::BloomFilter& bloom) {
   if (value.IsNull() || value.IsAboveMax() || value.IsBelowMin() || value.IsNaN()) {
-    // Bloom hashes floating-point bits, whereas equality treats all NaN payloads
-    // alike. Neither a NaN predicate nor a NaN literal can safely exclude rows.
+    // Keep the group for NaN literals regardless of their physical bit pattern.
     return kRowsMightMatch;
   }
   auto type = value.type()->type_id();
@@ -81,29 +70,29 @@ bool MightContain(const ::parquet::ColumnDescriptor& column, const Literal& valu
   }
   switch (column.physical_type()) {
     case ::parquet::Type::INT32: {
-      int128_t number;
+      int128_t integer_value;
       switch (type) {
         case TypeId::kInt:
         case TypeId::kDate:
-          number = std::get<int32_t>(value.value());
+          integer_value = std::get<int32_t>(value.value());
           break;
         case TypeId::kLong:
-          number = std::get<int64_t>(value.value());
+          integer_value = std::get<int64_t>(value.value());
           break;
         case TypeId::kDecimal:
-          number = std::get<Decimal>(value.value()).value();
+          integer_value = std::get<Decimal>(value.value()).value();
           break;
         default:
           return kRowsMightMatch;
       }
-      if (number < std::numeric_limits<int32_t>::min() ||
-          number > std::numeric_limits<int32_t>::max()) {
+      if (integer_value < std::numeric_limits<int32_t>::min() ||
+          integer_value > std::numeric_limits<int32_t>::max()) {
         return kRowsCannotMatch;
       }
-      return bloom.FindHash(bloom.Hash(static_cast<int32_t>(number)));
+      return bloom.FindHash(bloom.Hash(static_cast<int32_t>(integer_value)));
     }
     case ::parquet::Type::INT64: {
-      int128_t number;
+      int128_t integer_value;
       switch (type) {
         case TypeId::kLong:
         case TypeId::kTime:
@@ -111,19 +100,19 @@ bool MightContain(const ::parquet::ColumnDescriptor& column, const Literal& valu
         case TypeId::kTimestampTz:
         case TypeId::kTimestampNs:
         case TypeId::kTimestampTzNs:
-          number = std::get<int64_t>(value.value());
+          integer_value = std::get<int64_t>(value.value());
           break;
         case TypeId::kDecimal:
-          number = std::get<Decimal>(value.value()).value();
+          integer_value = std::get<Decimal>(value.value()).value();
           break;
         default:
           return kRowsMightMatch;
       }
-      if (number < std::numeric_limits<int64_t>::min() ||
-          number > std::numeric_limits<int64_t>::max()) {
+      if (integer_value < std::numeric_limits<int64_t>::min() ||
+          integer_value > std::numeric_limits<int64_t>::max()) {
         return kRowsCannotMatch;
       }
-      return bloom.FindHash(bloom.Hash(static_cast<int64_t>(number)));
+      return bloom.FindHash(bloom.Hash(static_cast<int64_t>(integer_value)));
     }
     case ::parquet::Type::FLOAT: {
       float number;
@@ -156,26 +145,12 @@ bool MightContain(const ::parquet::ColumnDescriptor& column, const Literal& valu
         case TypeId::kUuid:
           return FindBytes(bloom, std::get<Uuid>(value.value()).bytes());
         case TypeId::kDecimal: {
-          // Iceberg's Parquet decimal representation is precision-sized,
-          // two's-complement big endian, including sign extension. Use the
-          // file's precision, since the table decimal may have been promoted.
+          // Use the file's precision and fixed width for promoted decimals.
           const auto& decimal = std::get<Decimal>(value.value());
           if (!decimal.FitsInPrecision(column.type_precision())) {
             return kRowsCannotMatch;
           }
           auto bytes = decimal.ToBigEndian();
-          if (column.physical_type() == ::parquet::Type::BYTE_ARRAY) {
-            // Unlike FIXED, binary metadata does not specify the stored width.
-            // Include Java's precision-sized encoding and all other supported
-            // sign-extended representations to avoid false negatives.
-            for (size_t width = bytes.size(); width <= Decimal::kByteWidth; ++width) {
-              if (FindBytes(bloom, bytes)) {
-                return kRowsMightMatch;
-              }
-              bytes.insert(bytes.begin(), decimal.value() < 0 ? 0xff : 0x00);
-            }
-            return kRowsCannotMatch;
-          }
           int width = column.type_length();
           if (std::cmp_less(width, bytes.size())) {
             return kRowsMightMatch;
@@ -217,12 +192,10 @@ class BloomVisitor : public BoundVisitor<bool> {
   BloomVisitor(const ::parquet::arrow::SchemaManifest& manifest,
                const ::parquet::RowGroupMetaData& row_group,
                ::parquet::RowGroupBloomFilterReader* bloom_reader,
-               ::arrow::io::RandomAccessFile* input,
                const std::unordered_map<int32_t, int>& columns)
       : manifest_(manifest),
         row_group_(row_group),
         bloom_reader_(bloom_reader),
-        input_(input),
         columns_(columns) {}
 
   Result<bool> AlwaysTrue() override { return kRowsMightMatch; }
@@ -236,16 +209,16 @@ class BloomVisitor : public BoundVisitor<bool> {
     if (value.IsNaN()) {
       return kRowsMightMatch;
     }
-    auto ref = std::dynamic_pointer_cast<BoundReference>(expr);
-    ICEBERG_ASSIGN_OR_RAISE(auto bloom, GetBloomFilter(ref));
+    const auto* ref = dynamic_cast<const BoundReference*>(expr.get());
+    ICEBERG_ASSIGN_OR_RAISE(const auto* bloom, GetBloomFilter(ref));
     return !bloom || MightContain(*manifest_.descr->Column(columns_.at(ref->field_id())),
                                   value, *bloom);
   }
 
   Result<bool> In(const std::shared_ptr<Bound>& expr,
                   const BoundSetPredicate::LiteralSet& values) override {
-    auto ref = std::dynamic_pointer_cast<BoundReference>(expr);
-    ICEBERG_ASSIGN_OR_RAISE(auto bloom, GetBloomFilter(ref));
+    const auto* ref = dynamic_cast<const BoundReference*>(expr.get());
+    ICEBERG_ASSIGN_OR_RAISE(const auto* bloom, GetBloomFilter(ref));
     if (!bloom) {
       return kRowsMightMatch;
     }
@@ -284,9 +257,8 @@ class BloomVisitor : public BoundVisitor<bool> {
   }
 
  private:
-  Result<const ::parquet::BloomFilter*> GetBloomFilter(
-      const std::shared_ptr<BoundReference>& ref) {
-    if (!ref || !ref->type()->is_primitive() ||
+  Result<const ::parquet::BloomFilter*> GetBloomFilter(const BoundReference* ref) {
+    if (!bloom_reader_ || !ref || !ref->type()->is_primitive() ||
         MetadataColumns::IsMetadataColumn(ref->field_id())) {
       return nullptr;
     }
@@ -297,13 +269,19 @@ class BloomVisitor : public BoundVisitor<bool> {
     }
     auto field = manifest_.column_index_to_field.find(index->second);
     if (field == manifest_.column_index_to_field.end() ||
-        !ValidateParquetTypeCompatibility(*ref->type(), *field->second) ||
-        manifest_.descr->Column(index->second)->max_repetition_level() > 0) {
+        !ValidateParquetTypeCompatibility(*ref->type(), *field->second)) {
       return nullptr;
     }
-    auto physical_type = manifest_.descr->Column(index->second)->physical_type();
-    if (physical_type == ::parquet::Type::BOOLEAN ||
+    const auto* descriptor = manifest_.descr->Column(index->second);
+    auto physical_type = descriptor->physical_type();
+    if (descriptor->max_repetition_level() > 0 ||
+        physical_type == ::parquet::Type::BOOLEAN ||
         physical_type == ::parquet::Type::INT96) {
+      return nullptr;
+    }
+    // Variable-width DECIMAL can store the same value with different sign padding.
+    if (physical_type == ::parquet::Type::BYTE_ARRAY &&
+        descriptor->logical_type()->is_decimal()) {
       return nullptr;
     }
     auto column = row_group_.ColumnChunk(index->second);
@@ -315,23 +293,20 @@ class BloomVisitor : public BoundVisitor<bool> {
     if (!inserted) {
       return entry->second.get();
     }
-    if (bloom_reader_) {
-      try {
-        entry->second = bloom_reader_->GetColumnBloomFilter(index->second);
-      } catch (const ::parquet::ParquetException& e) {
-        if (input_ && std::string_view(e.what()) == "Given length of bitset is illegal" &&
-            !column->crypto_metadata()) {
-          ICEBERG_ASSIGN_OR_RAISE(auto whole_blocks,
-                                  HasWholeBloomBlocks(*input_, *offset));
-          if (whole_blocks) {
-            return nullptr;
-          }
-        }
-        throw;
+    // Cache unusable Bloom filters as null for the rest of this row group.
+    try {
+      entry->second = bloom_reader_->GetColumnBloomFilter(index->second);
+    } catch (const ::parquet::ParquetException& e) {
+      const auto* status_error =
+          dynamic_cast<const ::parquet::ParquetStatusException*>(&e);
+      const bool can_ignore_status = !status_error ||
+                                     status_error->status().IsInvalid() ||
+                                     status_error->status().IsNotImplemented();
+      // Arrow can report both malformed Bloom data and authentication errors
+      // as plain ParquetException.
+      if (!can_ignore_status || column->crypto_metadata()) {
+        return Invalid("Cannot read Parquet Bloom filter: {}", e.what());
       }
-    }
-    if (!entry->second) {
-      return Invalid("Missing Parquet Bloom filter for field {}", ref->field_id());
     }
     return entry->second.get();
   }
@@ -339,7 +314,6 @@ class BloomVisitor : public BoundVisitor<bool> {
   const ::parquet::arrow::SchemaManifest& manifest_;
   const ::parquet::RowGroupMetaData& row_group_;
   ::parquet::RowGroupBloomFilterReader* bloom_reader_;
-  ::arrow::io::RandomAccessFile* input_;
   const std::unordered_map<int32_t, int>& columns_;
   std::unordered_map<int32_t, std::unique_ptr<::parquet::BloomFilter>> cache_;
 };
@@ -370,13 +344,13 @@ Result<std::unique_ptr<ParquetBloomRowGroupFilter>> ParquetBloomRowGroupFilter::
 Result<bool> ParquetBloomRowGroupFilter::ShouldRead(
     const ::parquet::arrow::SchemaManifest& manifest,
     const ::parquet::RowGroupMetaData& row_group,
-    ::parquet::RowGroupBloomFilterReader* bloom_reader,
-    ::arrow::io::RandomAccessFile* input) const {
+    const BloomReaderFactory& make_bloom_reader) const {
   if (row_group.num_rows() <= 0) {
     return kRowsCannotMatch;
   }
   try {
-    BloomVisitor visitor(manifest, row_group, bloom_reader, input,
+    auto bloom_reader = make_bloom_reader();
+    BloomVisitor visitor(manifest, row_group, bloom_reader.get(),
                          field_id_to_column_idx_);
     return VisitEvaluator(bound_, visitor);
   } catch (const ::parquet::ParquetException& e) {
