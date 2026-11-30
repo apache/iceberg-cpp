@@ -481,6 +481,10 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
     const bool finished = !next.has_value() || !next->has_value();
     if (finished) {
       groups_.reset();
+    } else if (**next != nullptr) {
+      // Publish the count before releasing the planning token: the next worker
+      // may reach EOF and report these metrics from the stream's destructor.
+      RecordMetrics([](auto& snapshot) { ++snapshot.groups_claimed; });
     }
     {
       std::lock_guard lock(mutex_);
@@ -497,7 +501,6 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
     if (**next == nullptr) {
       return InvalidArgument("Task group stream returned a null group");
     }
-    RecordMetrics([](auto& snapshot) { ++snapshot.groups_claimed; });
     return next;
   }
 

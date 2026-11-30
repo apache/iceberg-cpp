@@ -20,6 +20,7 @@
 #pragma once
 
 #include <cstddef>
+#include <limits>
 
 namespace iceberg::test {
 
@@ -32,15 +33,17 @@ class ScopedAllocationFailure {
   ScopedAllocationFailure(const ScopedAllocationFailure&) = delete;
   ScopedAllocationFailure& operator=(const ScopedAllocationFailure&) = delete;
 
-  // Fail the next allocation of at least minimum_size bytes. Failure disarms
-  // the allocator so error reporting can still allocate.
-  void Arm(size_t minimum_size = 0);
+  // Fail the next allocation within the inclusive byte-size range. Failure
+  // disarms the allocator so error reporting can still allocate.
+  void Arm(size_t minimum_size = 0,
+           size_t maximum_size = std::numeric_limits<size_t>::max());
   void Disarm();
   size_t failed_allocation_size() const { return failed_allocation_size_; }
 
  private:
   friend bool FailAllocation(size_t size) noexcept;
   size_t minimum_size_ = 0;
+  size_t maximum_size_ = std::numeric_limits<size_t>::max();
   size_t failed_allocation_size_ = 0;
 };
 

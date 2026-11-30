@@ -25,6 +25,7 @@
 #include <chrono>
 #include <functional>
 #include <future>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -119,6 +120,7 @@ struct FakeFile {
 #ifdef ICEBERG_TEST_ALLOCATION_FAILURE
   test::ScopedAllocationFailure* allocation_failure = nullptr;
   size_t minimum_allocation_size = 0;
+  size_t maximum_allocation_size = std::numeric_limits<size_t>::max();
 #endif
 };
 
@@ -193,7 +195,8 @@ class FakeReader : public Reader {
     auto tracked = Track(array);
 #ifdef ICEBERG_TEST_ALLOCATION_FAILURE
     if (file_.allocation_failure != nullptr && index > 0) {
-      file_.allocation_failure->Arm(file_.minimum_allocation_size);
+      file_.allocation_failure->Arm(file_.minimum_allocation_size,
+                                    file_.maximum_allocation_size);
     }
 #endif
     return tracked;
@@ -723,8 +726,11 @@ TEST_F(ParallelScanReaderTest, SizingExceptionReleasesGuardedAndQueuedBatches) {
   FakeFile file;
   file.batches = {{1}, {2}};
   file.allocation_failure = &failure;
-  // The next C++ allocation is in the sizer's array-path vector. The first
-  // batch is already in the output queue.
+  // Fail the sizer's first array-path storage allocation, after one batch has
+  // entered the output queue. Skip MSVC's larger iterator-proxy allocations:
+  // they occur inside noexcept vector constructors in Debug builds.
+  file.minimum_allocation_size = sizeof(int64_t);
+  file.maximum_allocation_size = sizeof(int64_t);
   ICEBERG_UNWRAP_OR_FAIL(
       auto owned, Open({Group({AddFile("sizing-throws", file)})}, options, metrics));
   failure.Disarm();
@@ -732,7 +738,7 @@ TEST_F(ParallelScanReaderTest, SizingExceptionReleasesGuardedAndQueuedBatches) {
   EXPECT_EQ(result.error_code, EIO);
   EXPECT_THAT(result.error_message, HasSubstr("Parallel scan worker failed"));
   EXPECT_THAT(result.error_message, HasSubstr("sizing-throws"));
-  EXPECT_GT(failure.failed_allocation_size(), 0U);
+  EXPECT_EQ(failure.failed_allocation_size(), sizeof(int64_t));
   EXPECT_EQ(metrics->Snapshot().batches_admitted, 1);
   EXPECT_EQ(g_released_arrays.load(), 2);
   EXPECT_EQ(g_live_arrays.load(), 0);

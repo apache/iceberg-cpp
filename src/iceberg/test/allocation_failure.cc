@@ -31,8 +31,9 @@ thread_local ScopedAllocationFailure* active_failure = nullptr;
 
 ScopedAllocationFailure::~ScopedAllocationFailure() { Disarm(); }
 
-void ScopedAllocationFailure::Arm(size_t minimum_size) {
+void ScopedAllocationFailure::Arm(size_t minimum_size, size_t maximum_size) {
   minimum_size_ = minimum_size;
+  maximum_size_ = maximum_size;
   failed_allocation_size_ = 0;
   active_failure = this;
 }
@@ -47,7 +48,7 @@ bool FailAllocation(size_t size) noexcept {
   if (active_failure == nullptr) {
     return false;
   }
-  if (size < active_failure->minimum_size_) {
+  if (size < active_failure->minimum_size_ || size > active_failure->maximum_size_) {
     return false;
   }
   active_failure->failed_allocation_size_ = size;
