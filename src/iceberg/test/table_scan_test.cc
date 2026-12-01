@@ -36,6 +36,7 @@
 
 #include "iceberg/data/data_writer.h"
 #include "iceberg/data/file_scan_task_reader.h"
+#include "iceberg/data/parallel_scan_reader.h"
 #include "iceberg/data_table_scan.h"
 #include "iceberg/expression/expressions.h"
 #include "iceberg/metadata_columns.h"
@@ -1085,6 +1086,49 @@ TEST_P(TableScanTest, PlanTasksUsesFixedByteRangesWithoutUsableManifestOffsets) 
                                      std::pair<int64_t, int64_t>{1000, 1000},
                                      std::pair<int64_t, int64_t>{2000, 600}));
   }
+}
+
+TEST_P(TableScanTest, ParallelScanRejectsMissingHistoricalResidualField) {
+  if (GetParam() < 3) {
+    GTEST_SKIP() << "The unknown type requires format v3";
+  }
+  parquet::RegisterAll();
+  ICEBERG_UNWRAP_OR_FAIL(auto file, WriteParquetDataFile("historical.parquet", 3, 3));
+  auto metadata =
+      MakeTaskPlanningMetadata({MakeEntry(ManifestStatus::kAdded, 1000L, 1L, file)});
+  auto current_schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeRequired(1, "legacy_id", int32()),
+                               schema_->fields()[1],
+                               SchemaField::MakeOptional(3, "id", unknown())},
+      /*schema_id=*/1);
+  metadata->schemas.push_back(current_schema);
+  metadata->current_schema_id = current_schema->schema_id();
+  metadata->last_column_id = 3;
+
+  ICEBERG_UNWRAP_OR_FAIL(auto builder, MakeScanBuilder<DataTableScan>(metadata));
+  builder->UseSnapshot(1000L).Select({"data"}).Filter(Expressions::NotNull("id"));
+  ICEBERG_UNWRAP_OR_FAIL(auto scan, builder->Build());
+  ICEBERG_UNWRAP_OR_FAIL(auto projection, scan->schema());
+  ASSERT_EQ(projection->fields().size(), 1U);
+  EXPECT_EQ(projection->fields()[0].name(), "data");
+  ICEBERG_UNWRAP_OR_FAIL(auto groups, scan->PlanTasksStream());
+
+  test::InlineExecutor executor;
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto stream,
+      ParallelScanReader::Open(std::move(groups),
+                               {.reader_options = {.io = file_io_,
+                                                   .table_schema = current_schema,
+                                                   .projected_schema = projection},
+                                .executor = &executor,
+                                .worker_count = 1,
+                                .max_queued_batches = 1,
+                                .max_queued_bytes = 1024}));
+  auto batches = ::arrow::ImportRecordBatchReader(&stream).ValueOrDie();
+  auto next = batches->Next();
+  ASSERT_FALSE(next.ok());
+  EXPECT_THAT(next.status().message(), testing::HasSubstr("Cannot find field 'id'"));
+  EXPECT_THAT(next.status().message(), testing::HasSubstr("historical.parquet"));
 }
 
 TEST_P(TableScanTest, FixedByteRangesReadEveryParquetRowOnce) {
