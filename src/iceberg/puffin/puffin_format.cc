@@ -26,6 +26,8 @@
 #include <utility>
 #include <vector>
 
+#include "iceberg/util/endian.h"
+
 namespace iceberg::puffin {
 
 namespace {
@@ -90,6 +92,21 @@ Result<std::vector<std::byte>> Decompress(PuffinCompressionCodec codec,
     case PuffinCompressionCodec::kLz4:
       return NotSupported("LZ4 decompression is not yet supported");
     case PuffinCompressionCodec::kZstd: {
+      if (input.size() < sizeof(uint32_t) ||
+          ReadLittleEndian<uint32_t>(input.data()) != ZSTD_MAGICNUMBER) {
+        return DecompressError("Compressed data is not a Zstandard frame");
+      }
+      const size_t compressed_frame_size =
+          ZSTD_findFrameCompressedSize(input.data(), input.size());
+      if (ZSTD_isError(compressed_frame_size)) {
+        return DecompressError("Invalid Zstandard frame: {}",
+                               ZSTD_getErrorName(compressed_frame_size));
+      }
+      if (compressed_frame_size != input.size()) {
+        return DecompressError("Found {} bytes after the Zstandard frame",
+                               input.size() - compressed_frame_size);
+      }
+
       const uint64_t frame_size = ZSTD_getFrameContentSize(input.data(), input.size());
       if (frame_size == ZSTD_CONTENTSIZE_ERROR) {
         return DecompressError("Content size of the compressed data is invalid");

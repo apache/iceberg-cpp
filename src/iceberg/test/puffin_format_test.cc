@@ -76,6 +76,25 @@ constexpr std::array<uint8_t, 9> kZstdHeaderClaiming2GiB = {
     0x00, 0x00, 0x00, 0x80,  // content size: 0x80000000
 };
 
+constexpr std::array<uint8_t, 9> kEmptyZstdFrame = {
+    0x28, 0xb5, 0x2f, 0xfd,  // magic number
+    0x20,                    // descriptor: single segment
+    0x00,                    // content size: 0
+    0x01, 0x00, 0x00,        // block header: last, raw, 0 bytes
+};
+
+constexpr std::array<uint8_t, 11> kSkippableFrame = {
+    0x50, 0x2a, 0x4d, 0x18,  // magic number of a skippable frame
+    0x03, 0x00, 0x00, 0x00,  // frame size: 3
+    'x',  'y',  'z',         // user data
+};
+
+std::vector<std::byte> Concat(std::vector<std::byte> head,
+                              std::span<const std::byte> tail) {
+  head.insert(head.end(), tail.begin(), tail.end());
+  return head;
+}
+
 std::vector<std::byte> AllByteValues() {
   std::vector<std::byte> bytes(256);
   for (size_t i = 0; i < bytes.size(); ++i) {
@@ -102,30 +121,61 @@ TEST(PuffinFormatTest, FlagSetAndCheck) {
   EXPECT_TRUE(IsFlagSet(flags, PuffinFlag::kFooterPayloadCompressed));
 }
 
-TEST(PuffinFormatTest, DecompressZstdRejectsInputThatIsNotAFrame) {
-  EXPECT_THAT(Decompress(PuffinCompressionCodec::kZstd, {}),
-              IsError(ErrorKind::kDecompressError));
-  EXPECT_THAT(Decompress(PuffinCompressionCodec::kZstd, ToBytes("not a zstd frame")),
+struct MalformedZstdParam {
+  const char* name;
+  std::vector<std::byte> input;
+
+  friend void PrintTo(const MalformedZstdParam& param, std::ostream* os) {
+    *os << param.name << " (" << param.input.size() << " bytes)";
+  }
+};
+
+std::vector<MalformedZstdParam> MalformedZstdInputs() {
+  constexpr size_t kContentSizeIndex = 5;
+  const auto frame = ToBytes(kJavaZstdFrame);
+  auto truncated = frame;
+  truncated.resize(12);
+  auto smaller_content_size = frame;
+  smaller_content_size[kContentSizeIndex] = std::byte{8};
+  auto larger_content_size = frame;
+  larger_content_size[kContentSizeIndex] = std::byte{10};
+  auto bad_checksum = frame;
+  bad_checksum.back() ^= std::byte{0xff};
+
+  return {
+      {.name = "empty_input", .input = {}},
+      {.name = "not_a_frame", .input = ToBytes("not a zstd frame")},
+      {.name = "no_content_size", .input = ToBytes(kZstdFrameWithoutContentSize)},
+      {.name = "content_size_too_large", .input = ToBytes(kZstdHeaderClaiming2GiB)},
+      {.name = "skippable_frame", .input = ToBytes(kSkippableFrame)},
+      {.name = "skippable_frame_then_frame",
+       .input = Concat(ToBytes(kSkippableFrame), frame)},
+      {.name = "frame_then_skippable_frame",
+       .input = Concat(frame, ToBytes(kSkippableFrame))},
+      {.name = "frame_then_empty_frame",
+       .input = Concat(frame, ToBytes(kEmptyZstdFrame))},
+      {.name = "frame_then_3_garbage_bytes", .input = Concat(frame, ToBytes("xyz"))},
+      {.name = "frame_then_8_garbage_bytes", .input = Concat(frame, ToBytes("garbage!"))},
+      {.name = "truncated_frame", .input = truncated},
+      {.name = "content_size_smaller_than_payload", .input = smaller_content_size},
+      {.name = "content_size_larger_than_payload", .input = larger_content_size},
+      {.name = "checksum_mismatch", .input = bad_checksum},
+  };
+}
+
+class PuffinZstdMalformedInputTest : public ::testing::TestWithParam<MalformedZstdParam> {
+};
+
+TEST_P(PuffinZstdMalformedInputTest, DecompressReturnsError) {
+  EXPECT_THAT(Decompress(PuffinCompressionCodec::kZstd, GetParam().input),
               IsError(ErrorKind::kDecompressError));
 }
 
-TEST(PuffinFormatTest, DecompressZstdRejectsUnknownContentSize) {
-  EXPECT_THAT(
-      Decompress(PuffinCompressionCodec::kZstd, ToBytes(kZstdFrameWithoutContentSize)),
-      IsError(ErrorKind::kDecompressError));
-}
-
-TEST(PuffinFormatTest, DecompressZstdRejectsTooLargeContentSize) {
-  EXPECT_THAT(Decompress(PuffinCompressionCodec::kZstd, ToBytes(kZstdHeaderClaiming2GiB)),
-              IsError(ErrorKind::kDecompressError));
-}
-
-TEST(PuffinFormatTest, DecompressZstdRejectsChecksumMismatch) {
-  auto frame = ToBytes(kJavaZstdFrame);
-  frame.back() ^= std::byte{0xff};
-  EXPECT_THAT(Decompress(PuffinCompressionCodec::kZstd, frame),
-              IsError(ErrorKind::kDecompressError));
-}
+INSTANTIATE_TEST_SUITE_P(MalformedInputs, PuffinZstdMalformedInputTest,
+                         ::testing::ValuesIn(MalformedZstdInputs()),
+                         [](const ::testing::TestParamInfo<MalformedZstdParam>& info) {
+                           return info.param.name;
+                         });
 
 struct ZstdRoundTripParam {
   const char* name;
