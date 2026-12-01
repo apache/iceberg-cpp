@@ -22,13 +22,18 @@ on:
   issue_comment:  # zizmor: ignore[dangerous-triggers]
     types: [created]
 
-permissions: {}
+permissions:
+  contents: read
+cache-mode: read
+
+env:
+  PR_NUMBER: ${{ github.event.issue.number }}
 
 jobs:
   authorize:
     if: >-
       github.event.issue.pull_request && github.event.issue.state == 'open' &&
-      contains(fromJSON('["/ci aws", "/ci hive", "/ci sql"]'), github.event.comment.body)
+      startsWith(github.event.comment.body, '/ci ')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -43,56 +48,38 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMMAND: ${{ github.event.comment.body }}
           COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
-          PR_NUMBER: ${{ github.event.issue.number }}
-        shell: bash
         run: |
-          # GitHub expression comparisons are case-insensitive.
           case "$COMMAND" in
-            '/ci aws'|'/ci hive'|'/ci sql') ;;
+            '/ci aws'|'/ci hive'|'/ci sql') module=${COMMAND#/ci } ;;
             *) exit 0 ;;
           esac
 
           permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$COMMENT_AUTHOR/permission" --jq '.permission')
-          case "$permission" in
-            write|maintain|admin) ;;
-            *) exit 0 ;;
-          esac
+          [[ "$permission" =~ ^(write|maintain|admin)$ ]] || exit 0
 
           sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq 'select(.state == "open") | .head.sha')
-          if [[ -n "$sha" ]]; then
-            echo "module=${COMMAND#/ci }" >> "$GITHUB_OUTPUT"
-            echo "pr_head_sha=$sha" >> "$GITHUB_OUTPUT"
-          fi
+          [[ -n "$sha" ]] || exit 0
+          echo "module=$module" >> "$GITHUB_OUTPUT"
+          echo "pr_head_sha=$sha" >> "$GITHUB_OUTPUT"
 
   aws:
     needs: authorize
     if: needs.authorize.outputs.module == 'aws'
-    permissions:
-      contents: read
-    cache-mode: read
     uses: ./.github/workflows/aws_test.yml
-    with:
+    with: &pr_head
       pr_head_sha: ${{ needs.authorize.outputs.pr_head_sha }}
 
   hive:
     needs: authorize
     if: needs.authorize.outputs.module == 'hive'
-    permissions:
-      contents: read
-    cache-mode: read
     uses: ./.github/workflows/hive_test.yml
-    with:
-      pr_head_sha: ${{ needs.authorize.outputs.pr_head_sha }}
+    with: *pr_head
 
   sql:
     needs: authorize
     if: needs.authorize.outputs.module == 'sql'
-    permissions:
-      contents: read
-    cache-mode: read
     uses: ./.github/workflows/sql_catalog_test.yml
-    with:
-      pr_head_sha: ${{ needs.authorize.outputs.pr_head_sha }}
+    with: *pr_head
 
   report:
     needs: [authorize, aws, hive, sql]
@@ -105,12 +92,10 @@ jobs:
       - name: Post test result to the PR
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.issue.number }}
           MODULE: ${{ needs.authorize.outputs.module }}
           SHA: ${{ needs.authorize.outputs.pr_head_sha }}
           RESULT: ${{ needs[needs.authorize.outputs.module].result }}
-        shell: bash
         run: |
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --silent \
-            -f "body=Module CI for $MODULE at $SHA finished with **$RESULT**. [View run]($run_url)"
+          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --body "Module CI for $MODULE at $SHA finished with **$RESULT**. [View run]($run_url)"
