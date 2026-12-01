@@ -569,20 +569,42 @@ TEST(MetadataSerdeTest, V3AllowsConservativeAddedRows) {
   EXPECT_EQ(serialized["snapshots"][0]["added-rows"], 20);
 }
 
+TEST(MetadataSerdeTest, V3BuildValidatesRetainedSnapshotRowLineage) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto metadata, ReadTableMetadataFromResource("TableMetadataV3ValidMinimal.json"));
+  metadata->next_row_id = 100;
+  auto build = [&](int64_t first_row_id, std::optional<int64_t> added_rows) {
+    metadata->snapshots = {std::make_shared<Snapshot>(Snapshot{
+        .snapshot_id = 1,
+        .sequence_number = metadata->last_sequence_number,
+        .manifest_list = "metadata/manifest-list.avro",
+        .first_row_id = first_row_id,
+        .added_rows = added_rows,
+    })};
+    return TableMetadataBuilder::BuildFrom(metadata.get())->Build();
+  };
+  EXPECT_THAT(build(metadata->next_row_id, 0), IsOk());
+  EXPECT_THAT(build(0, std::nullopt), IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(build(-1, 0), IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(build(0, -1), IsError(ErrorKind::kValidationFailed));
+}
+
 TEST(MetadataSerdeTest, TableSequenceAndRowIdBoundsRejectInvalidJsonIntegers) {
   for (const auto* resource :
        {"TableMetadataV2ValidMinimal.json", "TableMetadataV3ValidMinimal.json"}) {
     SCOPED_TRACE(resource);
     ICEBERG_UNWRAP_OR_FAIL(auto metadata, ReadTableMetadataFromResource(resource));
+    ASSERT_TRUE(metadata->snapshots.empty());
     ICEBERG_UNWRAP_OR_FAIL(auto valid_json, ToJson(*metadata));
     for (const auto* field : {"last-sequence-number", "next-row-id"}) {
       if (std::string_view(field) == "next-row-id" && metadata->format_version < 3) {
         continue;
       }
       SCOPED_TRACE(field);
-      for (const auto& invalid : std::vector<nlohmann::json>{
-               10.5, 10.0, -0.5, true, "10", std::numeric_limits<uint64_t>::max(),
-               nlohmann::json::parse("-9223372036854775809")}) {
+      for (const auto& invalid :
+           std::vector<nlohmann::json>{int64_t{-1}, 10.5, 10.0, -0.5, true, "10",
+                                       std::numeric_limits<uint64_t>::max(),
+                                       nlohmann::json::parse("-9223372036854775809")}) {
         SCOPED_TRACE(invalid.dump());
         auto json = valid_json;
         json[field] = invalid;
