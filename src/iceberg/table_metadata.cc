@@ -1516,7 +1516,9 @@ Status TableMetadataBuilder::Impl::RemoveSnapshots(
 
   std::unordered_set<int64_t> ids_to_remove(snapshot_ids.begin(), snapshot_ids.end());
   std::vector<std::shared_ptr<Snapshot>> retained_snapshots;
-  retained_snapshots.reserve(metadata_.snapshots.size() - snapshot_ids.size());
+  if (metadata_.snapshots.size() > snapshot_ids.size()) {
+    retained_snapshots.reserve(metadata_.snapshots.size() - snapshot_ids.size());
+  }
   std::vector<int64_t> snapshot_ids_to_remove;
   snapshot_ids_to_remove.reserve(snapshot_ids.size());
 
