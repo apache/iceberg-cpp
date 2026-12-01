@@ -31,6 +31,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -40,7 +41,6 @@
 #include "iceberg/arrow_c_data_util_internal.h"
 #include "iceberg/data/arrow_batch_sizer_internal.h"
 #include "iceberg/data/parallel_scan_reader_internal.h"
-#include "iceberg/expression/binder.h"
 #include "iceberg/file_reader.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/nanoarrow_status_internal.h"
@@ -134,37 +134,6 @@ struct QueuedBatch {
   int64_t charge;
 };
 
-void ReleaseAll(std::deque<QueuedBatch>& batches) {
-  for (auto& batch : batches) {
-    ReleaseArray(&batch.array);
-  }
-  batches.clear();
-}
-
-// Retain unbound predicates unless table-schema binding folds them to constants.
-class ResidualSimplifier : public Binder {
- public:
-  ResidualSimplifier(const iceberg::Schema& schema, bool case_sensitive)
-      : Binder(schema, case_sensitive),
-        schema_(schema),
-        case_sensitive_(case_sensitive) {}
-
-  using Binder::Predicate;
-  Result<std::shared_ptr<Expression>> Predicate(
-      const std::shared_ptr<UnboundPredicate>& pred) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto bound, pred->Bind(schema_, case_sensitive_));
-    if (bound->op() == Expression::Operation::kTrue ||
-        bound->op() == Expression::Operation::kFalse) {
-      return bound;
-    }
-    return pred;
-  }
-
- private:
-  const iceberg::Schema& schema_;
-  bool case_sensitive_;
-};
-
 // A worker keeps its task stream and at most one completed batch between executor
 // submissions. Queue backpressure and the planning token park workers without
 // occupying executor threads. All scheduling state is guarded by mutex_. Reader,
@@ -177,8 +146,6 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
       : groups_(std::move(groups)),
         output_schema_(output_schema),
         executor_(*options.executor),
-        table_schema_(options.reader_options.table_schema),
-        case_sensitive_(options.reader_options.case_sensitive),
         max_queued_batches_(options.max_queued_batches),
         max_queued_bytes_(options.max_queued_bytes),
         metrics_(std::move(metrics)) {}
@@ -223,7 +190,7 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
     lock.unlock();
     // Keep the popped batch owned if submitting a continuation throws.
     ArrowArrayGuard guard(&batch.array);
-    (void)ScheduleReady();
+    std::ignore = ScheduleReady();
     guard.Release();
     return batch.array;
   }
@@ -235,23 +202,13 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
   }
 
   void Shutdown() {
-    std::deque<QueuedBatch> drained;
-    std::vector<std::unique_ptr<Worker>> workers;
-    {
-      std::lock_guard lock(mutex_);
-      stopped_ = true;
-      drained.swap(queue_);
-      queued_bytes_ = 0;
-    }
-    ReleaseAll(drained);
+    Stop();
     {
       std::unique_lock lock(mutex_);
       idle_cv_.wait(lock, [this] { return running_workers_ == 0 && !dispatching_; });
-      workers.swap(workers_);
     }
-    // Queued executor callbacks retain the scan, but only check stopped_ and return.
-    // Release all actual resources now, including parked workers' pending batches.
-    workers.clear();
+    // Accepted callbacks check stopped_ before accessing any worker.
+    workers_.clear();
     groups_.reset();
   }
 
@@ -336,7 +293,7 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
         status = UnknownError("Failed to submit parallel scan worker");
       }
       if (!status.has_value()) {
-        Fail(WithContext(status.error(), "Failed to submit parallel scan worker"));
+        Stop(WithContext(status.error(), "Failed to submit parallel scan worker"));
         break;
       }
     }
@@ -370,7 +327,7 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
       status = UnknownError("Parallel scan worker failed for {}", worker->context);
     }
     if (!status.has_value()) {
-      Fail(status.error());
+      Stop(std::move(status.error()));
     }
     bool finished;
     {
@@ -486,11 +443,15 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
       // may reach EOF and report these metrics from the stream's destructor.
       RecordMetrics([](auto& snapshot) { ++snapshot.groups_claimed; });
     }
+    bool ready = false;
     {
       std::lock_guard lock(mutex_);
       planning_in_progress_ = false;
       planning_done_ = finished;
-      WakeWorkers(WorkerState::kWaitingPlanning);
+      ready = WakeWorkers(WorkerState::kWaitingPlanning);
+    }
+    if (ready && next.has_value()) {
+      ICEBERG_RETURN_UNEXPECTED(ScheduleReady());
     }
     if (!next.has_value()) {
       return unexpected(WithContext(next.error(), "Failed to plan task groups"));
@@ -511,13 +472,15 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
 
   Status OpenTask(Worker& worker, const FileScanTask& task) {
     worker.context = DescribeTask(task);
-    ICEBERG_ASSIGN_OR_RAISE(auto simplified, SimplifyTask(task));
-    auto opened = worker.reader->Open(*simplified);
+    auto opened = worker.reader->Open(task);
     if (!opened.has_value()) {
       return unexpected(WithContext(opened.error(), "Failed to open " + worker.context));
     }
     worker.stream = *opened;
     RecordMetrics([](auto& snapshot) { ++snapshot.tasks_opened; });
+    if (IsStopped()) {
+      return {};
+    }
     ArrowSchema schema{};
     ArrowSchemaGuard guard(&schema);
     if (int code = worker.stream.get_schema(&worker.stream, &schema); code != 0) {
@@ -531,20 +494,6 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
                               worker.context));
     }
     return {};
-  }
-
-  // Fold each predicate using the table schema, retaining unbound predicates that
-  // still need evaluation. Their references are then bound to the read projection
-  // by FileScanTaskReader, with the correct projected field positions.
-  Result<std::shared_ptr<FileScanTask>> SimplifyTask(const FileScanTask& task) {
-    auto filter = task.residual_filter();
-    if (filter != nullptr) {
-      ResidualSimplifier simplifier(*table_schema_, case_sensitive_);
-      ICEBERG_ASSIGN_OR_RAISE(filter,
-                              Visit<std::shared_ptr<Expression>>(filter, simplifier));
-    }
-    return FileScanTask::MakeSplit(task.data_file(), task.start(), task.length(),
-                                   task.delete_files(), std::move(filter));
   }
 
   bool TryEnqueue(Worker& worker) {
@@ -588,14 +537,22 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
     return queued_bytes_ <= max_queued_bytes_ - charge;
   }
 
-  void WakeWorkers(WorkerState state) {
+  // Only one worker can take the next planning token or admission ticket.
+  // At planning EOF all parked planners can finish.
+  bool WakeWorkers(WorkerState state) {
+    bool ready = false;
     for (auto& worker : workers_) {
       if (worker->state == state &&
           (state != WorkerState::kWaitingAdmission ||
            (worker->ticket == serving_ticket_ && CanAdmit(worker->charge)))) {
         worker->state = WorkerState::kReady;
+        ready = true;
+        if (state == WorkerState::kWaitingAdmission || !planning_done_) {
+          break;
+        }
       }
     }
+    return ready;
   }
 
   void RecordWait(const Worker& worker) {
@@ -615,26 +572,29 @@ class ParallelScan : public std::enable_shared_from_this<ParallelScan> {
     return stopped_;
   }
 
-  void Fail(const Error& error) {
-    std::deque<QueuedBatch> drained;
-    {
-      std::lock_guard lock(mutex_);
-      if (!error_.has_value()) {
-        error_ = error;
-      }
-      stopped_ = true;
-      drained.swap(queue_);
-      queued_bytes_ = 0;
+  void Stop(std::optional<Error> error = std::nullopt) {
+    std::unique_lock lock(mutex_);
+    if (stopped_) {
+      return;
     }
+    error_ = std::move(error);
+    stopped_ = true;
+    queued_bytes_ = 0;
     consumer_cv_.notify_all();
-    ReleaseAll(drained);
+    // No more batches can be admitted. Drain without allocating and invoke
+    // the producer's release callback outside the lock.
+    while (!queue_.empty()) {
+      auto batch = queue_.front();
+      queue_.pop_front();
+      lock.unlock();
+      ReleaseArray(&batch.array);
+      lock.lock();
+    }
   }
 
   FileScanTaskGroupStreamPtr groups_;
   ArrowSchema output_schema_;
   Executor& executor_;
-  std::shared_ptr<iceberg::Schema> table_schema_;
-  bool case_sensitive_;
   const int64_t max_queued_batches_;
   const int64_t max_queued_bytes_;
   std::shared_ptr<ParallelScanMetrics> metrics_;

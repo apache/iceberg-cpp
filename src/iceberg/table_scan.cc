@@ -631,7 +631,8 @@ TableScan::ResolveProjectedSchema() const {
       !std::ranges::contains(context_.selected_columns.value(), Schema::kAllColumns)) {
     std::unordered_set<int32_t> required_field_ids;
 
-    // Include columns referenced by filter
+    // Include columns referenced by the bound filter.
+    // TODO: Fold task residuals with this same schema before omitting their columns.
     if (context_.filter != nullptr) {
       ICEBERG_ASSIGN_OR_RAISE(auto is_bound, IsBoundVisitor::IsBound(context_.filter));
       if (is_bound) {

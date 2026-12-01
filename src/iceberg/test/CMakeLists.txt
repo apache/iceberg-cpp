@@ -199,20 +199,6 @@ add_iceberg_test(util_test
                  uuid_test.cc
                  visit_type_test.cc)
 
-# Parallel scan reader tests use fake readers and do not need the bundle.
-add_iceberg_test(parallel_scan_test
-                 USE_DATA
-                 SOURCES
-                 arrow_batch_sizer_test.cc
-                 parallel_scan_reader_test.cc)
-
-# Allocation replacement must reach the reader's allocations. With a static
-# library they are resolved by the test executable on every platform.
-if(TARGET iceberg_data_static)
-  target_sources(parallel_scan_test PRIVATE allocation_failure.cc)
-  target_compile_definitions(parallel_scan_test PRIVATE ICEBERG_TEST_ALLOCATION_FAILURE)
-endif()
-
 add_iceberg_test(puffin_test
                  USE_DATA
                  SOURCES
@@ -293,11 +279,20 @@ if(ICEBERG_BUILD_BUNDLE)
   add_iceberg_test(scan_test
                    USE_BUNDLE
                    SOURCES
+                   arrow_batch_sizer_test.cc
                    file_scan_task_test.cc
                    incremental_append_scan_test.cc
                    incremental_changelog_scan_test.cc
+                   parallel_scan_reader_test.cc
                    scan_planning_metrics_test.cc
                    table_scan_test.cc)
+
+  # Allocation replacement must reach the reader's allocations. With a static
+  # library they are resolved by the test executable on every platform.
+  if(TARGET iceberg_data_static)
+    target_sources(scan_test PRIVATE allocation_failure.cc)
+    target_compile_definitions(scan_test PRIVATE ICEBERG_TEST_ALLOCATION_FAILURE)
+  endif()
 
   add_iceberg_test(table_update_test
                    USE_BUNDLE

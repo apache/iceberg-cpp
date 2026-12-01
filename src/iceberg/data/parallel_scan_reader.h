@@ -41,20 +41,19 @@ namespace iceberg {
 /// by charged bytes. The caller receives one Arrow C stream that yields batches as
 /// workers admit them.
 ///
-/// Output order across groups and tasks is unspecified; the batches of one task keep
+/// Output order across groups is unspecified; the batches of one task keep
 /// their order relative to each other. Every batch matches the projected schema.
 ///
 /// Residual filters are always enforced: `apply_residuals` in the reader options is
-/// forced on. Predicates are first simplified using `table_schema`, then their
-/// remaining references are bound against `projected_schema`. This allows planning
-/// to omit columns used only by predicates that fold to constants.
+/// forced on. The projected schema must contain every field referenced by the
+/// task residual. A missing field is reported through the stream.
 /// `reader_options.case_sensitive` must match the planning scan's
 /// `TableScan::is_case_sensitive()`, because task residuals are unbound and groups do
 /// not carry that setting.
 ///
-/// Queue memory: `max_queued_bytes` limits admission using the summed spans of the
-/// Arrow buffers of queued batches, counting every buffer occurrence. A batch larger
-/// than the budget is admitted only when the queue is empty, as its sole batch.
+/// Queue memory: `max_queued_bytes` limits admission using an estimate of each
+/// batch's buffer size. A batch larger than the budget is admitted only when the
+/// queue is empty, as its sole batch.
 /// Zero-byte batches still count toward `max_queued_batches`. This is not a limit
 /// on process memory: format reader buffers, delete indexes, allocator overhead, and
 /// arrays already returned to the caller are outside the budget. Each worker can also
@@ -80,9 +79,9 @@ namespace iceberg {
 ///
 /// When planning, reading, schema checking, or batch sizing fails, the reader stops
 /// assigning work, releases queued batches, and reports the first error from the
-/// next `get_next` call as `EIO`, with a message that names the file and byte range
-/// available from `get_last_error`. Arrays already returned to the caller remain
-/// valid after the stream is released.
+/// next `get_next` call as `EIO`. The message from `get_last_error` includes the file
+/// path for task read errors and the byte range for splits. Arrays already returned to
+/// the caller remain valid after the stream is released.
 class ICEBERG_DATA_EXPORT ParallelScanReader {
  public:
   /// \brief Options for one parallel read.

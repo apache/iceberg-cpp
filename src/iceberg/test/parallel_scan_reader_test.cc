@@ -645,6 +645,43 @@ TEST_F(ParallelScanReaderTest, BackpressureAllowsPlanningOnSharedExecutor) {
   EXPECT_THAT(result.AllIds(), UnorderedElementsAreArray(Range(0, 48)));
 }
 
+TEST_F(ParallelScanReaderTest, PlanningHandoffStartsNextGroupBeforeFirstBatch) {
+  test::ThreadPoolExecutor executor(2);
+  auto options = MakeOptions(2, 2, 1024);
+  options.executor = &executor;
+
+  std::promise<void> allow_planning;
+  std::promise<void> allow_read;
+  std::promise<void> second_opened;
+  std::promise<void> pool_drained;
+  auto planning_gate = allow_planning.get_future().share();
+  auto read_gate = allow_read.get_future().share();
+  FakeFile first;
+  FakeFile second;
+  first.on_schema = [&] { read_gate.wait(); };
+  second.on_schema = [&] { second_opened.set_value(); };
+  auto groups = std::make_unique<FakeGroupStream>(
+      std::vector{Group({AddFile("first", first)}), Group({AddFile("second", second)})});
+  groups->on_next = [&](int index) {
+    if (index == 0) {
+      planning_gate.wait();
+    }
+  };
+
+  ICEBERG_UNWRAP_OR_FAIL(auto raw, ParallelScanReader::Open(std::move(groups), options));
+  OwnedStream owned(raw);
+  // The initial callbacks precede this marker in the pool. One is still
+  // planning, so the other must have parked before the marker runs.
+  EXPECT_THAT(executor.Submit(ExecutorTask([&] { pool_drained.set_value(); })), IsOk());
+  EXPECT_EQ(pool_drained.get_future().wait_for(std::chrono::seconds(5)),
+            std::future_status::ready);
+  allow_planning.set_value();
+  EXPECT_EQ(second_opened.get_future().wait_for(std::chrono::seconds(5)),
+            std::future_status::ready);
+  allow_read.set_value();
+  EXPECT_EQ(ReadAll(owned.stream).error_code, 0);
+}
+
 TEST_F(ParallelScanReaderTest, ReleaseCancelsQueuedExecutorCallbacks) {
   test::MockExecutor executor;
   std::vector<ExecutorTask> tasks;
@@ -745,7 +782,10 @@ TEST_F(ParallelScanReaderTest, SizingExceptionReleasesGuardedAndQueuedBatches) {
   // The error is sticky, and releasing the stream must not release a batch twice.
   ArrowArray batch{};
   EXPECT_EQ(owned.stream.get_next(&owned.stream, &batch), EIO);
+  failure.Arm();  // Closing a failed stream must not allocate.
   owned.Release();
+  failure.Disarm();
+  EXPECT_EQ(failure.failed_allocation_size(), 0U);
   EXPECT_EQ(g_released_arrays.load(), 2);
 }
 
@@ -899,43 +939,6 @@ TEST_F(ParallelScanReaderTest, EnforcesResiduals) {
   auto result = ReadAll(owned.stream);
   EXPECT_EQ(result.error_code, 0) << result.error_message;
   EXPECT_THAT(result.AllIds(), ElementsAreArray(Range(5, 10)));
-}
-
-TEST_F(ParallelScanReaderTest, SimplifiesResidualBeforeProjectedBinding) {
-  for (bool combined : {false, true}) {
-    SCOPED_TRACE(combined);
-    FakeFile file;
-    file.batches = {{1, 2, 3}};
-    std::shared_ptr<Expression> filter = Expressions::NotNull("id");
-    if (combined) {
-      filter = Expressions::And(filter, Expressions::Equal("name", Literal::String("x")));
-    }
-    auto options = MakeOptions(2, 1, 1 << 20);
-    options.reader_options.projected_schema =
-        std::make_shared<Schema>(std::vector<SchemaField>{table_schema_->fields()[1]});
-    ICEBERG_UNWRAP_OR_FAIL(
-        auto owned,
-        Open({Group({AddFile("projected", file, FileFormatType::kParquet, filter)})},
-             options));
-    ArrowSchema schema{};
-    ASSERT_EQ(owned.stream.get_schema(&owned.stream, &schema), 0);
-    EXPECT_EQ(schema.n_children, 1);
-    EXPECT_STREQ(schema.children[0]->name, "name");
-    schema.release(&schema);
-    int64_t rows = 0;
-    while (true) {
-      ArrowArray batch{};
-      const int code = owned.stream.get_next(&owned.stream, &batch);
-      ASSERT_EQ(code, 0) << owned.stream.get_last_error(&owned.stream);
-      if (batch.release == nullptr) {
-        break;
-      }
-      EXPECT_EQ(batch.n_children, 1);
-      rows += batch.length;
-      batch.release(&batch);
-    }
-    EXPECT_EQ(rows, 3);
-  }
 }
 
 TEST_F(ParallelScanReaderTest, SchemaMismatchFailsWithContext) {

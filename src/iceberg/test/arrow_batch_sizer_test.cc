@@ -106,6 +106,11 @@ TEST(ArrowBatchSizerTest, SlicedArrayCountsBuffersFromZero) {
 }
 
 TEST(ArrowBatchSizerTest, VariableWidth) {
+  OwnedBatch empty;
+  InitPrimitive(empty, NANOARROW_TYPE_STRING);
+  Finish(empty);
+  EXPECT_THAT(Measure(empty), HasValue(::testing::Eq(4)));  // Initial offset.
+
   OwnedBatch batch;
   InitPrimitive(batch, NANOARROW_TYPE_STRING);
   ASSERT_EQ(ArrowArrayAppendString(&batch.array, ArrowCharView("abc")), NANOARROW_OK);
@@ -397,7 +402,7 @@ TEST(ArrowBatchSizerTest, RejectsVariadicBufferCountOverflow) {
   EXPECT_THAT(result, HasErrorMessage("too many variadic buffers"));
 }
 
-TEST(ArrowBatchSizerTest, ChildrenNeedNoReleaseCallback) {
+TEST(ArrowBatchSizerTest, RejectsReleasedChild) {
   OwnedBatch batch;
   ASSERT_EQ(ArrowSchemaInitFromType(&batch.schema, NANOARROW_TYPE_STRUCT), NANOARROW_OK);
   ASSERT_EQ(ArrowSchemaAllocateChildren(&batch.schema, 1), NANOARROW_OK);
@@ -410,10 +415,9 @@ TEST(ArrowBatchSizerTest, ChildrenNeedNoReleaseCallback) {
   Finish(batch);
 
   ICEBERG_UNWRAP_OR_FAIL(auto sizer, ArrowBatchSizer::Make(batch.schema));
-  // Only the root's release callback is required; parents release their children.
   auto child_release = batch.array.children[0]->release;
   batch.array.children[0]->release = nullptr;
-  EXPECT_THAT(sizer->Measure(batch.array), HasValue(::testing::Eq(4)));
+  EXPECT_THAT(sizer->Measure(batch.array), IsError(ErrorKind::kInvalidArrowData));
   batch.array.children[0]->release = child_release;
 }
 

@@ -669,8 +669,6 @@ endfunction()
 function(resolve_spdlog_dependency)
   prepare_fetchcontent()
 
-  find_package(Threads REQUIRED)
-
   set(SPDLOG_USE_STD_FORMAT
       ON
       CACHE BOOL "" FORCE)

@@ -163,6 +163,9 @@ int FixedBufferCount(const ArrowArrayView& view) {
 // Checks everything nanoarrow trusts before it sizes buffers: counts used to index
 // array members, and every product that it computes without overflow checks.
 Status Preflight(const ArrowArrayView& view, const ArrowArray& array, ArrayPath& path) {
+  if (array.release == nullptr) {
+    return InvalidArrowData("Cannot size a released Arrow array at {}", path.ToString());
+  }
   switch (view.storage_type) {
     case NANOARROW_TYPE_LIST_VIEW:
     case NANOARROW_TYPE_LARGE_LIST_VIEW:
@@ -284,8 +287,14 @@ Result<int64_t> SumBufferSpans(ArrowArrayView& view, ArrayPath& path) {
 
   const int64_t buffer_count = ArrowArrayViewGetNumBuffers(&view);
   for (int64_t index = 0; index < buffer_count; ++index) {
-    ICEBERG_RETURN_UNEXPECTED(
-        add(ArrowArrayViewGetBufferView(&view, index).size_bytes, "buffer"));
+    auto buffer = ArrowArrayViewGetBufferView(&view, index);
+    // Nanoarrow permits a missing offsets buffer for an empty array. When
+    // present, it holds the initial offset even if there are no values.
+    if (view.length == 0 && view.offset == 0 && buffer.data.data != nullptr &&
+        ArrowArrayViewGetBufferType(&view, index) == NANOARROW_BUFFER_TYPE_DATA_OFFSET) {
+      buffer.size_bytes = view.layout.element_size_bits[index] / 8;
+    }
+    ICEBERG_RETURN_UNEXPECTED(add(buffer.size_bytes, "buffer"));
   }
 
   for (int64_t index = 0; index < view.n_children; ++index) {
@@ -323,9 +332,6 @@ class ArrowBatchSizer::Impl {
   }
 
   Result<int64_t> Measure(const ArrowArray& array) {
-    if (array.release == nullptr) {
-      return InvalidArrowData("Cannot size a released Arrow array");
-    }
     ArrayPath path;
     ICEBERG_RETURN_UNEXPECTED(Preflight(view_, array, path));
     ArrowError error;
