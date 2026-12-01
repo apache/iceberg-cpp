@@ -363,15 +363,10 @@ TEST_F(LocalFileIOTest, ReadsLocalFileUriWithOneOrThreeSlashes) {
   ASSERT_TRUE(uri.ok()) << uri.status();
   ASSERT_TRUE(uri->starts_with("file:///"));
 
-  for (const auto prefix : {"file:", "FiLe:", "file://"}) {
+  for (const auto prefix : {"file:", "FiLe:", "file://", "FiLe://"}) {
     EXPECT_THAT(file_io_->ReadFile(prefix + uri->substr(7), std::nullopt),
                 HasValue(::testing::Eq("metadata bytes")));
   }
-}
-
-TEST_F(LocalFileIOTest, RejectsMalformedShortFileUri) {
-  EXPECT_THAT(file_io_->ReadFile("file:/tmp/%ZZ", std::nullopt),
-              HasErrorMessage("Cannot parse URI"));
 }
 
 TEST_F(LocalFileIOTest, DeleteFile) {
@@ -477,10 +472,23 @@ TEST_F(LocalFileIOTest, ResolvesForeignSchemeToUnderlyingPath) {
   EXPECT_THAT(with_query, HasValue(::testing::Eq("hello world")));
 }
 
-TEST_F(LocalFileIOTest, PropagatesNonSchemeMismatchUriError) {
-  auto read_res = file_io_->ReadFile("file:///tmp/%ZZ", std::nullopt);
-  EXPECT_THAT(read_res, IsError(ErrorKind::kUnknownError));
-  EXPECT_THAT(read_res, HasErrorMessage("Cannot parse URI"));
+TEST_F(LocalFileIOTest, RejectsMalformedLocalFileUris) {
+  for (const auto uri : {"file:/tmp/%ZZ", "file:///tmp/%ZZ"}) {
+    SCOPED_TRACE(uri);
+    auto read_res = file_io_->ReadFile(uri, std::nullopt);
+    EXPECT_THAT(read_res, IsError(ErrorKind::kUnknownError));
+    EXPECT_THAT(read_res, HasErrorMessage("Cannot parse URI"));
+  }
+}
+
+TEST(ArrowFileIOTest, PropagatesBackendRejectionOfLocalFileUris) {
+  auto file_io = arrow::ArrowFileSystemFileIO::MakeMockFileIO();
+  for (const auto uri :
+       {"file:/example", "FiLe:/example", "file:///example", "FiLe:///example"}) {
+    SCOPED_TRACE(uri);
+    EXPECT_THAT(file_io->NewInputFile(uri),
+                HasErrorMessage("The filesystem expected a URI with one of the schemes"));
+  }
 }
 
 TEST_F(LocalFileIOTest, FallbackDecodesPercentEncodingInKey) {

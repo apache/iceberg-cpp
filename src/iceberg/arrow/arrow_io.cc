@@ -31,13 +31,13 @@
 #include <arrow/io/interfaces.h>
 #include <arrow/result.h>
 #include <arrow/status.h>
-#include <arrow/util/string.h>
 #include <arrow/util/uri.h>
 
 #include "iceberg/arrow/arrow_io_internal.h"
 #include "iceberg/arrow/arrow_io_util.h"
 #include "iceberg/arrow/arrow_status_internal.h"
 #include "iceberg/util/macros.h"
+#include "iceberg/util/string_util.h"
 
 namespace iceberg::arrow {
 
@@ -487,8 +487,10 @@ class ArrowOutputFile : public OutputFile {
 
 Result<std::string> ArrowFileSystemFileIO::ResolvePath(const std::string& file_location) {
   const std::string_view uri(file_location);
-  if (::arrow::internal::AsciiEqualsCaseInsensitive(uri.substr(0, 6), "file:/") &&
-      !uri.substr(6).starts_with('/')) {
+  // Absolute local file URIs have one slash or an empty authority (three slashes).
+  // Do not fall back to alias handling when the filesystem rejects either form.
+  if (StringUtils::EqualsIgnoreCase(uri.substr(0, 6), "file:/") &&
+      (!uri.substr(6).starts_with('/') || uri.substr(6).starts_with("//"))) {
     ICEBERG_ARROW_ASSIGN_OR_RETURN(
         auto path, arrow_fs_->PathFromUri("file:" + file_location.substr(5)));
     return path;
