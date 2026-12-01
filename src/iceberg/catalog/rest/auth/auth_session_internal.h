@@ -41,6 +41,7 @@
 #include "iceberg/util/macros.h"
 #include "iceberg/util/retry_util.h"
 #include "iceberg/util/scheduled_executor_internal.h"
+#include "iceberg/util/string_util.h"
 #include "iceberg/util/url_encoder.h"
 
 namespace iceberg::rest::auth::internal {
@@ -294,10 +295,18 @@ class OAuth2Session final : public AuthSession,
     auto headers = recover ? BasicAuthHeaders() : OAuth2Util::AuthHeaders(token);
     // Explicit request headers override any default Authorization on the client.
     // Keep the current token as subject, without a parent actor.
-    return OAuth2Util::ExchangeToken(*client_, *empty_session, headers, token,
-                                     issued_token_type, std::nullopt, std::nullopt,
-                                     config_.scope, config_.token_endpoint,
-                                     config_.optional_oauth_params);
+    ICEBERG_ASSIGN_OR_RAISE(
+        auto response, OAuth2Util::ExchangeToken(
+                           *client_, *empty_session, headers, token, issued_token_type,
+                           std::nullopt, std::nullopt, config_.scope,
+                           config_.token_endpoint, config_.optional_oauth_params));
+    // RFC 8693 allows N_A in an exchange response, but this session authenticates
+    // resource requests with Bearer.
+    if (!StringUtils::EqualsIgnoreCase(response.token_type, "bearer")) {
+      return ValidationFailed("Cannot use OAuth2 token type '{}' as a bearer token",
+                              response.token_type);
+    }
+    return response;
   }
 
   Result<std::optional<std::chrono::milliseconds>> RefreshToken(bool recover = false) {
@@ -403,7 +412,7 @@ class OAuth2Session final : public AuthSession,
   AuthProperties refresh_properties_;
   std::shared_ptr<HttpClient> client_;
   bool closed_ = false;
-  // Set when refresh gives up after repeated failures; guarded by refresh_mutex_.
+  // The refresh loop will not schedule another attempt. Guarded by refresh_mutex_.
   bool refresh_stopped_ = false;
   mutable std::mutex refresh_mutex_;
   std::condition_variable refresh_cv_;

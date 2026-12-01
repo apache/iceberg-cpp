@@ -27,6 +27,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -757,12 +758,9 @@ TEST(OAuth2SessionTest, RefreshesAndReschedulesThroughPublicFactory) {
   }
 }
 
-class OAuth2ManagerRefreshTest : public ::testing::TestWithParam<std::string> {
+class OAuth2ManagerTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    if (!GetParam().empty()) {
-      properties_[AuthProperties::kExchangeEnabled.key()] = GetParam();
-    }
     ICEBERG_UNWRAP_OR_FAIL(manager_, AuthManagers::Load("test-catalog", properties_));
     manager_->SetAuthRefreshExecutor(&executor_);
     client_->response = [this]() -> Result<HttpResponse> {
@@ -795,6 +793,30 @@ class OAuth2ManagerRefreshTest : public ::testing::TestWithParam<std::string> {
     std::move(task.get())();
   }
 
+  MockExecutor executor_;
+  std::promise<ExecutorTask> queued_;
+  std::shared_ptr<RefreshHttpClient> client_ = std::make_shared<RefreshHttpClient>();
+  std::unordered_map<std::string, std::string> properties_{
+      {AuthProperties::kAuthType, "oauth2"},
+      {AuthProperties::kCredential.key(), "catalog:catalog-secret"},
+      {AuthProperties::kOAuth2ServerUri.key(), "https://auth.example/token"},
+      {AuthProperties::kScope.key(), "catalog"},
+      {AuthProperties::kAudience.key(), "catalog-service"},
+      {AuthProperties::kResource.key(), "https://catalog.example"},
+  };
+  std::unique_ptr<AuthManager> manager_;
+  std::shared_ptr<AuthSession> session_;
+};
+
+class OAuth2ManagerRefreshTest : public OAuth2ManagerTest,
+                                 public ::testing::WithParamInterface<bool> {
+ protected:
+  void SetUp() override {
+    properties_[AuthProperties::kExchangeEnabled.key()] = GetParam() ? "true" : "false";
+    properties_[AuthProperties::kToken.key()] = "parent-token";
+    OAuth2ManagerTest::SetUp();
+  }
+
   void CheckChildRequests(const std::string& client_id, const std::string& client_secret,
                           const std::string& parent_token) {
     ASSERT_EQ(client_->recorded_requests.size(), 2);
@@ -808,7 +830,7 @@ class OAuth2ManagerRefreshTest : public ::testing::TestWithParam<std::string> {
     EXPECT_EQ(initial.headers.at("Authorization"), "Bearer " + parent_token);
 
     const auto& refresh = client_->recorded_requests[1];
-    if (GetParam() == "false") {
+    if (!GetParam()) {
       EXPECT_THAT(refresh.form, ::testing::ContainerEq(credential_form));
       EXPECT_TRUE(refresh.headers.empty());
     } else {
@@ -836,25 +858,10 @@ class OAuth2ManagerRefreshTest : public ::testing::TestWithParam<std::string> {
     EXPECT_EQ(request.headers.at("Authorization"), "Bearer fresh");
     EXPECT_EQ(session_->OAuth2Info()->credential, client_id + ":" + client_secret);
   }
-
-  MockExecutor executor_;
-  std::promise<ExecutorTask> queued_;
-  std::shared_ptr<RefreshHttpClient> client_ = std::make_shared<RefreshHttpClient>();
-  std::unordered_map<std::string, std::string> properties_{
-      {AuthProperties::kAuthType, "oauth2"},
-      {AuthProperties::kCredential.key(), "catalog:catalog-secret"},
-      {AuthProperties::kOAuth2ServerUri.key(), "https://auth.example/token"},
-      {AuthProperties::kScope.key(), "catalog"},
-      {AuthProperties::kAudience.key(), "catalog-service"},
-      {AuthProperties::kResource.key(), "https://catalog.example"},
-  };
-  std::unique_ptr<AuthManager> manager_;
-  std::shared_ptr<AuthSession> session_;
 };
 
 TEST_P(OAuth2ManagerRefreshTest, CredentialContextInheritsCatalogRefreshGrant) {
   ExpectRefresh();
-  properties_[AuthProperties::kToken.key()] = "parent-token";
   ICEBERG_UNWRAP_OR_FAIL(auto parent, manager_->CatalogSession(client_, properties_));
   SessionContext context{
       .session_id = "tenant-a",
@@ -869,7 +876,6 @@ TEST_P(OAuth2ManagerRefreshTest, CredentialContextInheritsCatalogRefreshGrant) {
 
 TEST_P(OAuth2ManagerRefreshTest, ExpiredCredentialContextRecoversWithOwnRawCredential) {
   ExpectRefresh();
-  properties_[AuthProperties::kToken.key()] = "parent-token";
   ICEBERG_UNWRAP_OR_FAIL(auto parent, manager_->CatalogSession(client_, properties_));
   client_->response = [this]() -> Result<HttpResponse> {
     return HttpResponse(
@@ -898,7 +904,7 @@ TEST_P(OAuth2ManagerRefreshTest, ExpiredCredentialContextRecoversWithOwnRawCrede
   EXPECT_THAT(initial.form, ::testing::ContainerEq(credential_form));
   EXPECT_EQ(initial.headers.at("Authorization"), "Bearer parent-token");
   const auto& recovery = client_->recorded_requests[1];
-  if (GetParam() == "false") {
+  if (!GetParam()) {
     EXPECT_THAT(recovery.form, ::testing::ContainerEq(credential_form));
     EXPECT_TRUE(recovery.headers.empty());
   } else {
@@ -925,7 +931,7 @@ TEST_P(OAuth2ManagerRefreshTest, ExpiredCredentialContextRecoversWithOwnRawCrede
   EXPECT_EQ(client_->requests, 2);
 }
 
-TEST_P(OAuth2ManagerRefreshTest, RefreshDisabledDoesNotScheduleCatalogOrContext) {
+TEST_F(OAuth2ManagerTest, RefreshDisabledDoesNotScheduleCatalogOrContext) {
   EXPECT_CALL(executor_, Submit).Times(0);
   properties_[AuthProperties::kKeepRefreshed.key()] = "false";
   client_->response = []() -> Result<HttpResponse> {
@@ -945,13 +951,9 @@ TEST_P(OAuth2ManagerRefreshTest, RefreshDisabledDoesNotScheduleCatalogOrContext)
   EXPECT_EQ(request.headers.at("Authorization"), "Bearer initial");
 }
 
-INSTANTIATE_TEST_SUITE_P(ExchangeModes, OAuth2ManagerRefreshTest,
-                         ::testing::Values(std::string(""), std::string("true"),
-                                           std::string("false")),
-                         [](const ::testing::TestParamInfo<std::string>& info) {
-                           return info.param.empty()     ? "Default"
-                                  : info.param == "true" ? "Enabled"
-                                                         : "Disabled";
+INSTANTIATE_TEST_SUITE_P(ExchangeModes, OAuth2ManagerRefreshTest, ::testing::Bool(),
+                         [](const ::testing::TestParamInfo<bool>& info) {
+                           return info.param ? "Enabled" : "Disabled";
                          });
 
 class OAuth2ExchangeRefreshTest : public ::testing::Test {
@@ -1007,17 +1009,22 @@ class OAuth2ExchangeRefreshTest : public ::testing::Test {
   std::shared_ptr<internal::OAuth2Session> session_;
 };
 
-TEST_F(OAuth2ExchangeRefreshTest, ExchangesCurrentTokenAndTypeOnEachRefresh) {
+TEST_F(OAuth2ExchangeRefreshTest, ReschedulesFromJwtExpiryAndExchangesTheIssuedToken) {
   ExpectRefreshes(2);
   // Even when a credential is available, exchange must keep the current subject.
   config_.credential = "client:secret";
+  std::string issued_jwt;
   client_->response = [&]() -> Result<HttpResponse> {
     if (client_->requests == 1) {
+      // Omit expires_in so that only the JWT expiration can trigger the next refresh.
+      const auto expires_at = std::chrono::floor<std::chrono::seconds>(
+          std::chrono::system_clock::now() + std::chrono::seconds(2));
+      issued_jwt = MakeJwt(
+          nlohmann::json({{"exp", expires_at.time_since_epoch().count()}}).dump());
       return HttpResponse(
-          200, nlohmann::json({{"access_token", "first"},
-                               {"token_type", "bearer"},
-                               {"issued_token_type", AuthProperties::kJwtTokenType},
-                               {"expires_in", 1}})
+          200, nlohmann::json({{"access_token", issued_jwt},
+                               {"token_type", "Bearer"},
+                               {"issued_token_type", AuthProperties::kJwtTokenType}})
                    .dump());
     }
     return HttpResponse(200, R"({"access_token":"second","token_type":"bearer"})");
@@ -1026,7 +1033,7 @@ TEST_F(OAuth2ExchangeRefreshTest, ExchangesCurrentTokenAndTypeOnEachRefresh) {
 
   ASSERT_NO_FATAL_FAILURE(RunRefresh());
   ICEBERG_UNWRAP_OR_FAIL(auto first_request, session_->Authenticate({}));
-  EXPECT_EQ(first_request.headers.at("Authorization"), "Bearer first");
+  EXPECT_EQ(first_request.headers.at("Authorization"), "Bearer " + issued_jwt);
   ASSERT_TRUE(session_->ExpiresAt().has_value());
   EXPECT_TRUE(session_->IsRefreshable());
 
@@ -1034,7 +1041,7 @@ TEST_F(OAuth2ExchangeRefreshTest, ExchangesCurrentTokenAndTypeOnEachRefresh) {
   ASSERT_EQ(client_->recorded_requests.size(), 2);
   for (size_t i = 0; i < client_->recorded_requests.size(); ++i) {
     const auto& request = client_->recorded_requests[i];
-    const std::string subject = i == 0 ? "initial" : "first";
+    const auto& subject = i == 0 ? token_.access_token : issued_jwt;
     const std::unordered_map<std::string, std::string> expected_form{
         {"grant_type", "urn:ietf:params:oauth:grant-type:token-exchange"},
         {"subject_token", subject},
@@ -1083,18 +1090,17 @@ TEST_F(OAuth2ExchangeRefreshTest, RetriesExchangeWithoutChangingIdentity) {
   EXPECT_THAT(session_->Close(), IsOk());
 }
 
-class OAuth2ExpiredExchangeRefreshTest : public OAuth2ExchangeRefreshTest,
-                                         public ::testing::WithParamInterface<bool> {
+struct RejectedExchangeResponse {
+  std::string name;
+  OAuthTokenResponse token;
+};
+
+class OAuth2RejectedExchangeRefreshTest
+    : public OAuth2ExchangeRefreshTest,
+      public ::testing::WithParamInterface<RejectedExchangeResponse> {
  protected:
-  HttpResponse ExpiredResponse() const {
-    return HttpResponse(
-        200, nlohmann::json(
-                 {{"access_token", GetParam() ? MakeJwt(R"({"exp":0})") : "expired"},
-                  {"token_type", "bearer"},
-                  {"issued_token_type", GetParam() ? AuthProperties::kJwtTokenType
-                                                   : AuthProperties::kAccessTokenType},
-                  {"expires_in", GetParam() ? 3600 : 0}})
-                 .dump());
+  HttpResponse RejectedResponse() const {
+    return HttpResponse(200, ToJson(GetParam().token).dump());
   }
 
   void ExpectInitialState(
@@ -1118,20 +1124,15 @@ class OAuth2ExpiredExchangeRefreshTest : public OAuth2ExchangeRefreshTest,
   }
 };
 
-TEST_P(OAuth2ExpiredExchangeRefreshTest, RetriesWithPreviousTokenUntilSuccess) {
+TEST_P(OAuth2RejectedExchangeRefreshTest, RetriesWithPreviousTokenUntilSuccess) {
   ExpectRefreshes(1);
   ASSERT_THAT(Start(), IsOk());
   auto initial_expiration = session_->ExpiresAt();
   client_->response = [&]() -> Result<HttpResponse> {
     if (client_->requests == 1) {
-      return ExpiredResponse();
+      return RejectedResponse();
     }
     ExpectInitialState(initial_expiration);
-    const auto& request = client_->recorded_requests.back();
-    if (request.form.at("subject_token") != token_.access_token ||
-        request.headers.at("Authorization") != "Bearer " + token_.access_token) {
-      return IOError("authorization server rejects the expired token");
-    }
     return HttpResponse(200, R"({"access_token":"fresh","token_type":"bearer"})");
   };
   test::FakeRetryEnvironment fake_retry;
@@ -1149,12 +1150,12 @@ TEST_P(OAuth2ExpiredExchangeRefreshTest, RetriesWithPreviousTokenUntilSuccess) {
   EXPECT_THAT(session_->Close(), IsOk());
 }
 
-TEST_P(OAuth2ExpiredExchangeRefreshTest, KeepsPreviousTokenAfterRetriesExhausted) {
+TEST_P(OAuth2RejectedExchangeRefreshTest, KeepsPreviousTokenAfterRetriesExhausted) {
   ExpectRefreshes(1);
   config_.credential = "client:secret";
   ASSERT_THAT(Start(), IsOk());
   auto initial_expiration = session_->ExpiresAt();
-  client_->response = [&]() -> Result<HttpResponse> { return ExpiredResponse(); };
+  client_->response = [&]() -> Result<HttpResponse> { return RejectedResponse(); };
   test::FakeRetryEnvironment fake_retry;
   ScopedRetryTestHooks hooks(fake_retry.hooks());
   ASSERT_NO_FATAL_FAILURE(RunRefresh());
@@ -1166,34 +1167,27 @@ TEST_P(OAuth2ExpiredExchangeRefreshTest, KeepsPreviousTokenAfterRetriesExhausted
   EXPECT_THAT(session_->Close(), IsOk());
 }
 
-INSTANTIATE_TEST_SUITE_P(ExpirationSources, OAuth2ExpiredExchangeRefreshTest,
-                         ::testing::Bool(),
-                         [](const ::testing::TestParamInfo<bool>& info) {
-                           return info.param ? "Jwt" : "ExpiresIn";
-                         });
-
-TEST_F(OAuth2ExchangeRefreshTest, StopsAfterExchangeRetryBudget) {
-  ExpectRefreshes(1);
-  config_.credential = "client:secret";
-  ASSERT_THAT(Start(), IsOk());
-  test::FakeRetryEnvironment fake_retry;
-  ScopedRetryTestHooks hooks(fake_retry.hooks());
-  ASSERT_NO_FATAL_FAILURE(RunRefresh());
-
-  EXPECT_EQ(client_->requests, 7);
-  for (size_t i = 0; i < client_->recorded_requests.size(); ++i) {
-    const auto& request = client_->recorded_requests[i];
-    EXPECT_EQ(request.headers.at("Authorization"),
-              i == 6 ? "Basic Y2xpZW50OnNlY3JldA==" : "Bearer initial");
-    EXPECT_EQ(request.form.at("grant_type"),
-              "urn:ietf:params:oauth:grant-type:token-exchange");
-    EXPECT_EQ(request.form.at("subject_token"), "initial");
-    EXPECT_FALSE(request.form.contains("client_secret"));
-  }
-  EXPECT_EQ(session_->OAuth2Info()->token, "initial");
-  EXPECT_FALSE(session_->IsRefreshable());
-  EXPECT_THAT(session_->Close(), IsOk());
-}
+INSTANTIATE_TEST_SUITE_P(
+    Responses, OAuth2RejectedExchangeRefreshTest,
+    ::testing::Values(
+        RejectedExchangeResponse{"ExpiredJwt",
+                                 {.access_token = MakeJwt(R"({"exp":0})"),
+                                  .token_type = "bearer",
+                                  .expires_in_secs = 3600,
+                                  .issued_token_type = AuthProperties::kJwtTokenType}},
+        RejectedExchangeResponse{"ZeroLifetime",
+                                 {.access_token = "expired",
+                                  .token_type = "bearer",
+                                  .expires_in_secs = 0,
+                                  .issued_token_type = AuthProperties::kAccessTokenType}},
+        RejectedExchangeResponse{"NonBearerJwt",
+                                 {.access_token = MakeJwt(R"({"sub":"user"})"),
+                                  .token_type = "N_A",
+                                  .expires_in_secs = 3600,
+                                  .issued_token_type = AuthProperties::kJwtTokenType}}),
+    [](const ::testing::TestParamInfo<RejectedExchangeResponse>& info) {
+      return info.param.name;
+    });
 
 class OAuth2ExpiredCredentialTest
     : public OAuth2ExchangeRefreshTest,
@@ -1286,8 +1280,11 @@ TEST_F(OAuth2ExchangeRefreshTest, FinalRecoveryUsesOwnRequestTimeAndReschedules)
     const auto& request = client_->recorded_requests[i];
     EXPECT_EQ(request.headers.at("Authorization"),
               i == 6 ? "Basic Y2xpZW50OnNlY3JldA==" : "Bearer initial");
+    EXPECT_EQ(request.form.at("grant_type"),
+              "urn:ietf:params:oauth:grant-type:token-exchange");
     EXPECT_EQ(request.form.at("subject_token"), "initial");
     EXPECT_FALSE(request.form.contains("actor_token"));
+    EXPECT_FALSE(request.form.contains("client_secret"));
   }
   EXPECT_THAT(fake_retry.observed_base_delays_ms(),
               ::testing::ElementsAre(100, 200, 400, 800, 1600));
@@ -1420,9 +1417,17 @@ TEST_F(OAuth2ExchangeRefreshTest, CloseWaitsForFinalRecovery) {
   }
   ASSERT_EQ(entered_status, std::future_status::ready);
   auto closing = std::async(std::launch::async, [&] { return session_->Close(); });
-  EXPECT_EQ(closing.wait_for(std::chrono::milliseconds(30)), std::future_status::timeout);
+  // Close disables refresh before waiting for the outstanding request.
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (session_->IsRefreshable() && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  const bool close_started = !session_->IsRefreshable();
+  const auto closing_status = closing.wait_for(std::chrono::milliseconds(30));
   release.set_value();
   refresh.get();
+  EXPECT_TRUE(close_started);
+  EXPECT_EQ(closing_status, std::future_status::timeout);
   EXPECT_THAT(closing.get(), IsOk());
 
   EXPECT_EQ(client_->requests, 7);

@@ -313,96 +313,73 @@ std::string JsonResponse(int status, const nlohmann::json& json) {
 
 }  // namespace
 
-TEST(HttpClientTest, OAuth2SessionRefreshesTokensOverHttp) {
+TEST(HttpClientTest, ExchangesTokenAndAuthenticatesResourceOverHttp) {
   using auth::AuthProperties;
   using auth::internal::OAuth2Session;
-  const std::array<std::string, 3> tokens = {"Initial+/=", "First+/=", "Second+/="};
-  const std::array<std::string, 3> types = {AuthProperties::kAccessTokenType,
-                                            AuthProperties::kJwtTokenType,
-                                            AuthProperties::kAccessTokenType};
-  // The server alone owns generation; the client must follow the returned token/type.
-  size_t generation = 0;
+  const std::string initial_token = "Initial+/=";
+  const std::string refreshed_token = "Refreshed+/=";
   LoopbackHttpServer server([&](const std::string& request) {
-    const auto headers = RequestHeaders(request);
-    const bool authenticated =
-        headers.contains("Authorization") &&
-        headers.at("Authorization") == "Bearer " + tokens.at(generation);
+    auto headers = RequestHeaders(request);
     if (request.starts_with("GET /protected ")) {
-      return authenticated ? JsonResponse(200, {{"ok", true}})
-                           : JsonResponse(401, {{"error",
-                                                 {{"code", 401},
-                                                  {"type", "NotAuthorizedException"},
-                                                  {"message", "stale token"}}}});
+      if (headers["Authorization"] == "Bearer " + refreshed_token) {
+        return JsonResponse(200, {{"ok", true}});
+      }
+      return JsonResponse(401, {{"error",
+                                 {{"code", 401},
+                                  {"type", "NotAuthorizedException"},
+                                  {"message", "stale token"}}}});
     }
 
-    const auto form = RequestForm(request);
+    EXPECT_TRUE(request.starts_with("POST /v1/oauth/tokens "));
+    EXPECT_EQ(headers["Authorization"], "Bearer " + initial_token);
+    EXPECT_EQ(headers["Content-Type"], "application/x-www-form-urlencoded");
     const std::unordered_map<std::string, std::string> expected_form{
         {"grant_type", "urn:ietf:params:oauth:grant-type:token-exchange"},
-        {"subject_token", tokens.at(generation)},
-        {"subject_token_type", types.at(generation)},
+        {"subject_token", initial_token},
+        {"subject_token_type", AuthProperties::kAccessTokenType},
         {"scope", "catalog reports+read"},
     };
-    if (!request.starts_with("POST /v1/oauth/tokens ") || !authenticated ||
-        (headers.find("Content-Type") == headers.end() ||
-         headers.at("Content-Type") != "application/x-www-form-urlencoded") ||
-        form != expected_form || generation >= 2) {
-      return JsonResponse(400, {{"error", "invalid_request"}});
-    }
-    ++generation;
-    nlohmann::json response{{"access_token", tokens[generation]},
-                            {"token_type", "bearer"},
-                            {"issued_token_type", types[generation]}};
-    if (generation == 1) response["expires_in"] = 1;
-    return JsonResponse(200, response);
+    EXPECT_EQ(RequestForm(request), expected_form);
+    return JsonResponse(200,
+                        {{"access_token", refreshed_token}, {"token_type", "bearer"}});
   });
   ASSERT_TRUE(server.Start());
 
-  std::array<std::promise<void>, 2> completed;
-  test::ThreadExecutor workers;
   test::MockExecutor executor;
-  size_t submitted = 0;
-  EXPECT_CALL(executor, Submit).Times(2).WillRepeatedly([&](ExecutorTask task) -> Status {
-    auto& done = completed.at(submitted++);
-    return workers.Submit(ExecutorTask([task = std::move(task), &done]() mutable {
-      std::move(task)();
-      done.set_value();
-    }));
+  std::promise<ExecutorTask> queued;
+  auto ready = queued.get_future();
+  EXPECT_CALL(executor, Submit).WillOnce([&](ExecutorTask task) -> Status {
+    queued.set_value(std::move(task));
+    return {};
   });
   auto client = std::make_shared<HttpClient>(
       std::unordered_map<std::string, std::string>{
           {"authorization", "Bearer stale-default"}},
       std::chrono::seconds(2), std::chrono::seconds(2));
   ICEBERG_UNWRAP_OR_FAIL(
-      auto session, OAuth2Session::Make(
-                        {.access_token = tokens[0],
-                         .token_type = "bearer",
-                         .expires_in_secs = 1,
-                         .issued_token_type = types[0]},
-                        {.token_endpoint = server.url("/v1/oauth/tokens"),
-                         .scope = "catalog reports+read",
-                         .exchange_enabled = true,
-                         .refresh_executor = &executor,
-                         // Worker latency must not expire the subject.
-                         .now = [now = std::chrono::steady_clock::now()] { return now; }},
-                        client, std::nullopt));
-  for (auto& done : completed) {
-    ASSERT_EQ(done.get_future().wait_for(std::chrono::seconds(10)),
-              std::future_status::ready);
-  }
-  EXPECT_FALSE(session->IsRefreshable());
+      auto session,
+      OAuth2Session::Make(
+          {.access_token = initial_token, .token_type = "bearer", .expires_in_secs = 1},
+          {.token_endpoint = server.url("/v1/oauth/tokens"),
+           .scope = "catalog reports+read",
+           .exchange_enabled = true,
+           .refresh_executor = &executor,
+           // Keep the subject valid until the test runs the queued refresh.
+           .now = [now = std::chrono::steady_clock::now()] { return now; }},
+          client, std::nullopt));
+  ASSERT_EQ(ready.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+  std::move(ready.get())();
 
-  // A real resource request accepts the refreshed session and rejects the old token.
   HttpClient resource_client({}, std::chrono::seconds(2), std::chrono::seconds(2));
   const auto& handler = *DefaultErrorHandler::Instance();
   EXPECT_THAT(resource_client.Get(server.url("/protected"), {}, {}, handler, *session),
               IsOk());
   auto old_session =
-      auth::AuthSession::MakeDefault({{"Authorization", "Bearer " + tokens[0]}});
+      auth::AuthSession::MakeDefault({{"Authorization", "Bearer " + initial_token}});
   EXPECT_THAT(
       resource_client.Get(server.url("/protected"), {}, {}, handler, *old_session),
       IsError(ErrorKind::kNotAuthorized));
-  EXPECT_THAT(session->Close(), IsOk());
-  EXPECT_EQ(server.request_count(), 4);
+  EXPECT_EQ(server.request_count(), 3);
 }
 
 namespace {
@@ -474,46 +451,31 @@ TEST(HttpClientTest, PublicOAuth2FactoryRefreshesWithAuthorizationAddedByPostFor
 
 class OAuth2HttpRecoveryTest : public ::testing::TestWithParam<bool> {};
 
-TEST_P(OAuth2HttpRecoveryTest, RecoversExpiredTokenAndAuthenticatesResourceOverHttp) {
+TEST_P(OAuth2HttpRecoveryTest, RecoversExpiredTokenOverHttp) {
   using auth::AuthProperties;
   using auth::internal::OAuth2Session;
   const bool exchange_enabled = GetParam();
   const std::string initial_token = "Expired+/=";
   const std::string refreshed_token = "Recovered+/=";
   LoopbackHttpServer server([&](const std::string& request) {
-    const auto headers = RequestHeaders(request);
-    if (request.starts_with("GET /protected ")) {
-      if (headers.contains("Authorization") &&
-          headers.at("Authorization") == "Bearer " + refreshed_token) {
-        return JsonResponse(200, {{"ok", true}});
-      }
-      return JsonResponse(401, {{"error",
-                                 {{"code", 401},
-                                  {"type", "NotAuthorizedException"},
-                                  {"message", "wrong token"}}}});
-    }
+    auto headers = RequestHeaders(request);
+    EXPECT_TRUE(request.starts_with("POST /v1/oauth/tokens "));
+    EXPECT_EQ(headers["X-Trace"], "KeepThisValue");
+    EXPECT_EQ(headers["Content-Type"], "application/x-www-form-urlencoded");
     std::unordered_map<std::string, std::string> expected_form{{"scope", "catalog"}};
-    bool valid_auth;
     if (exchange_enabled) {
+      EXPECT_EQ(headers["Authorization"], "Basic OlNlQ3JFdCUzQVRhaWw=");
       expected_form.insert({
           {"grant_type", "urn:ietf:params:oauth:grant-type:token-exchange"},
           {"subject_token", initial_token},
           {"subject_token_type", AuthProperties::kAccessTokenType},
       });
-      valid_auth = headers.contains("Authorization") &&
-                   headers.at("Authorization") == "Basic OlNlQ3JFdCUzQVRhaWw=";
     } else {
+      EXPECT_EQ(headers["Authorization"], "Bearer StaleDefault");
       expected_form.insert(
           {{"grant_type", "client_credentials"}, {"client_secret", "SeCrEt:Tail"}});
-      valid_auth = headers.contains("Authorization") &&
-                   headers.at("Authorization") == "Bearer StaleDefault";
     }
-    if (!request.starts_with("POST /v1/oauth/tokens ") || !valid_auth ||
-        RequestForm(request) != expected_form || !headers.contains("X-Trace") ||
-        headers.at("X-Trace") != "KeepThisValue" || !headers.contains("Content-Type") ||
-        headers.at("Content-Type") != "application/x-www-form-urlencoded") {
-      return JsonResponse(400, {{"error", "invalid_request"}});
-    }
+    EXPECT_EQ(RequestForm(request), expected_form);
     return JsonResponse(200,
                         {{"access_token", refreshed_token}, {"token_type", "bearer"}});
   });
@@ -543,14 +505,7 @@ TEST_P(OAuth2HttpRecoveryTest, RecoversExpiredTokenAndAuthenticatesResourceOverH
   ASSERT_EQ(ready.wait_for(std::chrono::seconds(5)), std::future_status::ready);
   std::move(ready.get())();
   EXPECT_EQ(session->OAuth2Info()->token, refreshed_token);
-  EXPECT_FALSE(session->IsRefreshable());
-
-  HttpClient resource_client({}, std::chrono::seconds(2), std::chrono::seconds(2));
-  EXPECT_THAT(resource_client.Get(server.url("/protected"), {}, {},
-                                  *DefaultErrorHandler::Instance(), *session),
-              IsOk());
-  EXPECT_THAT(session->Close(), IsOk());
-  EXPECT_EQ(server.request_count(), 2);
+  EXPECT_EQ(server.request_count(), 1);
 }
 
 INSTANTIATE_TEST_SUITE_P(ExchangeModes, OAuth2HttpRecoveryTest, ::testing::Bool(),

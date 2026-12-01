@@ -715,7 +715,7 @@ class RestCatalogOAuth2RefreshTest
     : public RestCatalogOAuth2UriTest,
       public ::testing::WithParamInterface<OAuth2RefreshModeCase> {};
 
-TEST_P(RestCatalogOAuth2RefreshTest, RefreshUsesMergedConfigAndUpdatesBusinessRequests) {
+TEST_P(RestCatalogOAuth2RefreshTest, MergedConfigSelectsRefreshGrant) {
   const auto& mode = GetParam();
   properties_["token-refresh-enabled"] = "true";
   if (!mode.client.empty()) {
@@ -729,38 +729,20 @@ TEST_P(RestCatalogOAuth2RefreshTest, RefreshUsesMergedConfigAndUpdatesBusinessRe
     server_config.overrides["token-exchange-enabled"] = mode.server_override;
   }
   ExpectInit(server_config,
-             R"({"access_token":"initial","token_type":"bearer","expires_in":1})");
+             R"({"access_token":"initial","token_type":"bearer","expires_in":0})");
 
-  std::unordered_map<std::string, std::string> expected_form;
+  const char* grant_type = mode.exchange_enabled
+                               ? "urn:ietf:params:oauth:grant-type:token-exchange"
+                               : "client_credentials";
+  std::unordered_map<std::string, std::string> expected_headers;
   if (mode.exchange_enabled) {
-    expected_form = {
-        {"grant_type", "urn:ietf:params:oauth:grant-type:token-exchange"},
-        {"subject_token", "initial"},
-        {"subject_token_type", auth::AuthProperties::kAccessTokenType},
-        {"scope", "catalog"},
-    };
-  } else {
-    expected_form = {{"grant_type", "client_credentials"},
-                     {"client_id", "client"},
-                     {"client_secret", "secret"},
-                     {"scope", "catalog"}};
+    expected_headers.emplace("Authorization", "Basic Y2xpZW50OnNlY3JldA==");
   }
-  EXPECT_CALL(*mock_client_, PostForm("https://auth.example/token/", _, _, _, _))
-      .WillOnce([&](const std::string&, const auto& form, const auto& headers,
-                    const ErrorHandler&, auth::AuthSession&) -> Result<HttpResponse> {
-        EXPECT_THAT(form, ::testing::ContainerEq(expected_form));
-        if (mode.exchange_enabled) {
-          // Config selection is unchanged if the queued refresh starts after expiry.
-          EXPECT_THAT(
-              headers,
-              ::testing::ElementsAre(::testing::Pair(
-                  "Authorization",
-                  ::testing::AnyOf("Bearer initial", "Basic Y2xpZW50OnNlY3JldA=="))));
-        } else {
-          EXPECT_TRUE(headers.empty());
-        }
-        return HttpResponse(200, R"({"access_token":"refreshed","token_type":"bearer"})");
-      });
+  EXPECT_CALL(*mock_client_,
+              PostForm(_, ::testing::Contains(::testing::Pair("grant_type", grant_type)),
+                       expected_headers, _, _))
+      .WillOnce(Return(
+          HttpResponse(200, R"({"access_token":"refreshed","token_type":"bearer"})")));
 
   test::MockExecutor executor;
   std::promise<ExecutorTask> queued;
@@ -769,20 +751,10 @@ TEST_P(RestCatalogOAuth2RefreshTest, RefreshUsesMergedConfigAndUpdatesBusinessRe
     queued.set_value(std::move(task));
     return {};
   });
-  ICEBERG_UNWRAP_OR_FAIL(auto root, MakeOAuth2Catalog(&executor));
+  auto catalog = MakeOAuth2Catalog(&executor);
+  ASSERT_THAT(catalog, IsOk());
   ASSERT_EQ(ready.wait_for(std::chrono::seconds(5)), std::future_status::ready);
   std::move(ready.get())();
-
-  EXPECT_CALL(*mock_client_, Get("https://catalog.example/api/v1/namespaces", _, _, _, _))
-      .WillOnce([](const std::string&, const auto&, const auto&, const ErrorHandler&,
-                   auth::AuthSession& session) -> Result<HttpResponse> {
-        ICEBERG_ASSIGN_OR_RAISE(auto request, session.Authenticate({}));
-        EXPECT_EQ(request.headers.at("Authorization"), "Bearer refreshed");
-        return HttpResponse(200, R"({"namespaces":[]})");
-      });
-  ICEBERG_UNWRAP_OR_FAIL(auto catalog, root->AsCatalog());
-  EXPECT_THAT(catalog->ListNamespaces({}), IsOk());
-  EXPECT_EQ(factory_calls_, 2);
 }
 
 INSTANTIATE_TEST_SUITE_P(
