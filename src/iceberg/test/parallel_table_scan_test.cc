@@ -521,7 +521,7 @@ TEST_P(ParallelTableScanTest, CaseInsensitiveResidualFilter) {
   ExpectParallelMatches(metadata, settings, expected);
 }
 
-TEST_P(ParallelTableScanTest, PlannedProjectionOmitsFoldedResidualFields) {
+TEST_P(ParallelTableScanTest, PlannedProjectionRequiresResidualFields) {
   ICEBERG_UNWRAP_OR_FAIL(auto file, WriteDataFile("folded.parquet", 0, 25));
   auto metadata = MakeMetadata({file});
   for (bool case_sensitive : {true, false}) {
@@ -552,20 +552,35 @@ TEST_P(ParallelTableScanTest, PlannedProjectionOmitsFoldedResidualFields) {
                                                        .worker_count = 4,
                                                        .max_queued_batches = 1,
                                                        .max_queued_bytes = 1 << 20}));
-      int64_t rows = 0;
-      while (true) {
-        ArrowArray batch{};
-        const int code = stream.get_next(&stream, &batch);
-        EXPECT_EQ(code, 0) << stream.get_last_error(&stream);
-        if (code != 0 || batch.release == nullptr) {
-          break;
-        }
-        EXPECT_EQ(batch.n_children, 1);
-        rows += batch.length;
-        batch.release(&batch);
+      // Every original residual reference must be in the read projection, even
+      // if binding against table_schema would fold its predicate to a constant.
+      {
+        auto batches = ::arrow::ImportRecordBatchReader(&stream).ValueOrDie();
+        auto next = batches->Next();
+        ASSERT_FALSE(next.ok());
+        EXPECT_THAT(next.status().message(),
+                    testing::HasSubstr(std::format("Cannot find field '{}'",
+                                                   case_sensitive ? "id" : "ID")));
+        EXPECT_THAT(next.status().message(), testing::HasSubstr("folded.parquet"));
       }
-      stream.release(&stream);
-      EXPECT_EQ(rows, combined ? 3 : 25);
+
+      // Explicitly including the residual column makes the same planned scan
+      // readable, with both columns retained in the output.
+      reader_options.projected_schema = schema_;
+      ICEBERG_UNWRAP_OR_FAIL(auto valid_groups, scan->PlanTasksStream());
+      ICEBERG_UNWRAP_OR_FAIL(auto valid_stream,
+                             ParallelScanReader::Open(std::move(valid_groups),
+                                                      {.reader_options = reader_options,
+                                                       .executor = &executor_,
+                                                       .worker_count = 4,
+                                                       .max_queued_batches = 1,
+                                                       .max_queued_bytes = 1 << 20}));
+      ICEBERG_UNWRAP_OR_FAIL(auto rows, CollectRows(&valid_stream));
+      auto expected = ExpectedRows({file});
+      if (combined) {
+        std::erase_if(expected, [](const Row& row) { return row.data != "value-3"; });
+      }
+      EXPECT_EQ(rows, expected);
     }
   }
 }
