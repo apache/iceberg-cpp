@@ -931,6 +931,7 @@ TEST(ParquetSchemaProjectionTest, ProjectNestedStructures) {
           std::make_shared<StructType>(std::vector<SchemaField>{
               SchemaField::MakeOptional(/*field_id=*/101, "street", iceberg::string()),
               SchemaField::MakeOptional(/*field_id=*/102, "city", iceberg::string()),
+              SchemaField::MakeOptional(/*field_id=*/103, "region", iceberg::string()),
           })),
   });
 
@@ -947,7 +948,8 @@ TEST(ParquetSchemaProjectionTest, ProjectNestedStructures) {
       });
 
   auto schema_manifest = MakeSchemaManifest(parquet_schema);
-  auto projection_result = Project(expected_schema, schema_manifest);
+  auto projection_result =
+      Project(expected_schema, schema_manifest, {{103, Literal::String("CN")}});
   ASSERT_THAT(projection_result, IsOk());
 
   const auto& projection = *projection_result;
@@ -955,11 +957,11 @@ TEST(ParquetSchemaProjectionTest, ProjectNestedStructures) {
   ASSERT_PROJECTED_FIELD(projection.fields[0], 0);
   ASSERT_PROJECTED_FIELD(projection.fields[1], 1);
 
-  ASSERT_EQ(projection.fields[1].children.size(), 2);
+  ASSERT_EQ(projection.fields[1].children.size(), 3);
   ASSERT_PROJECTED_FIELD(projection.fields[1].children[0], 0);
   ASSERT_PROJECTED_FIELD(projection.fields[1].children[1], 1);
-
-  ASSERT_EQ(SelectedColumnIndices(projection), std::vector<int32_t>({0, 2, 3}));
+  EXPECT_EQ(projection.fields[1].children[2].kind, FieldProjection::Kind::kConstant);
+  EXPECT_EQ(SelectedColumnIndices(projection), std::vector<int32_t>({0, 2, 3}));
 }
 
 TEST(ParquetSchemaProjectionTest, ProjectListType) {

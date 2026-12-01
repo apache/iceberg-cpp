@@ -349,8 +349,10 @@ class AvroReader::Impl {
     }
 
     // Project the read schema on top of the file schema.
-    ICEBERG_ASSIGN_OR_RAISE(projection_, Project(*read_schema_, file_schema.root(),
-                                                 /*prune_source=*/false));
+    ICEBERG_ASSIGN_OR_RAISE(projection_,
+                            Project(*read_schema_, file_schema.root(),
+                                    /*prune_source=*/false, options.id_to_constant,
+                                    /*ids_from_name_mapping=*/has_id_visitor.HasNoIds()));
 
     ICEBERG_RETURN_UNEXPECTED(backend_->InitWithSchema(file_schema, options.split));
 
@@ -434,7 +436,7 @@ class AvroReader::Impl {
 
  private:
   Status InitReadContext() {
-    context_ = std::make_unique<ReadContext>();
+    auto context = std::make_unique<ReadContext>();
 
     ArrowSchema arrow_schema;
     ICEBERG_RETURN_UNEXPECTED(ToArrowSchema(*read_schema_, &arrow_schema));
@@ -443,21 +445,21 @@ class AvroReader::Impl {
       return InvalidSchema("Failed to import the arrow schema: {}",
                            import_result.status().message());
     }
-    context_->arrow_schema_ = import_result.MoveValueUnsafe();
+    context->arrow_schema_ = import_result.MoveValueUnsafe();
 
     auto arrow_struct_type =
         internal::checked_pointer_cast<::arrow::StructType>(StorageTypeForBuilder(
-            std::make_shared<::arrow::StructType>(context_->arrow_schema_->fields())));
+            std::make_shared<::arrow::StructType>(context->arrow_schema_->fields())));
     auto builder_result = ::arrow::MakeBuilder(arrow_struct_type);
     if (!builder_result.ok()) {
       return InvalidSchema("Failed to make the arrow builder: {}",
                            builder_result.status().message());
     }
-    context_->builder_ = builder_result.MoveValueUnsafe();
+    context->builder_ = builder_result.MoveValueUnsafe();
     ICEBERG_RETURN_UNEXPECTED(
-        PrepareDefaultScalars(projection_, context_->builder_.get()));
+        PrepareDefaultScalars(projection_, context->builder_.get()));
     backend_->InitReadContext(backend_->GetReaderSchema());
-
+    context_ = std::move(context);
     return {};
   }
 

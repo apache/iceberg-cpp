@@ -615,7 +615,7 @@ TEST(HasIdVisitorTest, ArrayWithoutElementId) {
 
   HasIdVisitor visitor;
   EXPECT_THAT(visitor.Visit(::avro::compileJsonSchemaFromString(schema_json)), IsOk());
-  EXPECT_FALSE(visitor.HasNoIds());
+  EXPECT_TRUE(visitor.HasNoIds());
   EXPECT_FALSE(visitor.AllHaveIds());
 }
 
@@ -1202,10 +1202,11 @@ TEST(AvroSchemaProjectionTest, ProjectNestedStructures) {
           std::make_shared<StructType>(std::vector<SchemaField>{
               SchemaField::MakeOptional(/*field_id=*/101, "street", iceberg::string()),
               SchemaField::MakeOptional(/*field_id=*/102, "city", iceberg::string()),
+              SchemaField::MakeOptional(/*field_id=*/103, "region", iceberg::string()),
           })),
   });
 
-  // Create equivalent avro schema
+  // The file has street and city; region is supplied by the partition.
   std::string avro_schema_json = R"({
     "type": "record",
     "name": "iceberg_schema",
@@ -1223,8 +1224,8 @@ TEST(AvroSchemaProjectionTest, ProjectNestedStructures) {
   })";
   auto avro_schema = ::avro::compileJsonSchemaFromString(avro_schema_json);
 
-  auto projection_result =
-      Project(expected_schema, avro_schema.root(), /*prune_source=*/true);
+  auto projection_result = Project(expected_schema, avro_schema.root(),
+                                   /*prune_source=*/true, {{103, Literal::String("CA")}});
   ASSERT_THAT(projection_result, IsOk());
 
   const auto& projection = *projection_result;
@@ -1235,11 +1236,14 @@ TEST(AvroSchemaProjectionTest, ProjectNestedStructures) {
   ASSERT_EQ(std::get<1>(projection.fields[1].from), 1);
 
   // Verify struct field has children correctly mapped
-  ASSERT_EQ(projection.fields[1].children.size(), 2);
+  ASSERT_EQ(projection.fields[1].children.size(), 3);
   ASSERT_EQ(projection.fields[1].children[0].kind, FieldProjection::Kind::kProjected);
   ASSERT_EQ(std::get<1>(projection.fields[1].children[0].from), 0);
   ASSERT_EQ(projection.fields[1].children[1].kind, FieldProjection::Kind::kProjected);
   ASSERT_EQ(std::get<1>(projection.fields[1].children[1].from), 1);
+  ASSERT_EQ(projection.fields[1].children[2].kind, FieldProjection::Kind::kConstant);
+  EXPECT_EQ(std::get<Literal>(projection.fields[1].children[2].from),
+            Literal::String("CA"));
 }
 
 TEST(AvroSchemaProjectionTest, ProjectListType) {
