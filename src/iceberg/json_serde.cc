@@ -1571,7 +1571,7 @@ Status ParseSortOrders(const nlohmann::json& json, int8_t format_version,
                        std::vector<std::shared_ptr<SortOrder>>& sort_orders) {
   if (json.contains(kSortOrders)) {
     ICEBERG_ASSIGN_OR_RAISE(default_sort_order_id,
-                            GetJsonValue<int32_t>(json, kDefaultSortOrderId));
+                            GetJsonInteger<int32_t>(json, kDefaultSortOrderId));
     ICEBERG_ASSIGN_OR_RAISE(auto sort_order_array,
                             GetJsonValue<nlohmann::json>(json, kSortOrders));
     for (const auto& sort_order_json : sort_order_array) {
@@ -1621,7 +1621,7 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataFromJson(const nlohmann::jso
     table_metadata->last_sequence_number = TableMetadata::kInitialSequenceNumber;
   }
   ICEBERG_ASSIGN_OR_RAISE(table_metadata->last_column_id,
-                          GetJsonValue<int32_t>(json, kLastColumnId));
+                          GetJsonInteger<int32_t>(json, kLastColumnId));
 
   ICEBERG_ASSIGN_OR_RAISE(
       auto current_schema,
@@ -1634,7 +1634,7 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataFromJson(const nlohmann::jso
 
   if (json.contains(kLastPartitionId)) {
     ICEBERG_ASSIGN_OR_RAISE(table_metadata->last_partition_id,
-                            GetJsonValue<int32_t>(json, kLastPartitionId));
+                            GetJsonInteger<int32_t>(json, kLastPartitionId));
   } else {
     if (table_metadata->format_version > 1) {
       return JsonParseError("{} must exist in format v{}", kLastPartitionId,
@@ -1664,7 +1664,7 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataFromJson(const nlohmann::jso
   // This field is optional, but internally we set this to -1 when not set
   ICEBERG_ASSIGN_OR_RAISE(
       table_metadata->current_snapshot_id,
-      GetJsonValueOrDefault<int64_t>(json, kCurrentSnapshotId, kInvalidSnapshotId));
+      GetJsonIntegerOrDefault(json, kCurrentSnapshotId, kInvalidSnapshotId));
 
   if (table_metadata->format_version >= 3) {
     ICEBERG_ASSIGN_OR_RAISE(table_metadata->next_row_id,
@@ -1674,7 +1674,7 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataFromJson(const nlohmann::jso
   }
 
   ICEBERG_ASSIGN_OR_RAISE(auto last_updated_ms,
-                          GetJsonValue<int64_t>(json, kLastUpdatedMs));
+                          GetJsonInteger<int64_t>(json, kLastUpdatedMs));
   table_metadata->last_updated_ms =
       TimePointMs{std::chrono::milliseconds(last_updated_ms)};
 

@@ -602,6 +602,30 @@ TEST(MetadataSerdeTest, TableSequenceAndRowIdBoundsRejectInvalidJsonIntegers) {
   }
 }
 
+TEST(MetadataSerdeTest, RejectsInvalidTableMetadataIntegers) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto metadata, ReadTableMetadataFromResource("TableMetadataV2ValidMinimal.json"));
+  ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(*metadata));
+  auto check_field = [&](const char* field, uint64_t overflow) {
+    SCOPED_TRACE(field);
+    for (const auto& value : std::vector<nlohmann::json>{0.5, true, overflow}) {
+      SCOPED_TRACE(value.dump());
+      auto invalid = json;
+      invalid[field] = value;
+      auto result = TableMetadataFromJson(invalid);
+      EXPECT_THAT(result, IsError(ErrorKind::kJsonParseError));
+      EXPECT_THAT(result, HasErrorMessage(field));
+    }
+  };
+  for (const auto* field :
+       {"last-column-id", "last-partition-id", "default-sort-order-id"}) {
+    check_field(field, uint64_t{1} << 31);
+  }
+  for (const auto* field : {"current-snapshot-id", "last-updated-ms"}) {
+    check_field(field, uint64_t{1} << 63);
+  }
+}
+
 TEST(MetadataSerdeTest, DeserializeUnsupportedVersion) {
   ReadTableMetadataExpectError("TableMetadataUnsupportedVersion.json",
                                "Cannot read unsupported version");
