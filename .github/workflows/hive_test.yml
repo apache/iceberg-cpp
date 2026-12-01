@@ -21,25 +21,20 @@ on:
   push:
     branches: [main]
     paths: &module_paths
-      - 'src/iceberg/catalog.h'
       - 'src/iceberg/catalog/hive/**'
+      - 'thirdparty/hive_metastore/**'
       - 'src/iceberg/test/hive_*'
       - 'src/iceberg/test/hms_*'
-      - 'thirdparty/hive_metastore/**'
       - 'dev/update_hive_thrift.sh'
-      - 'cmake_modules/FindThriftAlt.cmake'
       - 'ci/scripts/build_iceberg.sh'
-      # Shared build configuration used by this suite.
+      # Build files shared by the module suites.
       - 'CMakeLists.txt'
       - 'src/CMakeLists.txt'
       - 'src/iceberg/CMakeLists.txt'
       - 'src/iceberg/catalog/CMakeLists.txt'
       - 'src/iceberg/test/CMakeLists.txt'
-      - 'src/iceberg/iceberg-config.cmake.in'
-      - 'cmake_modules/IcebergBuildUtils.cmake'
-      - 'cmake_modules/IcebergThirdpartyToolchain.cmake'
-      - 'cmake_modules/arrow-thirdparty-dir.patch'
-      - '.github/workflows/hive_test.yml'
+      - 'src/iceberg/*.cmake.in'
+      - 'cmake_modules/**'
       - '!**/*.md'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]

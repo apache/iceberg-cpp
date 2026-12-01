@@ -110,8 +110,9 @@ Then select `Dev Containers: Reopen in Container` from the Command Palette.
 ### Running module tests
 
 The AWS, Hive, and SQL Catalog test suites run automatically on pull requests
-and pushes to `main` that change the corresponding module, its tests, or its
-build and CI dependencies.
+and pushes to `main` that change a module's source directories, tests, or
+build files. Changes to shared CMake configuration can trigger all three suites.
+Workflow-only changes skip all three suites by default.
 
 To request a suite for any open pull request, a contributor with write access
 can post the corresponding command as a separate PR comment.
@@ -122,8 +123,9 @@ can post the corresponding command as a separate PR comment.
 | `/ci hive` | Hive Catalog |
 | `/ci sql` | SQL Catalog |
 
-The workflow tests the PR head commit and posts the result, commit SHA, and
-run link on the PR. To test a later commit, post the command again.
+The command uses the workflow definition from the default branch to test the
+PR head commit. It posts the result, commit SHA, and run link on the PR. To
+test a later commit, post the command again.
 
 ### Commit Messages
 
