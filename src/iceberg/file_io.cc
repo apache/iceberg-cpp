@@ -81,11 +81,7 @@ Result<std::string> internal::ReadFile(InputFile& input_file,
 
 Status FileIO::WriteFile(const std::string& file_location, std::string_view content) {
   ICEBERG_ASSIGN_OR_RAISE(auto output_file, NewOutputFile(file_location));
-  return internal::WriteFile(*output_file, content);
-}
-
-Status internal::WriteFile(OutputFile& output_file, std::string_view content) {
-  ICEBERG_ASSIGN_OR_RAISE(auto stream, output_file.CreateOrOverwrite());
+  ICEBERG_ASSIGN_OR_RAISE(auto stream, output_file->CreateOrOverwrite());
   Status status = {};
   if (!content.empty()) {
     auto bytes = std::as_bytes(std::span(content.data(), content.size()));

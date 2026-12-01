@@ -84,6 +84,7 @@ class ICEBERG_EXPORT ContentCache : public std::enable_shared_from_this<ContentC
   MetadataContent FindForHandle(std::string_view location, uint64_t generation,
                                 std::optional<int64_t> size = std::nullopt,
                                 bool* can_load = nullptr);
+  uint64_t Generation(bool* writing = nullptr) const;
   bool MatchesStorageSize(const std::string& location, int64_t size) const;
   // A competing load of the same size in this generation shares the winner's bytes.
   MetadataContent Insert(std::string_view location, MetadataContent content,

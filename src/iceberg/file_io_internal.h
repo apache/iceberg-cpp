@@ -24,6 +24,5 @@
 namespace iceberg::internal {
 
 Result<std::string> ReadFile(InputFile& file, std::string_view location, int64_t size);
-Status WriteFile(OutputFile& file, std::string_view content);
 
 }  // namespace iceberg::internal

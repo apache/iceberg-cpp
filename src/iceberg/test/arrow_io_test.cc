@@ -418,6 +418,24 @@ TEST_F(LocalFileIOTest, HintedStreamEndsAtReportedSizeAcrossCacheLimits) {
   }
 }
 
+TEST_F(LocalFileIOTest, ColdHandleRejectsLongerReplacementAfterOverwrite) {
+  for (size_t limit : {2, 8}) {
+    for (bool hinted : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << "limit=" << limit << ", hinted=" << hinted);
+      auto cache = std::make_shared<internal::ContentCache>(
+          file_io_, internal::ContentCacheOptions{.max_content_length = limit});
+      auto adapter = cache->Wrap();
+      ASSERT_THAT(adapter->WriteFile(temp_filepath_, "old"), IsOk());
+      ICEBERG_UNWRAP_OR_FAIL(auto file, hinted ? adapter->NewInputFile(temp_filepath_, 3)
+                                               : adapter->NewInputFile(temp_filepath_));
+      ASSERT_THAT(adapter->WriteFile(temp_filepath_, "longer"), IsOk());
+      ASSERT_THAT(adapter->ReadFile(temp_filepath_, std::nullopt),
+                  HasValue(::testing::Eq("longer")));
+      EXPECT_THAT(file->Open(), IsError(ErrorKind::kInvalid));
+    }
+  }
+}
+
 TEST_F(LocalFileIOTest, AliasDeleteClearsCachedLocalPaths) {
   auto cache =
       std::make_shared<internal::ContentCache>(file_io_, internal::ContentCacheOptions{});
@@ -464,6 +482,35 @@ TEST_F(LocalFileIOTest, RecreatingAFileAfterAnotherCacheDeletesItReadsNewBytes) 
   EXPECT_THAT(writer->ReadFile(temp_filepath_, std::nullopt),
               HasValue(::testing::Eq("new")));
   EXPECT_THAT(writer->ReadFile(alias, std::nullopt), HasValue(::testing::Eq("new")));
+}
+
+TEST_F(LocalFileIOTest, RecreatingAnExternallyDeletedAliasInvalidatesSibling) {
+  auto reader =
+      std::make_shared<internal::ContentCache>(file_io_, internal::ContentCacheOptions{})
+          ->Wrap();
+  auto writer =
+      std::make_shared<internal::ContentCache>(file_io_, internal::ContentCacheOptions{})
+          ->Wrap();
+  const std::filesystem::path path(temp_filepath_);
+  const auto alias = (path.parent_path() / "." / path.filename()).string();
+  for (bool whole_file : {false, true}) {
+    SCOPED_TRACE(whole_file);
+    ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "old"), IsOk());
+    ASSERT_THAT(reader->ReadFile(temp_filepath_, std::nullopt),
+                HasValue(::testing::Eq("old")));
+    ASSERT_THAT(file_io_->DeleteFile(temp_filepath_), IsOk());
+    if (whole_file) {
+      ASSERT_THAT(writer->WriteFile(alias, "new"), IsOk());
+    } else {
+      ICEBERG_UNWRAP_OR_FAIL(auto file, writer->NewOutputFile(alias));
+      ICEBERG_UNWRAP_OR_FAIL(auto out, file->Create());
+      ASSERT_THAT(out->Write(std::as_bytes(std::span("new", 3))), IsOk());
+      ASSERT_THAT(out->Close(), IsOk());
+    }
+    EXPECT_THAT(reader->ReadFile(temp_filepath_, std::nullopt),
+                HasValue(::testing::Eq("new")));
+    ASSERT_THAT(writer->DeleteFile(alias), IsOk());
+  }
 }
 
 TEST_F(LocalFileIOTest, DeleteFiles) {

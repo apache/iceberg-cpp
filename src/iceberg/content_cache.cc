@@ -18,7 +18,7 @@
  */
 
 #include <algorithm>
-#include <atomic>
+#include <array>
 #include <cstring>
 #include <list>
 #include <mutex>
@@ -82,7 +82,6 @@ struct ContentCacheStorage {
   std::shared_mutex mutex;
   size_t active_mutations = 0;
   uint64_t finished_mutations = 0;
-  std::atomic<bool> ever_cached = false;
 };
 
 class ContentCacheRegistry {
@@ -200,21 +199,6 @@ std::shared_ptr<ContentCacheRegistry> GlobalContentCacheRegistry() {
   return registry;
 }
 
-Result<std::vector<std::byte>> ReadInputFile(InputFile& input_file, int64_t read_size,
-                                             std::string_view file_location) {
-  if (!std::in_range<size_t>(read_size)) {
-    return Invalid("File size {} for {} does not fit in size_t", read_size,
-                   file_location);
-  }
-
-  std::vector<std::byte> content(static_cast<size_t>(read_size));
-  ICEBERG_ASSIGN_OR_RAISE(auto stream, input_file.Open());
-  auto read_status = stream->ReadFully(/*position=*/0, content);
-  ICEBERG_RETURN_UNEXPECTED(
-      FinishWithCloseStatus(std::move(read_status), stream->Close()));
-  return content;
-}
-
 class SizedInputStream : public SeekableInputStream {
  public:
   explicit SizedInputStream(MetadataContent content)
@@ -315,11 +299,8 @@ class CachedInputFile : public InputFile {
       return unexpected<Error>(std::move(content).error());
     }
 
-    auto stream = input_->Open();
-    if (stream) {
-      return std::make_unique<SizedInputStream>(std::move(*stream), size_);
-    }
-    if (!content) {
+    auto stream = OpenStorageStream();
+    if (!stream && !content) {
       auto error = std::move(content).error();
       error.message += "; fallback open failed: " + stream.error().message;
       return unexpected<Error>(std::move(error));
@@ -328,6 +309,40 @@ class CachedInputFile : public InputFile {
   }
 
  private:
+  Result<std::unique_ptr<SeekableInputStream>> OpenStorageStream() {
+    ICEBERG_ASSIGN_OR_RAISE(auto stream, input_->Open());
+    if (auto status = ValidateStreamSize(*stream); !status) {
+      ICEBERG_RETURN_UNEXPECTED(
+          FinishWithCloseStatus(std::move(status), stream->Close()));
+    }
+    return std::make_unique<SizedInputStream>(std::move(stream), size_);
+  }
+
+  // A storage handle can resolve its path again at Open(). After a mutation, check
+  // the opened stream itself before applying the size captured by this handle.
+  Status ValidateStreamSize(SeekableInputStream& stream) const {
+    bool writing;
+    const auto generation = cache_->Generation(&writing);
+    if (!writing && generation == generation_) {
+      return {};
+    }
+    // Some backends limit the stream itself to the hint, even for a longer file.
+    if (verify_location_ && !cache_->MatchesStorageSize(*verify_location_, size_)) {
+      return Invalid("Cannot verify size {} for invalidated input file {}", size_,
+                     location_);
+    }
+    std::array<std::byte, 1> byte;
+    if (size_ > 0) {
+      ICEBERG_RETURN_UNEXPECTED(stream.ReadFully(size_ - 1, byte));
+    }
+    ICEBERG_RETURN_UNEXPECTED(stream.Seek(size_));
+    ICEBERG_ASSIGN_OR_RAISE(auto count, stream.Read(byte));
+    if (count != 0 || cache_->Generation() != generation) {
+      return Invalid("File changed since opening input file {}", location_);
+    }
+    return stream.Seek(0);
+  }
+
   // A null value means this handle should stream from storage.
   Result<MetadataContent> TryReadContent() {
     if (!cache_) {
@@ -348,7 +363,13 @@ class CachedInputFile : public InputFile {
     if (!can_load) {
       return nullptr;
     }
-    ICEBERG_ASSIGN_OR_RAISE(auto bytes, ReadInputFile(*input_, size_, location_));
+    std::vector<std::byte> bytes(static_cast<size_t>(size_));
+    ICEBERG_ASSIGN_OR_RAISE(auto stream, input_->Open());
+    auto status = stream->ReadFully(/*position=*/0, bytes);
+    if (status) {
+      status = ValidateStreamSize(*stream);
+    }
+    ICEBERG_RETURN_UNEXPECTED(FinishWithCloseStatus(std::move(status), stream->Close()));
     auto content = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
     return cache_->Insert(location_, std::move(content), generation_);
   }
@@ -418,25 +439,18 @@ class ContentCache::ManifestFileIO final : public FileIO {
     return std::make_unique<CachedOutputFile>(std::move(output), cache_);
   }
   Status WriteFile(const std::string& location, std::string_view content) override {
-    auto output = NewOutputFile(location);
-    if (output) {
-      return internal::WriteFile(**output, content);
-    }
-    if (output.error().kind != ErrorKind::kNotImplemented) {
-      return unexpected<Error>(std::move(output).error());
-    }
-    MutationGuard guard(*cache_);
+    MutationGuard guard(cache_);
     return cache_->storage_.io->WriteFile(location, content);
   }
   Status DeleteFile(const std::string& location) override {
-    MutationGuard guard(*cache_);
+    MutationGuard guard(cache_);
     return cache_->storage_.io->DeleteFile(location);
   }
   Status DeleteFiles(const std::vector<std::string>& locations) override {
     if (locations.empty()) {
       return cache_->storage_.io->DeleteFiles(locations);
     }
-    MutationGuard guard(*cache_);
+    MutationGuard guard(cache_);
     return cache_->storage_.io->DeleteFiles(locations);
   }
   const std::unordered_map<std::string, std::string>& properties() const override {
@@ -444,39 +458,37 @@ class ContentCache::ManifestFileIO final : public FileIO {
   }
 
  private:
-  // A reader overlapping any write can see partial bytes through another spelling
-  // of the path. Existing immutable entries remain usable during create-only writes.
+  // A create may reuse a path removed outside this adapter, including a cached alias.
+  class MutationGuard {
+   public:
+    explicit MutationGuard(std::shared_ptr<ContentCache> cache)
+        : cache_(std::move(cache)) {
+      std::lock_guard lock(cache_->storage_.mutex);
+      cache_->registry_->Invalidate(cache_->storage_);
+      ++cache_->storage_.active_mutations;
+    }
+    MutationGuard(const MutationGuard&) = delete;
+    MutationGuard& operator=(const MutationGuard&) = delete;
+    ~MutationGuard() { Finish(); }
+
+    void Finish() {
+      if (auto cache = std::move(cache_)) {
+        cache->storage_.FinishMutation();
+      }
+    }
+
+   private:
+    std::shared_ptr<ContentCache> cache_;
+  };
+
   class WritingStream : public PositionOutputStream {
    public:
     explicit WritingStream(std::shared_ptr<ContentCache> cache)
-        : cache_(std::move(cache)) {
-      std::lock_guard lock(cache_->storage_.mutex);
-      ++cache_->storage_.active_mutations;
-      may_have_cached_files_ =
-          cache_->storage_.ever_cached.load(std::memory_order_relaxed);
-    }
-
-    ~WritingStream() override {
-      stream_.reset();
-      Finish();
-    }
+        : mutation_(std::move(cache)) {}
 
     Status Open(OutputFile& output, bool overwrite) {
-      if (overwrite && !may_have_cached_files_) {
-        ICEBERG_ASSIGN_OR_RAISE(stream_, output.CreateOrOverwrite());
-        return {};
-      }
-      auto created = output.Create();
-      if (!created && overwrite) {
-        // The path may already exist under a cached alias. Clear before storage can
-        // truncate it, including when opening the overwrite stream itself fails.
-        {
-          std::lock_guard lock(cache_->storage_.mutex);
-          cache_->registry_->Invalidate(cache_->storage_);
-        }
-        created = output.CreateOrOverwrite();
-      }
-      ICEBERG_ASSIGN_OR_RAISE(stream_, std::move(created));
+      ICEBERG_ASSIGN_OR_RAISE(stream_,
+                              overwrite ? output.CreateOrOverwrite() : output.Create());
       return {};
     }
 
@@ -489,20 +501,15 @@ class ContentCache::ManifestFileIO final : public FileIO {
     Status Close() override {
       auto status = stream_->Close();
       if (status) {
-        Finish();
+        mutation_.Finish();
       }
       return status;
     }
 
    private:
-    void Finish() {
-      if (auto cache = std::move(cache_)) {
-        cache->storage_.FinishMutation();
-      }
-    }
-    std::shared_ptr<ContentCache> cache_;
+    // Destroy the storage stream before allowing cache fills again.
+    MutationGuard mutation_;
     std::unique_ptr<PositionOutputStream> stream_;
-    bool may_have_cached_files_;
   };
 
   class CachedOutputFile : public OutputFile {
@@ -528,21 +535,6 @@ class ContentCache::ManifestFileIO final : public FileIO {
     std::shared_ptr<ContentCache> cache_;
   };
 
-  // A delete or whole-file write can change storage before the call returns.
-  class MutationGuard {
-   public:
-    explicit MutationGuard(ContentCache& cache) : storage_(cache.storage_) {
-      std::lock_guard lock(storage_.mutex);
-      cache.registry_->Invalidate(storage_);
-      ++storage_.active_mutations;
-    }
-    MutationGuard(const MutationGuard&) = delete;
-    MutationGuard& operator=(const MutationGuard&) = delete;
-    ~MutationGuard() { storage_.FinishMutation(); }
-
-   private:
-    ContentCacheStorage& storage_;
-  };
   std::shared_ptr<ContentCache> cache_;
 };
 
@@ -586,6 +578,14 @@ std::shared_ptr<FileIO> ContentCache::Wrap() {
   return std::make_shared<ManifestFileIO>(shared_from_this());
 }
 
+uint64_t ContentCache::Generation(bool* writing) const {
+  std::shared_lock lock(storage_.mutex);
+  if (writing) {
+    *writing = storage_.active_mutations != 0;
+  }
+  return GenerationLocked();
+}
+
 uint64_t ContentCache::GenerationLocked() const {
   return registration_->invalidations + storage_.finished_mutations;
 }
@@ -611,7 +611,7 @@ MetadataContent ContentCache::FindForHandle(std::string_view location,
   std::lock_guard lock(mutex_);
   const bool current = generation == GenerationLocked();
   if (can_load) {
-    *can_load = current && storage_.active_mutations == 0;
+    *can_load = current && storage_.active_mutations == 0 && (!size || CanCache(*size));
   }
   if (!current) {
     return nullptr;
@@ -659,11 +659,8 @@ MetadataContent ContentCache::Insert(std::string_view location, MetadataContent 
   }
   auto files = registry_->GetOrCreate(registration_, options_.max_total_bytes);
   registration_->last_files = files;
-  auto entry = files->Replace(std::string(location), content,
-                              static_cast<int64_t>(content->size()));
-  if (entry && entry->second != nullptr) {
-    storage_.ever_cached.store(true, std::memory_order_relaxed);
-  }
+  ICEBERG_THROW_NOT_OK(files->Replace(std::string(location), content,
+                                      static_cast<int64_t>(content->size())));
   return content;
 }
 
@@ -702,18 +699,16 @@ Result<std::unique_ptr<InputFile>> ContentCache::NewInputFileOnMiss(
   if (size < 0) {
     return Invalid("File size {} for {} does not fit in size_t", size, input->location());
   }
-  const bool read_ahead = CanCache(size);
   std::optional<std::string> verify_location;
-  if (read_ahead && length && std::cmp_equal(size, *length)) {
+  if (length && std::cmp_equal(size, *length)) {
     verify_location = std::move(location);
   }
-  return std::make_unique<CachedInputFile>(std::move(input),
-                                           read_ahead ? shared_from_this() : nullptr,
-                                           size, generation, std::move(verify_location));
+  return std::make_unique<CachedInputFile>(std::move(input), shared_from_this(), size,
+                                           generation, std::move(verify_location));
 }
 
 bool ContentCache::MatchesStorageSize(const std::string& location, int64_t size) const {
-  auto whole = io_->NewInputFile(location);
+  auto whole = storage_.io->NewInputFile(location);
   return whole && (*whole)->Size().value_or(-1) == size;
 }
 
