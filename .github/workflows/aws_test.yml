@@ -30,14 +30,6 @@ on:
       - 'src/iceberg/test/sigv4*'
       - 'ci/scripts/build_iceberg.sh'
       - 'ci/scripts/start_object_store.sh'
-      # Build files shared by the module suites.
-      - 'CMakeLists.txt'
-      - 'src/CMakeLists.txt'
-      - 'src/iceberg/CMakeLists.txt'
-      - 'src/iceberg/catalog/CMakeLists.txt'
-      - 'src/iceberg/test/CMakeLists.txt'
-      - 'src/iceberg/*.cmake.in'
-      - 'cmake_modules/**'
       - '!**/*.md'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]

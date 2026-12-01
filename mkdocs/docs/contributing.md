@@ -111,8 +111,8 @@ Then select `Dev Containers: Reopen in Container` from the Command Palette.
 
 The AWS, Hive, and SQL Catalog test suites run automatically on pull requests
 and pushes to `main` that change a module's source directories, tests, or
-build files. Changes to shared CMake configuration can trigger all three suites.
-Workflow-only changes skip all three suites by default.
+build files. Changes limited to shared CMake configuration or workflow files
+skip all three suites by default.
 
 To request a suite for any open pull request, a contributor with write access
 can post the corresponding command as a separate PR comment.
