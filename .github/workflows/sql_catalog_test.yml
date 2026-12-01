@@ -19,26 +19,39 @@ name: SQL Catalog Tests
 
 on:
   push:
-    branches:
-      - main
-    tags:
-      - '**'
+    branches: [main]
+    paths: &module_paths
+      - 'src/iceberg/catalog.h'
+      - 'src/iceberg/catalog/catalog_util.*'
+      - 'src/iceberg/catalog/sql/**'
+      - 'src/iceberg/test/sql_catalog_*'
+      - '.github/actions/*-sccache/**'
+      - '.github/actions/sccache/**'
+      # Shared build configuration used by this suite.
+      - 'CMakeLists.txt'
+      - 'src/CMakeLists.txt'
+      - 'src/iceberg/CMakeLists.txt'
+      - 'src/iceberg/catalog/CMakeLists.txt'
+      - 'src/iceberg/test/CMakeLists.txt'
+      - 'src/iceberg/iceberg-config.cmake.in'
+      - 'cmake_modules/IcebergBuildUtils.cmake'
+      - 'cmake_modules/IcebergSccache.cmake'
+      - 'cmake_modules/IcebergThirdpartyToolchain.cmake'
+      - 'cmake_modules/arrow-thirdparty-dir.patch'
+      - '.github/workflows/sql_catalog_test.yml'
+      - '!**/*.md'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      # Run for code/build changes and this suite's workflow dependencies.
-      - '**'
-      - '!.asf.yaml'
-      - '!.devcontainer/**'
-      - '!.github/**'
-      - '!**/*.md'
-      - '!dev/**'
-      - '!mkdocs/**'
-      - '.github/workflows/sql_catalog_test.yml'
-      - '.github/actions/**'
+    paths: *module_paths
+  workflow_call:
+    inputs:
+      pr_head_sha:
+        description: PR head commit selected by the comment command
+        type: string
+        required: true
 
 concurrency:
-  group: ${{ github.repository }}-${{ github.head_ref || github.sha }}-${{ github.workflow }}
+  group: sql-catalog-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -75,6 +88,7 @@ jobs:
       - name: Checkout iceberg-cpp
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.pr_head_sha }}
           persist-credentials: false
       - name: Set up MSVC Developer Command Prompt
         if: ${{ startsWith(matrix.runs-on, 'windows') }}
@@ -135,7 +149,7 @@ jobs:
         shell: bash
         run: cmake --build build --target sql_catalog_test
       - name: Save sccache
-        if: always()
+        if: always() && github.event_name != 'issue_comment'
         uses: ./.github/actions/save-sccache
         with:
           key-prefix: sccache-sqlcatalog-${{ matrix.runs-on }}

@@ -107,6 +107,24 @@ Then select `Dev Containers: Reopen in Container` from the Command Palette.
 5. Ensure all tests pass and `pre-commit run -a` is clean
 6. Push to your fork and open a Pull Request
 
+### Running module tests
+
+The AWS, Hive, and SQL Catalog test suites run automatically on pull requests
+and pushes to `main` that change the corresponding module, its tests, or its
+build and CI dependencies.
+
+To request a suite for any open pull request, a contributor with write access
+can post the corresponding command as a separate PR comment.
+
+| Comment | Test suite |
+|---------|------------|
+| `/ci aws` | AWS S3 and SigV4 |
+| `/ci hive` | Hive Catalog |
+| `/ci sql` | SQL Catalog |
+
+The workflow tests the PR head commit and posts the result, commit SHA, and
+run link on the PR. To test a later commit, post the command again.
+
 ### Commit Messages
 
 Follow [Conventional Commits](https://www.conventionalcommits.org/):

@@ -128,65 +128,6 @@ jobs:
         with:
           key-prefix: sccache-test-ubuntu-${{ matrix.cmake_build_type }}
           job-status: ${{ job.status }}
-  hive:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
-    name: AMD64 Ubuntu 26.04 Hive (C++23)
-    runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-    env:
-      SCCACHE_DIR: ${{ github.workspace }}/.sccache
-      SCCACHE_CACHE_SIZE: "2G"
-      ICEBERG_EXTRA_CMAKE_ARGS: "-DICEBERG_BUILD_HIVE=ON"
-    steps:
-      - name: Checkout iceberg-cpp
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install dependencies
-        shell: bash
-        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libssl-dev
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.13'
-      # Arrow's bundled Boost.Locale 1.88.0 is incompatible with CMake 4.5.
-      - name: Pin CMake to 4.4.5
-        shell: bash
-        run: |
-          python -m pip install "cmake==4.4.5"
-          cmake --version
-          test "$(cmake --version | head -n 1)" = "cmake version 4.4.5"
-      - name: Restore sccache cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ github.workspace }}/.sccache
-          key: sccache-test-hive-${{ github.run_id }}
-          restore-keys: |
-            sccache-test-hive-
-            sccache-test-ubuntu-
-      - name: Setup sccache
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-      - name: Build and test Iceberg with Hive
-        shell: bash
-        env:
-          CC: gcc-14
-          CXX: g++-14
-        run: |
-          ci/scripts/build_iceberg.sh \
-            --source-dir "$(pwd)" \
-            --build-type Debug \
-            --sccache ON
-      - name: Show sccache stats
-        shell: bash
-        run: sccache --show-stats
-      - name: Save sccache cache
-        if: github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ github.workspace }}/.sccache
-          key: sccache-test-hive-${{ github.run_id }}
   macos:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     name: AArch64 macOS 26 (C++20 Compat)
