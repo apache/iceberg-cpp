@@ -2398,6 +2398,23 @@ TEST_F(UpdateSchemaTest, TestMoveWithDeletedColumnFails) {
   EXPECT_THAT(result3, HasErrorMessage("after missing reference column with id"));
 }
 
+TEST_F(UpdateSchemaTest, TestMoveInDeletedStructIsSkipped) {
+  ICEBERG_UNWRAP_OR_FAIL(auto setup, table_->NewUpdateSchema());
+  auto struct_type = std::make_shared<StructType>(std::vector<SchemaField>{
+      SchemaField(100, "a", int32(), true), SchemaField(101, "b", int32(), true)});
+  setup->AddColumn("s", struct_type);
+  EXPECT_THAT(setup->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto reloaded, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto update, reloaded->NewUpdateSchema());
+  update->MoveBefore("s.a", "s.b").DeleteColumn("s.b").DeleteColumn("s");
+
+  ICEBERG_UNWRAP_OR_FAIL(auto result, update->Apply());
+  ASSERT_TRUE(result.schema != nullptr);
+  ICEBERG_UNWRAP_OR_FAIL(auto s_opt, result.schema->FindFieldByName("s"));
+  EXPECT_FALSE(s_opt.has_value());
+}
+
 TEST_F(UpdateSchemaTest, TestMovePrimitiveMapKeyFails) {
   ICEBERG_UNWRAP_OR_FAIL(auto setup, table_->NewUpdateSchema());
   auto map_type = std::make_shared<MapType>(SchemaField(98, "key", string(), false),

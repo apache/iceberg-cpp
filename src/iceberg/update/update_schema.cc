@@ -109,7 +109,8 @@ class ApplyChangesVisitor {
     }
 
     auto moves_it = moves_.find(parent_id);
-    if (moves_it != moves_.end() && !moves_it->second.empty()) {
+    if (!deletes_.contains(parent_id) && moves_it != moves_.end() &&
+        !moves_it->second.empty()) {
       has_changes = true;
       ICEBERG_ASSIGN_OR_RAISE(new_fields,
                               MoveFields(std::move(new_fields), moves_it->second));
