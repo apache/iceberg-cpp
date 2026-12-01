@@ -1099,9 +1099,7 @@ class OAuth2RejectedExchangeRefreshTest
     : public OAuth2ExchangeRefreshTest,
       public ::testing::WithParamInterface<RejectedExchangeResponse> {
  protected:
-  HttpResponse RejectedResponse() const {
-    return HttpResponse(200, ToJson(GetParam().token).dump());
-  }
+  HttpResponse RejectedResponse() const { return {200, ToJson(GetParam().token).dump()}; }
 
   void ExpectInitialState(
       std::optional<std::chrono::steady_clock::time_point> expiration) {
