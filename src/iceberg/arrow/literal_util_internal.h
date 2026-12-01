@@ -36,10 +36,15 @@ namespace iceberg::arrow {
 Result<std::shared_ptr<::arrow::Scalar>> ToArrowScalar(const Literal& literal,
                                                        ::arrow::MemoryPool* pool);
 
+/// \brief Convert a literal to the requested Arrow type (storage type for extensions).
+Result<std::shared_ptr<::arrow::Scalar>> ToArrowStorageScalar(
+    const Literal& literal, const std::shared_ptr<::arrow::DataType>& type,
+    ::arrow::MemoryPool* pool);
+
 /// \brief Create an Arrow array of `num_rows` rows where every row holds the literal
 /// value, e.g. to materialize a missing column with a default value.
 ///
-/// The array is cast to `type` when the literal's canonical Arrow type differs.
+/// The literal is converted to `type` before it is repeated.
 Result<std::shared_ptr<::arrow::Array>> MakeDefaultArray(
     const Literal& literal, const std::shared_ptr<::arrow::DataType>& type,
     int64_t num_rows, ::arrow::MemoryPool* pool);

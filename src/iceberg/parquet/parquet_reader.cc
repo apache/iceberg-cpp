@@ -79,12 +79,11 @@ Result<SchemaProjection> BuildProjection(
         metadata->schema(), metadata->key_value_metadata(), reader->properties(),
         &schema_manifest));
     ApplyNameMapping(*name_mapping, &schema_manifest);
-    return Project(read_schema, schema_manifest, id_to_constant);
+    return Project(read_schema, schema_manifest, id_to_constant,
+                   /*ids_from_name_mapping=*/true);
   }
 
-  ICEBERG_ASSIGN_OR_RAISE(auto projection,
-                          Project(read_schema, reader->manifest(), id_to_constant));
-  return projection;
+  return Project(read_schema, reader->manifest(), id_to_constant);
 }
 
 // Stored ARROW:schema metadata can override ArrowReaderProperties::set_list_type().

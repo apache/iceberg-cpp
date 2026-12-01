@@ -505,8 +505,11 @@ namespace {
 class ProjectionBuilder {
  public:
   ProjectionBuilder(const ::parquet::SchemaDescriptor* descr,
-                    const std::unordered_map<int32_t, Literal>& id_to_constant)
-      : descr_(descr), id_to_constant_(id_to_constant) {}
+                    const std::unordered_map<int32_t, Literal>& id_to_constant,
+                    bool ids_from_name_mapping)
+      : descr_(descr),
+        id_to_constant_(id_to_constant),
+        ids_from_name_mapping_(ids_from_name_mapping) {}
 
   Result<FieldProjection> Project(
       const Type& nested_type,
@@ -573,6 +576,10 @@ class ProjectionBuilder {
       if (!field_id) {
         continue;
       }
+      // A partition value resolves the missing file ID before name mapping.
+      if (ids_from_name_mapping_ && id_to_constant_.contains(*field_id)) {
+        continue;
+      }
       if (!field_context_map
                .emplace(field_id.value(),
                         FieldContext{.local_index = i, .parquet_field = parquet_field})
@@ -589,15 +596,15 @@ class ProjectionBuilder {
       int32_t field_id = field.field_id();
       FieldProjection child_projection;
 
-      if (auto constant = id_to_constant_.find(field_id);
-          constant != id_to_constant_.end()) {
-        child_projection.kind = FieldProjection::Kind::kConstant;
-        child_projection.from = constant->second;
-      } else if (auto iter = field_context_map.find(field_id);
-                 iter != field_context_map.cend()) {
+      if (auto iter = field_context_map.find(field_id);
+          iter != field_context_map.cend()) {
         const auto& parquet_field = iter->second.parquet_field;
         ICEBERG_ASSIGN_OR_RAISE(child_projection, ProjectField(field, parquet_field,
                                                                iter->second.local_index));
+      } else if (auto constant = id_to_constant_.find(field_id);
+                 constant != id_to_constant_.end()) {
+        child_projection.kind = FieldProjection::Kind::kConstant;
+        child_projection.from = constant->second;
       } else if (MetadataColumns::IsMetadataColumn(field_id)) {
         child_projection.kind = FieldProjection::Kind::kMetadata;
       } else if (field.initial_default() != nullptr) {
@@ -726,6 +733,7 @@ class ProjectionBuilder {
 
   const ::parquet::SchemaDescriptor* descr_;
   const std::unordered_map<int32_t, Literal>& id_to_constant_;
+  bool ids_from_name_mapping_;
 };
 
 void CollectColumnIds(const FieldProjection& field_projection,
@@ -792,8 +800,9 @@ void ApplyNameMappingToField(const NameMapping& mapping, std::vector<std::string
 
 Result<SchemaProjection> Project(
     const Schema& expected_schema, const ::parquet::arrow::SchemaManifest& parquet_schema,
-    const std::unordered_map<int32_t, Literal>& id_to_constant) {
-  ProjectionBuilder builder(parquet_schema.descr, id_to_constant);
+    const std::unordered_map<int32_t, Literal>& id_to_constant,
+    bool ids_from_name_mapping) {
+  ProjectionBuilder builder(parquet_schema.descr, id_to_constant, ids_from_name_mapping);
   ICEBERG_ASSIGN_OR_RAISE(auto field_projection,
                           builder.Project(static_cast<const Type&>(expected_schema),
                                           parquet_schema.schema_fields));

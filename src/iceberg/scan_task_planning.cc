@@ -153,7 +153,8 @@ class FileScanTaskSplitCursor {
       return task_;
     }
     return FileScanTask::MakeSplit(task_->data_file(), start, end - start,
-                                   task_->delete_files(), task_->residual_filter());
+                                   task_->delete_files(), task_->residual_filter(),
+                                   task_->spec());
   }
 
  private:

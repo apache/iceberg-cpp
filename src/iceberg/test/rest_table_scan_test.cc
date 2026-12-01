@@ -991,6 +991,7 @@ TEST_P(RestScanResidualTest, PreservesSplitRangesFilteringAndDeleteFiles) {
   EXPECT_TRUE(tasks[0]->is_split());
   EXPECT_EQ(tasks[0]->start(), 25);
   EXPECT_EQ(tasks[0]->length(), 50);
+  EXPECT_EQ(tasks[0]->spec(), metadata_->partition_specs.front());
   ASSERT_EQ(tasks[0]->delete_files().size(), 1);
   EXPECT_EQ(tasks[0]->delete_files()[0]->file_path, "s3://bucket/delete.parquet");
   ASSERT_NE(tasks[0]->residual_filter(), nullptr);

@@ -73,9 +73,10 @@ class ICEBERG_EXPORT FileScanTask : public ScanTask {
   /// \param data_file The data file to read.
   /// \param delete_files Delete files that apply to this data file.
   /// \param filter Optional residual filter to apply after reading.
-  /// \param spec Partition spec corresponding to the data file partition tuple.
-  /// \note The shared data file, delete files, and residual filter must remain
-  /// unchanged for this task's lifetime. Metadata changes require rebuilding tasks.
+  /// \param spec Writing spec, which must match the file's partition spec ID if set.
+  /// Readers derive identity partition values only when a spec is supplied.
+  /// \note Shared file metadata, the partition spec, and the residual filter must
+  /// remain unchanged for this task's lifetime.
   explicit FileScanTask(std::shared_ptr<DataFile> data_file,
                         std::vector<std::shared_ptr<DataFile>> delete_files = {},
                         std::shared_ptr<Expression> filter = nullptr,

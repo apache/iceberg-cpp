@@ -47,15 +47,17 @@ namespace iceberg {
 
 namespace {
 
-Result<std::unordered_map<int32_t, Literal>> ConstantsOf(const FileScanTask& task) {
+Result<std::unordered_map<int32_t, Literal>> IdentityPartitionConstants(
+    const FileScanTask& task) {
   const auto& file = *task.data_file();
   const auto& spec = task.spec();
   std::unordered_map<int32_t, Literal> id_to_constant;
   if (!spec) {
-    if (file.partition.num_fields() != 0) {
-      return InvalidArgument("A partition spec is required to read partition values");
-    }
     return id_to_constant;
+  }
+  if (file.partition_spec_id && *file.partition_spec_id != spec->spec_id()) {
+    return InvalidArgument("File {} has partition spec ID {}, but task uses spec {}",
+                           file.file_path, *file.partition_spec_id, spec->spec_id());
   }
   if (file.partition.num_fields() != spec->fields().size()) {
     return InvalidArgument(
@@ -84,7 +86,8 @@ Result<ReaderOptions> MakeReaderOptions(
     ReaderProperties properties, std::optional<int64_t> first_row_id,
     std::optional<int64_t> data_sequence_number) {
   const auto& data_file = *task.data_file();
-  ICEBERG_ASSIGN_OR_RAISE(auto id_to_constant, ConstantsOf(task));
+  ICEBERG_ASSIGN_OR_RAISE(auto id_to_constant, IdentityPartitionConstants(task));
+  // TODO(gangwu): Support projection of _spec_id and the table-wide _partition struct.
   return ReaderOptions{
       .path = data_file.file_path,
       .length = static_cast<size_t>(data_file.file_size_in_bytes),

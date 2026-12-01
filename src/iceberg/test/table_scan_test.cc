@@ -150,16 +150,17 @@ class TableScanTest : public ScanTestBase {
   /// single snapshot references them.
   std::shared_ptr<TableMetadata> MakeTaskPlanningMetadata(
       std::vector<ManifestEntry> data_entries,
-      std::vector<ManifestEntry> delete_entries = {}) {
+      std::vector<ManifestEntry> delete_entries = {},
+      std::shared_ptr<PartitionSpec> file_spec = PartitionSpec::Unpartitioned()) {
     constexpr int64_t kSnapshotId = 1000L;
     constexpr int64_t kSequenceNumber = 1L;
 
     std::vector<ManifestFile> manifests;
-    manifests.push_back(WriteDataManifest(GetParam(), kSnapshotId,
-                                          std::move(data_entries), unpartitioned_spec_));
+    manifests.push_back(
+        WriteDataManifest(GetParam(), kSnapshotId, std::move(data_entries), file_spec));
     if (!delete_entries.empty()) {
-      manifests.push_back(WriteDeleteManifest(
-          GetParam(), kSnapshotId, std::move(delete_entries), unpartitioned_spec_));
+      manifests.push_back(WriteDeleteManifest(GetParam(), kSnapshotId,
+                                              std::move(delete_entries), file_spec));
     }
     std::string manifest_list_path =
         WriteManifestList(GetParam(), kSnapshotId, kSequenceNumber, std::move(manifests));
@@ -1139,8 +1140,19 @@ TEST_P(TableScanTest, FixedByteRangesReadEveryParquetRowOnce) {
                          WriteParquetDataFile("planned-data.parquet", kRows, 50));
   ASSERT_GT(entry_file->split_offsets.size(), 1);
   entry_file->split_offsets.clear();
+
+  // A migrated file stores its region only in the manifest partition tuple.
+  schema_ = std::make_shared<Schema>(
+      std::vector<SchemaField>{schema_->fields()[0], schema_->fields()[1],
+                               SchemaField::MakeRequired(3, "region", string())});
+  ICEBERG_UNWRAP_OR_FAIL(
+      partitioned_spec_,
+      PartitionSpec::Make(1, {{3, 1000, "region", Transform::Identity()}}));
+  entry_file->partition_spec_id = partitioned_spec_->spec_id();
+  entry_file->partition = PartitionValues({Literal::String("CN")});
   auto metadata = MakeTaskPlanningMetadata(
-      {MakeEntry(ManifestStatus::kAdded, 1000L, 1L, entry_file)});
+      {MakeEntry(ManifestStatus::kAdded, 1000L, 1L, entry_file)}, {}, partitioned_spec_);
+  metadata->last_column_id = 3;
 
   const int64_t target = entry_file->file_size_in_bytes / 4;
   ICEBERG_UNWRAP_OR_FAIL(auto builder, MakeScanBuilder<DataTableScan>(metadata));
@@ -1156,13 +1168,17 @@ TEST_P(TableScanTest, FixedByteRangesReadEveryParquetRowOnce) {
   std::vector<int32_t> ids;
   for (const auto& group : groups) {
     for (const auto& task : group->tasks()) {
+      ASSERT_TRUE(task->is_split());
       ICEBERG_UNWRAP_OR_FAIL(auto stream, reader->Open(*task));
       auto batches = ::arrow::ImportRecordBatchReader(&stream).ValueOrDie();
       for (auto next : *batches) {
         ASSERT_TRUE(next.ok()) << next.status();
         const auto& column = static_cast<const ::arrow::Int32Array&>(*(*next)->column(0));
+        const auto& region =
+            static_cast<const ::arrow::StringArray&>(*(*next)->column(2));
         for (int64_t row = 0; row < column.length(); ++row) {
           ids.push_back(column.Value(row));
+          EXPECT_EQ(region.GetView(row), "CN");
         }
       }
     }

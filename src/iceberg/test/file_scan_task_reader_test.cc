@@ -37,7 +37,6 @@
 #include <arrow/record_batch.h>
 #include <arrow/table.h>
 #include <nanoarrow/nanoarrow.hpp>
-#include <nlohmann/json.hpp>
 #include <parquet/arrow/writer.h>
 #include <parquet/file_reader.h>
 #include <parquet/metadata.h>
@@ -61,7 +60,6 @@
 #include "iceberg/file_format.h"
 #include "iceberg/file_io.h"
 #include "iceberg/file_reader.h"
-#include "iceberg/json_serde_internal.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/metadata_columns.h"
 #include "iceberg/parquet/parquet_register.h"
@@ -464,37 +462,6 @@ class FileScanTaskReaderTest : public TempFileTestBase {
   std::shared_ptr<Schema> projected_schema_;
 };
 
-TEST_F(FileScanTaskReaderTest, IdentityPartitionConstantsSurviveJsonAndSplit) {
-  auto physical = std::make_shared<Schema>(
-      std::vector<SchemaField>{SchemaField::MakeRequired(1, "id", int32())});
-  ICEBERG_UNWRAP_OR_FAIL(auto file, MakeDataFile(physical, "[[1], [2], [3]]"));
-  ICEBERG_UNWRAP_OR_FAIL(
-      auto spec, PartitionSpec::Make(7, {{2, 1000, "name", Transform::Identity()}}));
-  file->partition_spec_id = 7;
-  file->partition = PartitionValues({Literal::String("CN")});
-  FileScanTask task(file, {}, nullptr, std::move(spec));
-  ICEBERG_UNWRAP_OR_FAIL(
-      auto json, ToJson(task, {{7, std::const_pointer_cast<PartitionSpec>(task.spec())}},
-                        *table_schema_));
-  ICEBERG_UNWRAP_OR_FAIL(auto parsed, FileScanTaskFromJson(json));
-  ASSERT_NE(parsed->spec(), nullptr);
-  EXPECT_EQ(parsed->spec()->spec_id(), 7);
-  // Use a proper sub-range so the split constructor (not the whole-file path) is tested.
-  ASSERT_GT(parsed->length(), 1);
-  ICEBERG_UNWRAP_OR_FAIL(
-      auto split, FileScanTask::MakeSplit(parsed->data_file(), 0, parsed->length() - 1,
-                                          {}, nullptr, parsed->spec()));
-  ASSERT_TRUE(split->is_split());
-  EXPECT_EQ(split->spec(), parsed->spec());
-  ICEBERG_UNWRAP_OR_FAIL(
-      auto reader, FileScanTaskReader::Make({.io = file_io_,
-                                             .table_schema = table_schema_,
-                                             .schemas = {table_schema_},
-                                             .projected_schema = projected_schema_}));
-  ICEBERG_UNWRAP_OR_FAIL(auto stream, reader->Open(*split));
-  VerifyStream(&stream, R"([[1, "CN"], [2, "CN"], [3, "CN"]])");
-}
-
 TEST_F(FileScanTaskReaderTest, IdentityConstantsApplyBeforeEqualityDeletes) {
   auto physical = std::make_shared<Schema>(
       std::vector<SchemaField>{SchemaField::MakeRequired(1, "id", int32())});
@@ -520,118 +487,61 @@ TEST_F(FileScanTaskReaderTest, IdentityConstantsApplyBeforeEqualityDeletes) {
   EXPECT_EQ(table->num_rows(), 0);
 }
 
-TEST_F(FileScanTaskReaderTest, NullIdentityOverridesInitialDefault) {
+TEST_F(FileScanTaskReaderTest, ReadsIdentityValuesFromEachFilesSpec) {
   auto physical = std::make_shared<Schema>(
       std::vector<SchemaField>{SchemaField::MakeRequired(1, "id", int32())});
-  ICEBERG_UNWRAP_OR_FAIL(auto file, MakeDataFile(physical, "[[1], [2], [3]]"));
-  ICEBERG_UNWRAP_OR_FAIL(
-      auto spec, PartitionSpec::Make(0, {{2, 1000, "name", Transform::Identity()}}));
-  file->partition = PartitionValues({Literal::Null(string())});
   auto projection = std::make_shared<Schema>(std::vector<SchemaField>{
-      SchemaField(2, "name", string(), true, {},
+      physical->fields()[0],
+      SchemaField(2, "name", string(), /*optional=*/true, {},
                   std::make_shared<const Literal>(Literal::String("default")))});
-  FileScanTask task(file, {}, nullptr, std::move(spec));
   ICEBERG_UNWRAP_OR_FAIL(auto reader,
                          FileScanTaskReader::Make({.io = file_io_,
-                                                   .table_schema = table_schema_,
-                                                   .schemas = {table_schema_},
-                                                   .projected_schema = projection}));
-  ICEBERG_UNWRAP_OR_FAIL(auto stream, reader->Open(task));
-  VerifyStream(&stream, "[[null], [null], [null]]");
-}
+                                                   .table_schema = projection,
+                                                   .projected_schema = projection,
+                                                   .apply_residuals = true}));
+  auto open = [&](std::shared_ptr<PartitionSpec> spec, PartitionValues partition,
+                  std::shared_ptr<Expression> filter =
+                      nullptr) -> Result<nanoarrow::UniqueArrayStream> {
+    ICEBERG_ASSIGN_OR_RAISE(auto file, MakeDataFile(physical, "[[1], [2]]", 2));
+    file->partition_spec_id = spec->spec_id();
+    file->partition = std::move(partition);
+    ICEBERG_ASSIGN_OR_RAISE(
+        auto stream, reader->Open(FileScanTask(std::move(file), {}, std::move(filter),
+                                               std::move(spec))));
+    return nanoarrow::UniqueArrayStream(&stream);
+  };
 
-TEST_F(FileScanTaskReaderTest,
-       ReadsTaskSpecificSpecsWithoutLeakingConstantsBetweenFiles) {
   ICEBERG_UNWRAP_OR_FAIL(
-      auto identity, PartitionSpec::Make(7, {{2, 1000, "name", Transform::Identity()}}));
-  ICEBERG_UNWRAP_OR_FAIL(auto unpartitioned, PartitionSpec::Make(8, {}));
+      std::shared_ptr<PartitionSpec> identity,
+      PartitionSpec::Make(7, {{3, 1000, "retired", Transform::Identity()},
+                              {2, 1001, "renamed", Transform::Identity()}}));
   ICEBERG_UNWRAP_OR_FAIL(
       auto bucket,
-      PartitionSpec::Make(9, {{2, 1001, "name_bucket", Transform::Bucket(16)}}));
+      PartitionSpec::Make(8, {{2, 1002, "name_bucket", Transform::Bucket(16)}}));
+  auto filter = Expressions::And(Expressions::Equal("name", Literal::String("CN")),
+                                 Expressions::Equal("id", Literal::Int(2)));
+  // Open all three files before consuming any rows to exercise per-file isolation.
   ICEBERG_UNWRAP_OR_FAIL(
-      auto reordered,
-      PartitionSpec::Make(10, {{3, 1002, "category", Transform::Identity()},
-                               {2, 1000, "renamed_name", Transform::Identity()}}));
-  struct Case {
-    std::shared_ptr<PartitionSpec> spec;
-    PartitionValues partition;
-    std::string expected;
-  };
-  auto identity_spec = std::shared_ptr<PartitionSpec>(std::move(identity));
-  const std::vector<Case> cases{
-      {.spec = identity_spec,
-       .partition = PartitionValues(Literal::String("CN")),
-       .expected = R"([[1, "CN"], [2, "CN"], [3, "CN"]])"},
-      {.spec = std::move(unpartitioned),
-       .partition = PartitionValues(),
-       .expected = R"([[1, "file"], [2, "file"], [3, "file"]])"},
-      {.spec = std::move(bucket),
-       .partition = PartitionValues(Literal::Int(3)),
-       .expected = R"([[1, "file"], [2, "file"], [3, "file"]])"},
-      {.spec = std::move(reordered),
-       .partition = PartitionValues({Literal::String("retired"), Literal::String("US")}),
-       .expected = R"([[1, "US"], [2, "US"], [3, "US"]])"},
-      {.spec = identity_spec,
-       .partition = PartitionValues(Literal::Null(string())),
-       .expected = "[[1, null], [2, null], [3, null]]"}};
-  // The current schema omits category, but historical task schemas retain its type.
+      auto cn,
+      open(identity, PartitionValues({Literal::String("old"), Literal::String("CN")}),
+           filter));
   ICEBERG_UNWRAP_OR_FAIL(
-      auto reader, FileScanTaskReader::Make({.io = file_io_,
-                                             .table_schema = projected_schema_,
-                                             .schemas = {table_schema_},
-                                             .projected_schema = projected_schema_}));
-  std::vector<std::shared_ptr<::arrow::RecordBatchReader>> readers;
-  for (const auto& test : cases) {
-    SCOPED_TRACE(test.spec->spec_id());
-    ICEBERG_UNWRAP_OR_FAIL(
-        auto file,
-        MakeDataFile(projected_schema_, R"([[1, "file"], [2, "file"], [3, "file"]])"));
-    file->partition_spec_id = test.spec->spec_id();
-    file->partition = test.partition;
-    ICEBERG_UNWRAP_OR_FAIL(auto json,
-                           ToJson(FileScanTask(file, {}, nullptr, test.spec),
-                                  {{test.spec->spec_id(), test.spec}}, *table_schema_));
-    ICEBERG_UNWRAP_OR_FAIL(auto task, FileScanTaskFromJson(json));
-    ICEBERG_UNWRAP_OR_FAIL(auto stream, reader->Open(*task));
-    auto imported = ::arrow::ImportRecordBatchReader(&stream);
-    ASSERT_TRUE(imported.ok()) << imported.status().ToString();
-    readers.push_back(imported.ValueOrDie());
-  }
-  // Keep all streams alive to detect accidental sharing of per-file constants.
-  for (size_t i = 0; i < cases.size(); ++i) {
-    SCOPED_TRACE(i);
-    auto next = readers[i]->Next();
-    ASSERT_TRUE(next.ok()) << next.status().ToString();
-    auto batch = next.ValueOrDie();
-    ASSERT_NE(batch, nullptr);
-    ASSERT_TRUE(batch->ValidateFull().ok());
-    ICEBERG_UNWRAP_OR_FAIL(auto expected,
-                           MakeRecordBatch(batch->schema(), cases[i].expected));
-    EXPECT_TRUE(batch->Equals(*expected));
-    next = readers[i]->Next();
-    ASSERT_TRUE(next.ok()) << next.status().ToString();
-    EXPECT_EQ(next.ValueOrDie(), nullptr);
-  }
-}
-
-TEST_F(FileScanTaskReaderTest, RejectsMissingPartitionSpec) {
-  ICEBERG_UNWRAP_OR_FAIL(auto file,
-                         MakeDataFile(table_schema_, R"([[1, "Foo", "blue"]])", 1));
-  ICEBERG_UNWRAP_OR_FAIL(
-      auto reader, FileScanTaskReader::Make({.io = file_io_,
-                                             .table_schema = table_schema_,
-                                             .schemas = {table_schema_},
-                                             .projected_schema = projected_schema_}));
-  file->partition = PartitionValues({Literal::String("CN")});
-  EXPECT_FALSE(reader->Open(FileScanTask(file)).has_value());
+      auto nulls,
+      open(identity, PartitionValues({Literal::String("old"), Literal::Null(string())})));
+  ICEBERG_UNWRAP_OR_FAIL(auto hashed,
+                         open(std::move(bucket), PartitionValues(Literal::Int(3))));
+  VerifyStream(cn.get(), R"([[2, "CN"]])");
+  VerifyStream(nulls.get(), "[[1, null], [2, null]]");
+  VerifyStream(hashed.get(), R"([[1, "default"], [2, "default"]])");
 }
 
 TEST_F(FileScanTaskReaderTest, RejectsPartitionValuesNotMatchingSpec) {
   ICEBERG_UNWRAP_OR_FAIL(auto file,
                          MakeDataFile(table_schema_, R"([[1, "Foo", "blue"]])", 1));
   ICEBERG_UNWRAP_OR_FAIL(
-      auto spec, PartitionSpec::Make(7, {{2, 1000, "name", Transform::Identity()},
-                                         {3, 1001, "category", Transform::Identity()}}));
+      std::shared_ptr<PartitionSpec> spec,
+      PartitionSpec::Make(7, {{2, 1000, "name", Transform::Identity()},
+                              {3, 1001, "category", Transform::Identity()}}));
   ICEBERG_UNWRAP_OR_FAIL(
       auto reader, FileScanTaskReader::Make({.io = file_io_,
                                              .table_schema = table_schema_,
@@ -639,8 +549,13 @@ TEST_F(FileScanTaskReaderTest, RejectsPartitionValuesNotMatchingSpec) {
                                              .projected_schema = projected_schema_}));
   file->partition_spec_id = 7;
   file->partition = PartitionValues({Literal::String("CN")});
-  EXPECT_THAT(reader->Open(FileScanTask(file, {}, nullptr, std::move(spec))),
+  EXPECT_THAT(reader->Open(FileScanTask(file, {}, nullptr, spec)),
               IsError(ErrorKind::kInvalidArgument));
+
+  file->partition_spec_id = 8;
+  file->partition = PartitionValues({Literal::String("CN"), Literal::String("blue")});
+  EXPECT_THAT(reader->Open(FileScanTask(file, {}, nullptr, spec)),
+              HasErrorMessage("partition spec ID 8, but task uses spec 7"));
 }
 
 TEST_F(FileScanTaskReaderTest, OpenWithoutDeletesReadsProjectedSchema) {
@@ -648,6 +563,9 @@ TEST_F(FileScanTaskReaderTest, OpenWithoutDeletesReadsProjectedSchema) {
       auto data_file,
       MakeDataFile(table_schema_,
                    R"([[1, "Foo", "blue"], [2, "Bar", "red"], [3, "Baz", "green"]])"));
+  // Legacy tasks can carry a partition tuple without a spec and read physical columns.
+  data_file->partition_spec_id = 7;
+  data_file->partition = PartitionValues(Literal::Int(3));
   FileScanTask task(data_file);
 
   FileScanTaskReader::Options options{

@@ -516,29 +516,6 @@ Status AppendFieldToBuilder(const ::avro::NodePtr& avro_node,
 
 namespace {
 
-Result<std::shared_ptr<::arrow::Scalar>> MakeDefaultScalar(
-    const Literal& literal, const std::shared_ptr<::arrow::DataType>& builder_type) {
-  // The builder's own memory pool is not exposed, so the small scalar buffer uses the
-  // default pool.
-  ICEBERG_ASSIGN_OR_RAISE(std::shared_ptr<::arrow::Scalar> scalar,
-                          arrow::ToArrowScalar(literal, ::arrow::default_memory_pool()));
-
-  // For an extension builder (e.g. `arrow.uuid`) target its storage type: ToArrowScalar
-  // yields the storage scalar (fixed_size_binary(16) for uuid) and Scalar::CastTo has no
-  // kernel that targets an extension type. This mirrors MakeDefaultArray's extension
-  // handling.
-  std::shared_ptr<::arrow::DataType> target_type = builder_type;
-  if (target_type->id() == ::arrow::Type::EXTENSION) {
-    target_type = internal::checked_cast<const ::arrow::ExtensionType&>(*target_type)
-                      .storage_type();
-  }
-
-  if (!scalar->type->Equals(*target_type)) {
-    ICEBERG_ARROW_ASSIGN_OR_RETURN(scalar, scalar->CastTo(target_type));
-  }
-  return scalar;
-}
-
 Status PrepareStructDefaultScalars(std::span<FieldProjection> projections,
                                    ::arrow::ArrayBuilder* builder);
 
@@ -616,8 +593,9 @@ Status PrepareStructDefaultScalars(std::span<FieldProjection> projections,
       if (attrs->default_scalar == nullptr) {
         ICEBERG_ASSIGN_OR_RAISE(
             attrs->default_scalar,
-            MakeDefaultScalar(std::get<Literal>(field_projection.from),
-                              field_builder->type()));
+            arrow::ToArrowStorageScalar(std::get<Literal>(field_projection.from),
+                                        field_builder->type(),
+                                        ::arrow::default_memory_pool()));
       }
       continue;
     }
@@ -636,8 +614,9 @@ Status PrepareDefaultScalars(SchemaProjection& projection,
 }
 
 Status AppendDefaultToBuilder(const Literal& literal, ::arrow::ArrayBuilder* builder) {
-  ICEBERG_ASSIGN_OR_RAISE(std::shared_ptr<::arrow::Scalar> scalar,
-                          MakeDefaultScalar(literal, builder->type()));
+  ICEBERG_ASSIGN_OR_RAISE(auto scalar,
+                          arrow::ToArrowStorageScalar(literal, builder->type(),
+                                                      ::arrow::default_memory_pool()));
   ICEBERG_ARROW_RETURN_NOT_OK(builder->AppendScalar(*scalar));
   return {};
 }

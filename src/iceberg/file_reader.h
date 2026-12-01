@@ -132,10 +132,9 @@ struct ICEBERG_EXPORT ReaderOptions {
   /// \brief Format-specific or implementation-specific properties.
   ReaderProperties properties;
 
-  /// File-level values keyed by field ID, overriding physical columns,
-  /// initial defaults and optional-field nulls, matching Iceberg Java.
-  /// Example: `options.id_to_constant.emplace(2, Literal::String("CN"));`
-  // TODO(yzsun): Use a nested value representation if struct constants are needed.
+  /// \brief Identity partition values keyed by Iceberg source field ID.
+  /// For a field ID absent from the file, a supplied value (including null)
+  /// takes precedence over name mapping and the field's initial default.
   std::unordered_map<int32_t, Literal> id_to_constant;
 };
 

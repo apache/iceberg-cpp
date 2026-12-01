@@ -1902,6 +1902,8 @@ TEST_F(FileScanTaskJsonTest, RoundTripsValidRanges) {
     EXPECT_EQ(task->start(), test_case.start);
     EXPECT_EQ(task->length(), test_case.length);
     EXPECT_EQ(task->is_split(), test_case.is_split);
+    ASSERT_NE(task->spec(), nullptr);
+    EXPECT_EQ(*task->spec(), *spec_);
     ASSERT_NE(task->data_file(), nullptr);
     EXPECT_EQ(*task->data_file(), DataFileForTask());
     ASSERT_EQ(task->delete_files().size(), 1U);

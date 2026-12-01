@@ -20,6 +20,7 @@
 #pragma once
 
 #include <stack>
+#include <unordered_map>
 
 #include <avro/Node.hh>
 
@@ -101,9 +102,8 @@ class HasIdVisitor {
     return total_fields_ == fields_with_id_ && fields_with_id_ != 0;
   }
 
-  /// \brief Check if all fields in the visited schema have field IDs.
-  /// \return True if all fields have IDs, false otherwise.
-  bool HasNoIds() const { return total_fields_ == 0; }
+  /// \brief Whether the schema has no field IDs and may need name mapping.
+  bool HasNoIds() const { return fields_with_id_ == 0; }
 
  private:
   /// \brief Visit a record node to check for field IDs.
@@ -142,11 +142,14 @@ class HasIdVisitor {
 /// \param expected_schema The Iceberg Schema that defines the expected structure.
 /// \param avro_node The Avro node to read data from.
 /// \param prune_source Whether the source schema can be pruned.
-/// \param id_to_constant File-level values that override physical fields and defaults.
+/// \param id_to_constant Identity partition values for fields missing from the file.
+/// \param ids_from_name_mapping Whether the supplied Avro field IDs came from name
+/// mapping.
 /// \return The schema projection result.
 Result<SchemaProjection> Project(
     const Schema& expected_schema, const ::avro::NodePtr& avro_node, bool prune_source,
-    const std::unordered_map<int32_t, Literal>& id_to_constant = {});
+    const std::unordered_map<int32_t, Literal>& id_to_constant = {},
+    bool ids_from_name_mapping = false);
 
 std::string ToString(const ::avro::NodePtr& node);
 std::string ToString(const ::avro::LogicalType& logical_type);
