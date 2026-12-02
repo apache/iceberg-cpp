@@ -429,12 +429,14 @@ Status ValidateParquetTypeCompatibility(
       }
       break;
     case TypeId::kString:
-      if (arrow_type->id() == ::arrow::Type::STRING) {
+      if (arrow_type->id() == ::arrow::Type::STRING ||
+          arrow_type->id() == ::arrow::Type::LARGE_STRING) {
         return {};
       }
       break;
     case TypeId::kBinary:
-      if (arrow_type->id() == ::arrow::Type::BINARY) {
+      if (arrow_type->id() == ::arrow::Type::BINARY ||
+          arrow_type->id() == ::arrow::Type::LARGE_BINARY) {
         return {};
       }
       break;
