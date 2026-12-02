@@ -939,6 +939,11 @@ function(resolve_zstd_dependency)
 
   if(zstd_SOURCE_DIR)
     set(ZSTD_VENDORED TRUE)
+    # FetchContent supports EXCLUDE_FROM_ALL only since CMake 3.28. Exclude the zstd
+    # directory here as well, so that older CMake versions skip zstd's own install
+    # rules.
+    set_property(DIRECTORY "${zstd_SOURCE_DIR}/build/cmake" PROPERTY EXCLUDE_FROM_ALL
+                                                                     TRUE)
     set_target_properties(libzstd_static PROPERTIES OUTPUT_NAME "iceberg_vendored_zstd"
                                                     POSITION_INDEPENDENT_CODE ON)
     install(TARGETS libzstd_static
@@ -946,27 +951,20 @@ function(resolve_zstd_dependency)
             RUNTIME DESTINATION "${ICEBERG_INSTALL_BINDIR}"
             ARCHIVE DESTINATION "${ICEBERG_INSTALL_LIBDIR}"
             LIBRARY DESTINATION "${ICEBERG_INSTALL_LIBDIR}")
-    set(ICEBERG_ZSTD_STATIC_TARGET libzstd_static)
-    set(ICEBERG_ZSTD_SHARED_TARGET libzstd_static)
+    install(FILES "${zstd_SOURCE_DIR}/LICENSE"
+            DESTINATION "${ICEBERG_INSTALL_DOCDIR}"
+            RENAME "LICENSE.zstd")
+    set(ICEBERG_ZSTD_TARGET libzstd_static)
   else()
     set(ZSTD_VENDORED FALSE)
     list(APPEND ICEBERG_SYSTEM_DEPENDENCIES zstd)
     message(STATUS "Found zstd, version: ${zstd_VERSION}")
-    # zstd exports libzstd_static and libzstd_shared; vcpkg may only provide the
-    # unified zstd::libzstd target.
-    if(TARGET zstd::libzstd_static)
-      set(ICEBERG_ZSTD_STATIC_TARGET zstd::libzstd_static)
+    if(TARGET zstd::libzstd)
+      set(ICEBERG_ZSTD_TARGET zstd::libzstd)
     elseif(TARGET zstd::libzstd_shared)
-      set(ICEBERG_ZSTD_STATIC_TARGET zstd::libzstd_shared)
+      set(ICEBERG_ZSTD_TARGET zstd::libzstd_shared)
     else()
-      set(ICEBERG_ZSTD_STATIC_TARGET zstd::libzstd)
-    endif()
-    if(TARGET zstd::libzstd_shared)
-      set(ICEBERG_ZSTD_SHARED_TARGET zstd::libzstd_shared)
-    elseif(TARGET zstd::libzstd_static)
-      set(ICEBERG_ZSTD_SHARED_TARGET zstd::libzstd_static)
-    else()
-      set(ICEBERG_ZSTD_SHARED_TARGET zstd::libzstd)
+      set(ICEBERG_ZSTD_TARGET zstd::libzstd_static)
     endif()
   endif()
 
@@ -976,11 +974,8 @@ function(resolve_zstd_dependency)
   set(ZSTD_VENDORED
       ${ZSTD_VENDORED}
       PARENT_SCOPE)
-  set(ICEBERG_ZSTD_STATIC_TARGET
-      ${ICEBERG_ZSTD_STATIC_TARGET}
-      PARENT_SCOPE)
-  set(ICEBERG_ZSTD_SHARED_TARGET
-      ${ICEBERG_ZSTD_SHARED_TARGET}
+  set(ICEBERG_ZSTD_TARGET
+      ${ICEBERG_ZSTD_TARGET}
       PARENT_SCOPE)
 endfunction()
 
