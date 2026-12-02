@@ -39,6 +39,7 @@
 #include "iceberg/test/test_resource.h"
 #include "iceberg/transform.h"
 #include "iceberg/type.h"
+#include "iceberg/util/macros.h"
 
 namespace iceberg {
 
@@ -133,6 +134,69 @@ nlohmann::json HistoricalSortOrderWithDroppedFieldMetadataJson(
   })"_json;
   metadata_json["default-sort-order-id"] = default_sort_order_id;
   return metadata_json;
+}
+
+Result<nlohmann::json> MetadataJsonWithRetainedSnapshot(const std::string& resource) {
+  ICEBERG_ASSIGN_OR_RAISE(auto empty, ReadTableMetadataFromResource(resource));
+  ICEBERG_ASSIGN_OR_RAISE(auto json, ToJson(*empty));
+  json["snapshots"] = R"([{
+    "snapshot-id": 1, "sequence-number": 1, "timestamp-ms": 1000,
+    "manifest-list": "metadata/manifest-list.avro", "summary": {"operation": "append"},
+    "schema-id": 0
+  }])"_json;
+  json["last-sequence-number"] = 1;
+  return json;
+}
+
+void AssertInvalidSnapshotBounds(const nlohmann::json& json,
+                                 const TableMetadata& metadata,
+                                 const char* expected_error) {
+  SCOPED_TRACE(expected_error);
+  auto parsed = TableMetadataFromJson(json);
+  EXPECT_THAT(parsed, IsError(ErrorKind::kJsonParseError));
+  EXPECT_THAT(parsed, HasErrorMessage(expected_error));
+  EXPECT_THAT(ToJson(metadata), IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(TableMetadataBuilder::BuildFrom(&metadata)->Build(),
+              IsError(ErrorKind::kValidationFailed));
+}
+
+void AssertRetainedSnapshotSequenceBounds(nlohmann::json json) {
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata, TableMetadataFromJson(json));
+  json["last-sequence-number"] = 0;
+  metadata->last_sequence_number = 0;
+  AssertInvalidSnapshotBounds(json, *metadata, "last-sequence-number");
+
+  json["last-sequence-number"] = 5;
+  ICEBERG_UNWRAP_OR_FAIL(auto higher, TableMetadataFromJson(json));
+  EXPECT_THAT(ToJson(*higher), IsOk());
+  EXPECT_THAT(TableMetadataBuilder::BuildFrom(higher.get())->Build(), IsOk());
+
+  json["snapshots"][0]["sequence-number"] = -1;
+  higher->snapshots.front()->sequence_number = -1;
+  AssertInvalidSnapshotBounds(json, *higher,
+                              "Snapshot 1 sequence-number cannot be negative");
+}
+
+void AssertTableCounterJsonIntegers(const TableMetadata& metadata, const char* field,
+                                    int64_t TableMetadata::* member) {
+  SCOPED_TRACE(field);
+  ASSERT_TRUE(metadata.snapshots.empty());
+  ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(metadata));
+  for (const auto& invalid :
+       std::vector<nlohmann::json>{int64_t{-1}, 10.5, 10.0, -0.5, true, "10",
+                                   std::numeric_limits<uint64_t>::max(),
+                                   nlohmann::json::parse("-9223372036854775809")}) {
+    SCOPED_TRACE(invalid.dump());
+    json[field] = invalid;
+    auto result = TableMetadataFromJson(json);
+    EXPECT_THAT(result, IsError(ErrorKind::kJsonParseError));
+    EXPECT_THAT(result, HasErrorMessage(field));
+  }
+  for (int64_t value : {int64_t{0}, std::numeric_limits<int64_t>::max()}) {
+    json[field] = value;
+    ICEBERG_UNWRAP_OR_FAIL(auto parsed, TableMetadataFromJson(json));
+    EXPECT_EQ((*parsed).*member, value);
+  }
 }
 
 }  // namespace
@@ -499,54 +563,26 @@ TEST(MetadataSerdeTest, V3DefaultValuesRoundTrip) {
   EXPECT_EQ(*reparsed, *metadata);
 }
 
-TEST(MetadataSerdeTest, TableSequenceAndRowIdBoundsCoverRetainedSnapshots) {
-  for (const auto* resource :
-       {"TableMetadataV2ValidMinimal.json", "TableMetadataV3ValidMinimal.json"}) {
-    SCOPED_TRACE(resource);
-    ICEBERG_UNWRAP_OR_FAIL(auto empty, ReadTableMetadataFromResource(resource));
-    ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(*empty));
-    json["snapshots"] = nlohmann::json::parse(R"([{
-      "snapshot-id": 1, "sequence-number": 1, "timestamp-ms": 1000,
-      "manifest-list": "metadata/manifest-list.avro", "summary": {"operation": "append"},
-      "schema-id": 0, "first-row-id": 1, "added-rows": 10
-    }])");
-    json["last-sequence-number"] = 1;
-    json["next-row-id"] = 11;
-    ICEBERG_UNWRAP_OR_FAIL(auto valid, TableMetadataFromJson(json));
-    for (const auto* field : {"last-sequence-number", "next-row-id"}) {
-      const bool is_next_row_id = std::string_view(field) == "next-row-id";
-      if (is_next_row_id && empty->format_version < 3) {
-        continue;
-      }
-      SCOPED_TRACE(field);
-      auto invalid = json;
-      invalid[field] = 0;
-      EXPECT_THAT(TableMetadataFromJson(invalid), IsError(ErrorKind::kJsonParseError));
-      auto metadata = *valid;
-      if (is_next_row_id) {
-        metadata.next_row_id = 0;
-      } else {
-        metadata.last_sequence_number = 0;
-      }
-      EXPECT_THAT(ToJson(metadata), IsError(ErrorKind::kInvalidArgument));
-      auto builder = TableMetadataBuilder::BuildFrom(&metadata);
-      EXPECT_THAT(builder->Build(), IsError(ErrorKind::kValidationFailed));
-    }
-    json["last-sequence-number"] = 5;
-    json["next-row-id"] = 20;
-    ICEBERG_UNWRAP_OR_FAIL(auto higher, TableMetadataFromJson(json));
-    EXPECT_THAT(ToJson(*higher), IsOk());
-    EXPECT_THAT(TableMetadataBuilder::BuildFrom(higher.get())->Build(), IsOk());
+TEST(MetadataSerdeTest, V2SequenceBoundsCoverRetainedSnapshots) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto json, MetadataJsonWithRetainedSnapshot("TableMetadataV2ValidMinimal.json"));
+  AssertRetainedSnapshotSequenceBounds(json);
+}
 
-    json["snapshots"][0]["sequence-number"] = -1;
-    auto parsed = TableMetadataFromJson(json);
-    EXPECT_THAT(parsed, IsError(ErrorKind::kJsonParseError));
-    EXPECT_THAT(parsed, HasErrorMessage("Snapshot 1 sequence-number cannot be negative"));
-    higher->snapshots.front()->sequence_number = -1;
-    EXPECT_THAT(ToJson(*higher), IsError(ErrorKind::kInvalidArgument));
-    EXPECT_THAT(TableMetadataBuilder::BuildFrom(higher.get())->Build(),
-                IsError(ErrorKind::kValidationFailed));
-  }
+TEST(MetadataSerdeTest, V3SequenceAndRowIdBoundsCoverRetainedSnapshots) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto json, MetadataJsonWithRetainedSnapshot("TableMetadataV3ValidMinimal.json"));
+  json["snapshots"][0]["first-row-id"] = 1;
+  json["snapshots"][0]["added-rows"] = 10;
+  json["next-row-id"] = 11;
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata, TableMetadataFromJson(json));
+
+  json["next-row-id"] = 0;
+  metadata->next_row_id = 0;
+  AssertInvalidSnapshotBounds(json, *metadata, "next-row-id");
+
+  json["next-row-id"] = 20;
+  AssertRetainedSnapshotSequenceBounds(json);
 }
 
 TEST(MetadataSerdeTest, V3AllowsConservativeAddedRows) {
@@ -589,39 +625,19 @@ TEST(MetadataSerdeTest, V3BuildValidatesRetainedSnapshotRowLineage) {
   EXPECT_THAT(build(0, -1), IsError(ErrorKind::kValidationFailed));
 }
 
-TEST(MetadataSerdeTest, TableSequenceAndRowIdBoundsRejectInvalidJsonIntegers) {
-  for (const auto* resource :
-       {"TableMetadataV2ValidMinimal.json", "TableMetadataV3ValidMinimal.json"}) {
-    SCOPED_TRACE(resource);
-    ICEBERG_UNWRAP_OR_FAIL(auto metadata, ReadTableMetadataFromResource(resource));
-    ASSERT_TRUE(metadata->snapshots.empty());
-    ICEBERG_UNWRAP_OR_FAIL(auto valid_json, ToJson(*metadata));
-    for (const auto* field : {"last-sequence-number", "next-row-id"}) {
-      if (std::string_view(field) == "next-row-id" && metadata->format_version < 3) {
-        continue;
-      }
-      SCOPED_TRACE(field);
-      for (const auto& invalid :
-           std::vector<nlohmann::json>{int64_t{-1}, 10.5, 10.0, -0.5, true, "10",
-                                       std::numeric_limits<uint64_t>::max(),
-                                       nlohmann::json::parse("-9223372036854775809")}) {
-        SCOPED_TRACE(invalid.dump());
-        auto json = valid_json;
-        json[field] = invalid;
-        auto result = TableMetadataFromJson(json);
-        EXPECT_THAT(result, IsError(ErrorKind::kJsonParseError));
-        EXPECT_THAT(result, HasErrorMessage(field));
-      }
-      for (int64_t value : {int64_t{0}, std::numeric_limits<int64_t>::max()}) {
-        auto json = valid_json;
-        json[field] = value;
-        ICEBERG_UNWRAP_OR_FAIL(auto parsed, TableMetadataFromJson(json));
-        EXPECT_EQ(std::string_view(field) == "next-row-id" ? parsed->next_row_id
-                                                           : parsed->last_sequence_number,
-                  value);
-      }
-    }
-  }
+TEST(MetadataSerdeTest, V2SequenceBoundRejectsInvalidJsonIntegers) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto metadata, ReadTableMetadataFromResource("TableMetadataV2ValidMinimal.json"));
+  AssertTableCounterJsonIntegers(*metadata, "last-sequence-number",
+                                 &TableMetadata::last_sequence_number);
+}
+
+TEST(MetadataSerdeTest, V3SequenceAndRowIdBoundsRejectInvalidJsonIntegers) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto metadata, ReadTableMetadataFromResource("TableMetadataV3ValidMinimal.json"));
+  AssertTableCounterJsonIntegers(*metadata, "last-sequence-number",
+                                 &TableMetadata::last_sequence_number);
+  AssertTableCounterJsonIntegers(*metadata, "next-row-id", &TableMetadata::next_row_id);
 }
 
 TEST(MetadataSerdeTest, RejectsInvalidTableMetadataIntegers) {
