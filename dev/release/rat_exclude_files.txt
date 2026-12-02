@@ -26,4 +26,5 @@ dist/**
 requirements.txt
 test/resources/**
 *.json
+src/iceberg/test/resources/puffin/v1/*.bin
 src/iceberg/util/murmurhash3_internal.*
