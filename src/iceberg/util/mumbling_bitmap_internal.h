@@ -192,6 +192,10 @@ class ICEBERG_EXPORT MutableMumblingBitmap {
   // Returns the container at `index`, adding an empty one if needed.
   Container& GetOrAddContainer(int32_t index);
 
+  // Adds an empty container at `index`, which must not have one yet. Leaves
+  // the bitmap unchanged if an allocation throws.
+  Container& AddContainer(int32_t index);
+
   // For each container index up to the highest one in use, the position of
   // its container in `containers_`, or -1 if it's empty.
   std::vector<int32_t> slots_;

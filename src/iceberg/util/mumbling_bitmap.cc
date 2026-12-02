@@ -517,14 +517,27 @@ bool MutableMumblingBitmap::SetInContainer(Container& container,
 
 MutableMumblingBitmap::Container& MutableMumblingBitmap::GetOrAddContainer(
     int32_t index) {
+  if (std::cmp_less(index, slots_.size()) && slots_[index] >= 0) {
+    return containers_[slots_[index]];
+  }
+  return AddContainer(index);
+}
+
+MutableMumblingBitmap::Container& MutableMumblingBitmap::AddContainer(int32_t index) {
+  // Leave the bitmap unchanged if an allocation throws: reserve the slot
+  // table first, then add the container, then record its slot (neither of
+  // the last two steps can throw once the space is reserved).
+  if (std::cmp_greater_equal(index, slots_.capacity())) {
+    // Grow geometrically (as resize() would), up to the container limit.
+    slots_.reserve(std::min<size_t>(std::max<size_t>(index + 1, 2 * slots_.capacity()),
+                                    MumblingBitmapView::kMaxContainerCount));
+  }
+  const auto slot = static_cast<int32_t>(containers_.size());
+  containers_.emplace_back();
   if (std::cmp_greater_equal(index, slots_.size())) {
     slots_.resize(index + 1, -1);
   }
-  int32_t& slot = slots_[index];
-  if (slot < 0) {
-    slot = static_cast<int32_t>(containers_.size());
-    containers_.emplace_back();
-  }
+  slots_[index] = slot;
   return containers_[slot];
 }
 
