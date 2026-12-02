@@ -21,6 +21,8 @@
 
 #include <cstdint>
 
+#include "iceberg/encryption/type_fwd.h"
+
 /// \file iceberg/type_fwd.h
 /// Forward declarations and enum definitions.  When writing your own headers,
 /// you can include this instead of the "full" headers to help reduce compile
@@ -294,8 +296,5 @@ class MetadataScanTask;
 class MetadataScanTaskReader;
 class RefsTable;
 class SnapshotsTable;
-
-/// \brief Table encryption
-struct EncryptedKey;
 
 }  // namespace iceberg

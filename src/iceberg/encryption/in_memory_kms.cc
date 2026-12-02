@@ -19,16 +19,33 @@
 
 #include "iceberg/encryption/in_memory_kms.h"
 
+#include <utility>
+
 #include "iceberg/encryption/aes_gcm_internal.h"
 #include "iceberg/util/base64.h"
 #include "iceberg/util/macros.h"
 
 namespace iceberg {
 
+Result<std::unique_ptr<InMemoryKms>> InMemoryKms::Make(
+    std::unordered_map<std::string, std::vector<uint8_t>> master_keys) {
+  for (const auto& [id, key] : master_keys) {
+    ICEBERG_PRECHECK(!id.empty(), "Master key ID cannot be empty");
+    ICEBERG_PRECHECK(encryption::IsValidAesKeyLength(key.size()),
+                     "Master key {} must be 16, 24 or 32 bytes, got {}", id, key.size());
+  }
+  return std::unique_ptr<InMemoryKms>(new InMemoryKms(std::move(master_keys)));
+}
+
+InMemoryKms::InMemoryKms(
+    std::unordered_map<std::string, std::vector<uint8_t>> master_keys)
+    : master_keys_(std::move(master_keys)) {}
+
 void InMemoryKms::Register() {
   KmsRegistry::Register(std::string(kName),
                         []() -> Result<std::unique_ptr<KeyManagementClient>> {
-                          return std::make_unique<InMemoryKms>();
+                          ICEBERG_ASSIGN_OR_RAISE(auto kms, Make());
+                          return kms;
                         });
 }
 
@@ -44,7 +61,7 @@ Status InMemoryKms::Initialize(
     auto id = name.substr(kKeyPropertyPrefix.size());
     ICEBERG_PRECHECK(!id.empty(), "Master key property {} has an empty key id", name);
     ICEBERG_ASSIGN_OR_RAISE(auto key, Base64::Decode(value));
-    ICEBERG_PRECHECK(key.size() == 16 || key.size() == 24 || key.size() == 32,
+    ICEBERG_PRECHECK(encryption::IsValidAesKeyLength(key.size()),
                      "Master key {} must be 16, 24 or 32 bytes, got {}", name,
                      key.size());
     decoded.insert_or_assign(std::move(id), std::vector<uint8_t>(key.begin(), key.end()));

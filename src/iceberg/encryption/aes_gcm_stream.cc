@@ -320,29 +320,72 @@ Result<int64_t> AesGcmStream::PlaintextLength(int64_t encrypted_length) {
   return num_full_blocks * kPlainBlockSize + last_plain;
 }
 
+namespace encryption {
+
+Result<int64_t> AesGcmPlaintextLength(std::span<const uint8_t> key,
+                                      int64_t encrypted_length) {
+  ICEBERG_PRECHECK(IsValidAesKeyLength(key.size()),
+                   "Invalid encryption key length: {} (must be 16, 24 or 32 bytes)",
+                   key.size());
+  return AesGcmStream::PlaintextLength(encrypted_length);
+}
+
+Result<std::unique_ptr<SeekableInputStream>> OpenAesGcmInputStream(
+    InputFile& source, std::span<const uint8_t> key, std::span<const uint8_t> aad_prefix,
+    int64_t encrypted_length) {
+  ICEBERG_ASSIGN_OR_RAISE(auto plaintext_length,
+                          AesGcmPlaintextLength(key, encrypted_length));
+  ICEBERG_ASSIGN_OR_RAISE(auto cipher, AesGcmCipher::Make(key));
+  ICEBERG_ASSIGN_OR_RAISE(auto stream, source.Open());
+  auto decrypted = std::make_unique<AesGcmInputStream>(
+      std::move(stream), std::move(cipher),
+      std::vector<uint8_t>(aad_prefix.begin(), aad_prefix.end()), encrypted_length,
+      plaintext_length);
+  ICEBERG_RETURN_UNEXPECTED(decrypted->ValidateHeader());
+  ICEBERG_RETURN_UNEXPECTED(decrypted->ValidateEmptyStream());
+  return decrypted;
+}
+
+}  // namespace encryption
+
+Result<std::unique_ptr<AesGcmInputFile>> AesGcmInputFile::Make(
+    std::unique_ptr<InputFile> source, std::span<const uint8_t> key,
+    std::span<const uint8_t> aad_prefix, int64_t encrypted_length) {
+  ICEBERG_PRECHECK(source != nullptr, "Encrypted input file cannot be null");
+  ICEBERG_ASSIGN_OR_RAISE(auto plaintext_length,
+                          encryption::AesGcmPlaintextLength(key, encrypted_length));
+  return std::unique_ptr<AesGcmInputFile>(new AesGcmInputFile(
+      std::move(source), {key.begin(), key.end()}, {aad_prefix.begin(), aad_prefix.end()},
+      encrypted_length, plaintext_length));
+}
+
 AesGcmInputFile::AesGcmInputFile(std::unique_ptr<InputFile> source,
                                  std::vector<uint8_t> key,
                                  std::vector<uint8_t> aad_prefix,
-                                 int64_t encrypted_length)
+                                 int64_t encrypted_length, int64_t plaintext_length)
     : source_(std::move(source)),
       key_(std::move(key)),
       aad_prefix_(std::move(aad_prefix)),
-      encrypted_length_(encrypted_length) {}
+      encrypted_length_(encrypted_length),
+      plaintext_length_(plaintext_length) {}
 
-Result<int64_t> AesGcmInputFile::Size() const {
-  return AesGcmStream::PlaintextLength(encrypted_length_);
-}
+Result<int64_t> AesGcmInputFile::Size() const { return plaintext_length_; }
 
 Result<std::unique_ptr<SeekableInputStream>> AesGcmInputFile::Open() {
-  ICEBERG_ASSIGN_OR_RAISE(auto plain_size,
-                          AesGcmStream::PlaintextLength(encrypted_length_));
-  ICEBERG_ASSIGN_OR_RAISE(auto cipher, AesGcmCipher::Make(key_));
-  ICEBERG_ASSIGN_OR_RAISE(auto source, source_->Open());
-  auto stream = std::make_unique<AesGcmInputStream>(
-      std::move(source), std::move(cipher), aad_prefix_, encrypted_length_, plain_size);
-  ICEBERG_RETURN_UNEXPECTED(stream->ValidateHeader());
-  ICEBERG_RETURN_UNEXPECTED(stream->ValidateEmptyStream());
-  return stream;
+  return encryption::OpenAesGcmInputStream(*source_, key_, aad_prefix_,
+                                           encrypted_length_);
+}
+
+Result<std::unique_ptr<AesGcmOutputFile>> AesGcmOutputFile::Make(
+    std::unique_ptr<OutputFile> target, std::span<const uint8_t> key,
+    std::span<const uint8_t> aad_prefix) {
+  ICEBERG_PRECHECK(target != nullptr, "Output file cannot be null");
+  ICEBERG_PRECHECK(encryption::IsValidAesKeyLength(key.size()),
+                   "Invalid encryption key length: {} (must be 16, 24 or 32 bytes)",
+                   key.size());
+  return std::unique_ptr<AesGcmOutputFile>(
+      new AesGcmOutputFile(std::move(target), {key.begin(), key.end()},
+                           {aad_prefix.begin(), aad_prefix.end()}));
 }
 
 AesGcmOutputFile::AesGcmOutputFile(std::unique_ptr<OutputFile> target,

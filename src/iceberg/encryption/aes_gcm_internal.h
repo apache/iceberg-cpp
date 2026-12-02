@@ -22,17 +22,31 @@
 /// \file iceberg/encryption/aes_gcm_internal.h
 /// AES GCM cipher compatible with Java's org.apache.iceberg.encryption.Ciphers.
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <vector>
 
 #include "iceberg/result.h"
+#include "iceberg/type_fwd.h"
 
 namespace iceberg::encryption {
 
 inline constexpr int32_t kNonceLength = 12;
 inline constexpr int32_t kGcmTagLength = 16;
+
+inline constexpr bool IsValidAesKeyLength(std::size_t length) {
+  return length == 16 || length == 24 || length == 32;
+}
+
+Result<int64_t> AesGcmPlaintextLength(std::span<const uint8_t> key,
+                                      int64_t encrypted_length);
+
+/// \brief Open an AGS1 stream that owns its underlying stream.
+Result<std::unique_ptr<SeekableInputStream>> OpenAesGcmInputStream(
+    InputFile& source, std::span<const uint8_t> key, std::span<const uint8_t> aad_prefix,
+    int64_t encrypted_length);
 
 /// \brief Fill `out` with cryptographically secure random bytes.
 Status SecureRandomBytes(std::span<uint8_t> out);

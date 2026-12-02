@@ -142,7 +142,11 @@ add_iceberg_test(expression_test
                  residual_evaluator_test.cc
                  strict_metrics_evaluator_test.cc)
 
-add_iceberg_test(encryption_test SOURCES kms_test.cc standard_key_metadata_test.cc)
+add_iceberg_test(encryption_test
+                 SOURCES
+                 encryption_manager_test.cc
+                 kms_test.cc
+                 standard_key_metadata_test.cc)
 
 add_iceberg_test(json_serde_test
                  SOURCES
@@ -276,7 +280,11 @@ if(ICEBERG_BUILD_BUNDLE)
   endif()
 
   if(ICEBERG_ENCRYPTION)
-    add_iceberg_test(crypto_test USE_BUNDLE SOURCES aes_gcm_test.cc)
+    add_iceberg_test(crypto_test
+                     USE_BUNDLE
+                     SOURCES
+                     aes_gcm_test.cc
+                     standard_encryption_manager_test.cc)
   endif()
 
   add_iceberg_test(scan_test
