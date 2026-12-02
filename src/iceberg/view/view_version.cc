@@ -19,7 +19,13 @@
 
 #include "iceberg/view/view_version.h"
 
+#include "iceberg/util/string_util.h"
+
 namespace iceberg {
+
+bool IsSqlRepresentationType(std::string_view type) {
+  return StringUtils::EqualsIgnoreCase(type, kSqlRepresentationType);
+}
 
 const SqlViewRepresentation* GetSql(const ViewRepresentation& repr) {
   return std::get_if<SqlViewRepresentation>(&repr);

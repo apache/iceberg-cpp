@@ -28,6 +28,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include "iceberg/expression/literal.h"
 #include "iceberg/schema.h"
 #include "iceberg/test/matchers.h"
 #include "iceberg/test/view_metadata_json_fixtures.h"
@@ -419,7 +420,7 @@ TEST(ViewMetadataJsonTest, PreservesSupportedNumbersInUnknownPayloadsFromStrings
 }
 
 TEST(ViewMetadataJsonTest, ReservesTheSqlDiscriminator) {
-  for (const auto* type : {"sql", "SQL", "SqL", "ſql"}) {
+  for (const auto* type : {"sql", "SQL", "SqL"}) {
     SCOPED_TRACE(type);
     const json value{{"type", type}, {"sql", "SELECT 1"}, {"dialect", "spark"}};
     ICEBERG_UNWRAP_OR_FAIL(auto representation, ViewRepresentationFromJson(value));
@@ -431,6 +432,71 @@ TEST(ViewMetadataJsonTest, ReservesTheSqlDiscriminator) {
     ViewRepresentation invalid = UnknownViewRepresentation{.type = type};
     EXPECT_THAT(ToJson(invalid), IsError(ErrorKind::kValidationFailed));
   }
+}
+
+TEST(ViewMetadataJsonTest, LongSTypeIsAnOpaqueRepresentation) {
+  // "ſql" (U+017F LATIN SMALL LETTER LONG S) does not case-fold to "sql" under
+  // the shared discriminator policy, so it is an opaque type: parse, validate,
+  // and serialize it unchanged instead of canonicalizing it to SQL.
+  const json value{{"type", "ſql"}, {"payload", {{"answer", 42}}}};
+  ICEBERG_UNWRAP_OR_FAIL(auto representation, ViewRepresentationFromJson(value));
+  const auto* unknown = std::get_if<UnknownViewRepresentation>(&representation);
+  ASSERT_NE(unknown, nullptr);
+  EXPECT_EQ(unknown->type, "ſql");
+  ICEBERG_UNWRAP_OR_FAIL(auto serialized, ToJson(representation));
+  EXPECT_EQ(serialized, value);
+  ICEBERG_UNWRAP_OR_FAIL(auto restored, ViewRepresentationFromJson(serialized));
+  EXPECT_EQ(restored, representation);
+}
+
+TEST(ViewMetadataJsonTest, DiscriminatorPolicyAgreesAcrossValidationAndSerde) {
+  // One discriminator policy: a tag is either reserved for SQL representations
+  // in metadata validation, update validation, and serde, or it is an opaque
+  // type everywhere.
+  for (const auto* reserved : {"sql", "SQL", "SqL"}) {
+    SCOPED_TRACE(reserved);
+    ICEBERG_UNWRAP_OR_FAIL(auto metadata, ViewMetadataFromJson(ValidMetadataJson()));
+    metadata->versions[0]->representations.push_back(
+        UnknownViewRepresentation{.type = reserved});
+    EXPECT_THAT(metadata->Validate(), IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(ToJson(*metadata), IsError(ErrorKind::kValidationFailed));
+  }
+  for (const auto* opaque : {"future", "ſql"}) {
+    SCOPED_TRACE(opaque);
+    ICEBERG_UNWRAP_OR_FAIL(auto metadata, ViewMetadataFromJson(ValidMetadataJson()));
+    metadata->versions[0]->representations.push_back(
+        UnknownViewRepresentation{.type = opaque});
+    EXPECT_THAT(metadata->Validate(), IsOk());
+    ICEBERG_UNWRAP_OR_FAIL(auto serialized, ToJsonString(*metadata));
+    ICEBERG_UNWRAP_OR_FAIL(auto restored, ViewMetadataFromJsonString(serialized));
+    EXPECT_EQ(*metadata, *restored);
+  }
+}
+
+TEST(ViewMetadataJsonTest, RejectsSchemaDefaultsThatCannotRoundTrip) {
+  // Serialization must fail on a default that would be lost or unloadable on
+  // reload instead of writing metadata that cannot be read back.
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata, ViewMetadataFromJson(ValidMetadataJson()));
+  metadata->schemas.push_back(std::make_shared<Schema>(
+      std::vector<SchemaField>{
+          SchemaField(1, "score", float64(), /*optional=*/true, /*doc=*/"",
+                      /*initial_default=*/nullptr,
+                      std::make_shared<const Literal>(
+                          Literal::Double(std::numeric_limits<double>::quiet_NaN())))},
+      2));
+  auto result = ToJson(*metadata);
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("must be finite"));
+
+  metadata->schemas.back() = std::make_shared<Schema>(
+      std::vector<SchemaField>{
+          SchemaField(1, "count", int32(), /*optional=*/true, /*doc=*/"",
+                      /*initial_default=*/nullptr,
+                      std::make_shared<const Literal>(Literal::String("oops")))},
+      2);
+  auto mismatched = ToJson(*metadata);
+  EXPECT_THAT(mismatched, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(mismatched, HasErrorMessage("but expected"));
 }
 
 TEST(ViewMetadataJsonTest, RejectsAnUnknownPayloadThatOverridesType) {

@@ -71,6 +71,18 @@ using ViewRepresentation = std::variant<SqlViewRepresentation, UnknownViewRepres
 /// \brief The type identifier of the SQL representation.
 inline constexpr std::string_view kSqlRepresentationType = "sql";
 
+/// \brief Check whether a representation type tag is the reserved SQL discriminator.
+///
+/// The comparison is case-insensitive, so "sql", "SQL", and "SqL" must use a SQL
+/// representation. Any other tag is an opaque type: Unicode lookalikes such as
+/// "ſql" (U+017F LATIN SMALL LETTER LONG S) do not case-fold to "sql" and round
+/// trip unchanged. Metadata validation, view update validation, and JSON
+/// serialization all share this single discriminator policy.
+///
+/// \param type The representation type identifier.
+/// \return True when the tag is reserved for SQL representations.
+ICEBERG_EXPORT bool IsSqlRepresentationType(std::string_view type);
+
 /// \brief Get the SQL representation.
 ///
 /// \return the SQL representation, or nullptr when the representation is not

@@ -24,10 +24,19 @@
 
 namespace iceberg::internal {
 
-// Shared by parsing and serialization so existing metadata can round trip even
-// when strict creation checks fail. Require supported format, valid schema
-// structure, unique IDs and non-null entries. References, UUID/location values,
-// non-empty lists and SQL dialect constraints belong to ViewMetadata::Validate().
+// Shared by parsing and by write-path validation so existing metadata can round
+// trip even when strict creation checks fail. Require supported format, valid
+// schema structure, unique IDs and non-null entries. References, UUID/location
+// values, non-empty lists and SQL dialect constraints belong to
+// ViewMetadata::Validate().
 Status ValidateViewMetadataForRead(const ViewMetadata& metadata);
+
+// Field-level checks on top of the read checks: every schema field, including
+// nested fields, must pass SchemaField::Validate so names, types, and defaults
+// survive a JSON round trip. Used by ViewMetadata::Validate() and by
+// serialization to fail fast instead of emitting metadata that cannot be read
+// back. Parsing stays lenient so existing metadata with legacy quirks can round
+// trip.
+Status ValidateViewMetadataForWrite(const ViewMetadata& metadata);
 
 }  // namespace iceberg::internal

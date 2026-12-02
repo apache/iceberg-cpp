@@ -54,6 +54,24 @@ Status ValidateViewSchema(const Schema& schema) {
   return VisitTypeInline(schema, &name_visitor, /*path=*/"", /*short_path=*/"");
 }
 
+Status ValidateViewSchemaFields(const Schema& schema) {
+  // Validate every field, including nested struct fields, so names, types, and
+  // defaults survive a JSON round trip. The read checks above deliberately stay
+  // lenient for existing metadata; these checks run on creation and
+  // serialization, where a bad default would otherwise be silently lost (NaN)
+  // or produce metadata that cannot be read back.
+  std::unordered_map<int32_t, std::reference_wrapper<const SchemaField>> fields;
+  IdToFieldVisitor id_visitor(fields);
+  ICEBERG_RETURN_UNEXPECTED(VisitTypeInline(schema, &id_visitor));
+  for (const auto& [id, field_ref] : fields) {
+    if (auto status = field_ref.get().Validate(); !status.has_value()) {
+      return ValidationFailed("Invalid view schema {}: {}", schema.schema_id(),
+                              status.error().message);
+    }
+  }
+  return {};
+}
+
 }  // namespace
 
 namespace internal {
@@ -88,10 +106,18 @@ Status ValidateViewMetadataForRead(const ViewMetadata& metadata) {
   return {};
 }
 
+Status ValidateViewMetadataForWrite(const ViewMetadata& metadata) {
+  ICEBERG_RETURN_UNEXPECTED(ValidateViewMetadataForRead(metadata));
+  for (const auto& schema : metadata.schemas) {
+    ICEBERG_RETURN_UNEXPECTED(ValidateViewSchemaFields(*schema));
+  }
+  return {};
+}
+
 }  // namespace internal
 
 Status ViewMetadata::Validate() const {
-  ICEBERG_RETURN_UNEXPECTED(internal::ValidateViewMetadataForRead(*this));
+  ICEBERG_RETURN_UNEXPECTED(internal::ValidateViewMetadataForWrite(*this));
   if (auto uuid = Uuid::FromString(view_uuid); !uuid.has_value()) {
     return ValidationFailed("Invalid view UUID '{}': {}", view_uuid,
                             uuid.error().message);
@@ -157,7 +183,7 @@ Status ViewMetadata::Validate() const {
           return ValidationFailed(
               "Unknown view representation fields must not contain 'type'");
         }
-        if (StringUtils::EqualsIgnoreCase(unknown.type, kSqlRepresentationType)) {
+        if (IsSqlRepresentationType(unknown.type)) {
           return ValidationFailed(
               "View version {} must use an SQL representation for type '{}'",
               version->version_id, unknown.type);
