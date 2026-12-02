@@ -881,8 +881,19 @@ Result<CommitTableResponse> RestCatalog::UpdateTableInternal(
           client_->Post(path, json_request, /*headers=*/{}, *error_handler, session),
           "Commit", "commit"));
 
-  ICEBERG_ASSIGN_OR_RAISE(auto json, FromJsonString(response.body()));
-  ICEBERG_ASSIGN_OR_RAISE(auto commit_response, CommitTableResponseFromJson(json));
+  auto commit_response = [&]() -> Result<CommitTableResponse> {
+    ICEBERG_ASSIGN_OR_RAISE(auto json, FromJsonString(response.body()));
+    return CommitTableResponseFromJson(json);
+  }();
+  if (!commit_response) {
+    // The server may already reference staged files. Do not let a decode error
+    // trigger transaction cleanup.
+    auto error =
+        CommitStateUnknown("Cannot decode successful commit response for {}: {}",
+                           identifier.ToString(), commit_response.error().message);
+    ICEBERG_LOG_ERROR("{}", error.error().message);
+    return error;
+  }
   return commit_response;
 }
 
