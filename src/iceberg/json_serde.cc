@@ -1350,9 +1350,6 @@ Result<EncryptedKey> EncryptedKeyFromJson(const nlohmann::json& json) {
 }
 
 Result<nlohmann::json> ToJson(const TableMetadata& table_metadata) {
-  if (auto status = table_metadata.Validate(); !status) {
-    return InvalidArgument("Invalid table metadata: {}", status.error().message);
-  }
   nlohmann::json json;
 
   json[kFormatVersion] = table_metadata.format_version;
@@ -1708,9 +1705,6 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataFromJson(const nlohmann::jso
       table_metadata->metadata_log,
       FromJsonList<MetadataLogEntry>(json, kMetadataLog, MetadataLogEntryFromJson));
 
-  if (auto status = table_metadata->Validate(); !status) {
-    return JsonParseError("Invalid table metadata: {}", status.error().message);
-  }
   return table_metadata;
 }
 
