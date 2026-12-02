@@ -1437,7 +1437,8 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataBuilder::Impl::Build() {
     metadata_.metadata_log.emplace_back(base_->last_updated_ms,
                                         previous_metadata_location_);
   }
-  if (metadata_.metadata_log.size() > max_metadata_log_size) {
+  if (max_metadata_log_size >= 0 &&
+      std::cmp_greater(metadata_.metadata_log.size(), max_metadata_log_size)) {
     metadata_.metadata_log.erase(metadata_.metadata_log.begin(),
                                  metadata_.metadata_log.end() - max_metadata_log_size);
   }
@@ -1674,7 +1675,7 @@ TableMetadataBuilder& TableMetadataBuilder::SetDefaultPartitionSpec(int32_t spec
 
 TableMetadataBuilder& TableMetadataBuilder::AddPartitionSpec(
     std::shared_ptr<PartitionSpec> spec) {
-  ICEBERG_BUILDER_ASSIGN_OR_RETURN(auto spec_id, impl_->AddPartitionSpec(*spec));
+  ICEBERG_BUILDER_RETURN_IF_ERROR(impl_->AddPartitionSpec(*spec));
   return *this;
 }
 
@@ -1703,7 +1704,7 @@ TableMetadataBuilder& TableMetadataBuilder::SetDefaultSortOrder(int32_t order_id
 
 TableMetadataBuilder& TableMetadataBuilder::AddSortOrder(
     std::shared_ptr<SortOrder> order) {
-  ICEBERG_BUILDER_ASSIGN_OR_RETURN(auto order_id, impl_->AddSortOrder(*order));
+  ICEBERG_BUILDER_RETURN_IF_ERROR(impl_->AddSortOrder(*order));
   return *this;
 }
 

@@ -303,7 +303,7 @@ Status ValidateScalarAgainstType(const Scalar& scalar, const Type& type) {
                        "Expected fixed but got {}", ScalarTypeName(scalar));
       const auto& fixed = static_cast<const FixedType&>(type);
       auto value = std::get<std::string_view>(scalar);
-      ICEBERG_PRECHECK(value.size() == fixed.length(),
+      ICEBERG_PRECHECK(std::cmp_equal(value.size(), fixed.length()),
                        "Expected fixed({}) but got byte length {}", fixed.length(),
                        value.size());
       return {};

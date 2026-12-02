@@ -26,6 +26,7 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <arrow/array.h>
@@ -163,7 +164,7 @@ class FieldMetricsCollector {
                      "Expected Arrow struct array for Iceberg struct metrics collection");
     const auto& struct_array = static_cast<const ::arrow::StructArray&>(array);
     ICEBERG_PRECHECK(
-        struct_array.num_fields() == type.fields().size(),
+        std::cmp_equal(struct_array.num_fields(), type.fields().size()),
         "Arrow struct field count does not match Iceberg struct field count");
 
     for (int i = 0; i < struct_array.num_fields(); ++i) {

@@ -51,14 +51,6 @@ int64_t ToPosition(int32_t key, uint32_t pos32) {
   return (int64_t{key} << 32) | int64_t{pos32};
 }
 
-Status ValidatePosition(int64_t pos) {
-  if (pos < 0 || pos > RoaringPositionBitmap::kMaxPosition) {
-    return InvalidArgument("Bitmap supports positions that are >= 0 and <= {}: {}",
-                           RoaringPositionBitmap::kMaxPosition, pos);
-  }
-  return {};
-}
-
 void WriteBitmaps(const std::vector<roaring::Roaring>& bitmaps, uint8_t* buf) {
   WriteLittleEndian(static_cast<int64_t>(bitmaps.size()), buf);
   buf += kBitmapCountSizeBytes;

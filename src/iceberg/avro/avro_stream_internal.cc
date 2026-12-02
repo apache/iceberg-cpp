@@ -29,9 +29,7 @@ namespace iceberg::avro {
 
 AvroInputStream::AvroInputStream(
     std::shared_ptr<arrow::io::RandomAccessFile> input_stream, int64_t buffer_size)
-    : input_stream_(std::move(input_stream)),
-      buffer_size_(buffer_size),
-      buffer_(buffer_size) {}
+    : input_stream_(std::move(input_stream)), buffer_(buffer_size) {}
 
 AvroInputStream::~AvroInputStream() = default;
 
@@ -99,9 +97,7 @@ void AvroInputStream::seek(int64_t position) {
 
 AvroOutputStream::AvroOutputStream(std::shared_ptr<arrow::io::OutputStream> output_stream,
                                    int64_t buffer_size)
-    : output_stream_(std::move(output_stream)),
-      buffer_size_(buffer_size),
-      buffer_(buffer_size) {}
+    : output_stream_(std::move(output_stream)), buffer_(buffer_size) {}
 
 AvroOutputStream::~AvroOutputStream() = default;
 

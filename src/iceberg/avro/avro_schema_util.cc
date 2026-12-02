@@ -20,6 +20,7 @@
 #include <format>
 #include <sstream>
 #include <string_view>
+#include <utility>
 
 #include <arrow/type.h>
 #include <avro/CustomAttributes.hh>
@@ -636,8 +637,9 @@ Status ValidateAvroSchemaEvolution(const Type& expected_type,
       break;
     case TypeId::kFixed:
       if (avro_node->type() == ::avro::AVRO_FIXED &&
-          avro_node->fixedSize() ==
-              internal::checked_cast<const FixedType&>(expected_type).length()) {
+          std::cmp_equal(
+              avro_node->fixedSize(),
+              internal::checked_cast<const FixedType&>(expected_type).length())) {
         return {};
       }
       break;
