@@ -48,25 +48,14 @@ namespace iceberg {
 /// version (1) followed by an Avro binary encoded record with the fields
 /// `encryption_key: bytes`, `aad_prefix: union{null, bytes}` and
 /// `file_length: union{null, long}`.
-struct ICEBERG_EXPORT StandardKeyMetadata : public NativeEncryptionKeyMetadata {
+class ICEBERG_EXPORT StandardKeyMetadata : public NativeEncryptionKeyMetadata {
+ public:
   static constexpr uint8_t kV1 = 1;
 
-  /// \brief The data encryption key (16, 24 or 32 bytes).
-  std::vector<uint8_t> encryption_key;
-  /// \brief The AAD prefix (file ID) used to bind ciphertext to this file.
-  std::optional<std::vector<uint8_t>> aad_prefix;
-  /// \brief The encrypted (stored) file length, required to read AES GCM streams.
-  std::optional<int64_t> file_length;
-
-  StandardKeyMetadata() = default;
-
-  explicit StandardKeyMetadata(
+  static Result<StandardKeyMetadata> Make(
       std::vector<uint8_t> encryption_key,
       std::optional<std::vector<uint8_t>> aad_prefix = std::nullopt,
-      std::optional<int64_t> file_length = std::nullopt)
-      : encryption_key(std::move(encryption_key)),
-        aad_prefix(std::move(aad_prefix)),
-        file_length(file_length) {}
+      std::optional<int64_t> file_length = std::nullopt);
 
   /// \brief Parse serialized key metadata.
   static Result<StandardKeyMetadata> Parse(std::span<const uint8_t> buffer);
@@ -75,26 +64,41 @@ struct ICEBERG_EXPORT StandardKeyMetadata : public NativeEncryptionKeyMetadata {
   std::vector<uint8_t> Serialize() const;
 
   /// \brief Return a copy with the given encrypted file length.
-  StandardKeyMetadata WithFileLength(int64_t length) const;
+  Result<StandardKeyMetadata> WithFileLength(int64_t length) const;
 
   std::vector<uint8_t> buffer() const override { return Serialize(); }
+
   std::shared_ptr<EncryptionKeyMetadata> Copy() const override {
     return std::make_shared<StandardKeyMetadata>(*this);
   }
-  const std::vector<uint8_t>& EncryptionKey() const override { return encryption_key; }
-  const std::optional<std::vector<uint8_t>>& AadPrefix() const override {
-    return aad_prefix;
-  }
-  Result<std::optional<int64_t>> FileLength() const override { return file_length; }
-  Result<std::shared_ptr<NativeEncryptionKeyMetadata>> CopyWithLength(
-      int64_t length) const override {
-    return std::make_shared<StandardKeyMetadata>(WithFileLength(length));
+
+  std::span<const uint8_t> encryption_key() const override { return encryption_key_; }
+
+  std::optional<std::span<const uint8_t>> aad_prefix() const override {
+    if (!aad_prefix_.has_value()) {
+      return std::nullopt;
+    }
+    return std::span<const uint8_t>(*aad_prefix_);
   }
 
+  Result<std::optional<int64_t>> file_length() const override { return file_length_; }
+
+  Result<std::shared_ptr<NativeEncryptionKeyMetadata>> CopyWithLength(
+      int64_t length) const override;
+
   friend bool operator==(const StandardKeyMetadata& lhs, const StandardKeyMetadata& rhs) {
-    return lhs.encryption_key == rhs.encryption_key && lhs.aad_prefix == rhs.aad_prefix &&
-           lhs.file_length == rhs.file_length;
+    return lhs.encryption_key_ == rhs.encryption_key_ &&
+           lhs.aad_prefix_ == rhs.aad_prefix_ && lhs.file_length_ == rhs.file_length_;
   }
+
+ private:
+  StandardKeyMetadata(std::vector<uint8_t> encryption_key,
+                      std::optional<std::vector<uint8_t>> aad_prefix,
+                      std::optional<int64_t> file_length);
+
+  std::vector<uint8_t> encryption_key_;
+  std::optional<std::vector<uint8_t>> aad_prefix_;
+  std::optional<int64_t> file_length_;
 };
 
 }  // namespace iceberg

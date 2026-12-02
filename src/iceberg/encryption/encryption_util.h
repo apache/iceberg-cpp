@@ -28,16 +28,26 @@
 #include <string_view>
 #include <vector>
 
-#include "iceberg/encryption/encryption_manager.h"
+#include "iceberg/encryption/type_fwd.h"
 #include "iceberg/iceberg_bundle_export.h"
 #include "iceberg/result.h"
+#include "iceberg/type_fwd.h"
 
 namespace iceberg {
 
-/// \brief Standard-specific operations reached through a generic EncryptionManager.
+/// \brief Manager construction and standard-specific operations.
 class ICEBERG_BUNDLE_EXPORT EncryptionUtil {
  public:
-  /// \brief Decrypt manifest list key metadata, as stored in a snapshot's `key-id`.
+  /// \brief Select plaintext for an unencrypted table, or the registered factory when
+  /// the table has an encryption key ID.
+  ///
+  /// Requires a KMS client even for unencrypted tables. The table key ID must come
+  /// from a trusted source, such as the catalog.
+  static Result<std::shared_ptr<EncryptionManager>> MakeEncryptionManager(
+      const std::vector<EncryptedKey>& keys, const TableProperties& table_properties,
+      std::shared_ptr<KeyManagementClient> kms_client);
+
+  /// \brief Decrypt the manifest list key metadata referenced by a snapshot's `key-id`.
   ///
   /// Fails with NotSupported if manager is not backed by StandardEncryptionManager.
   static Result<std::vector<uint8_t>> DecryptManifestListKeyMetadata(

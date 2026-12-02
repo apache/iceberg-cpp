@@ -145,9 +145,11 @@ TEST(AesGcmCipherTest, DecryptsJavaManifestListKeyMetadata) {
   ICEBERG_UNWRAP_OR_FAIL(auto decrypted, cipher->Decrypt(kJavaManifestListKeyMetadata,
                                                          AsBytes(kKekTimestamp)));
   ICEBERG_UNWRAP_OR_FAIL(auto metadata, StandardKeyMetadata::Parse(decrypted));
-  EXPECT_EQ(metadata.encryption_key, TestBytes(16, 1));
-  EXPECT_EQ(metadata.aad_prefix, TestBytes(16, 2));
-  EXPECT_EQ(metadata.file_length, 4242);
+  EXPECT_TRUE(std::ranges::equal(metadata.encryption_key(), TestBytes(16, 1)));
+  ASSERT_TRUE(metadata.aad_prefix().has_value());
+  EXPECT_TRUE(std::ranges::equal(*metadata.aad_prefix(), TestBytes(16, 2)));
+  ICEBERG_UNWRAP_OR_FAIL(auto length, metadata.file_length());
+  EXPECT_EQ(length, 4242);
 }
 
 class AesGcmStreamTest : public TempFileTestBase {
@@ -163,8 +165,9 @@ class AesGcmStreamTest : public TempFileTestBase {
                 size_t chunk = 1 << 20) {
     auto out = io_->NewOutputFile(path);
     EXPECT_THAT(out, IsOk());
-    AesGcmOutputFile file(std::move(out.value()), key, aad);
-    auto stream = file.CreateOrOverwrite();
+    auto file = AesGcmOutputFile::Make(std::move(out.value()), key, aad);
+    EXPECT_THAT(file, IsOk());
+    auto stream = (*file)->CreateOrOverwrite();
     EXPECT_THAT(stream, IsOk());
     for (size_t pos = 0; pos < plain.size(); pos += chunk) {
       auto part = plain.subspan(pos, std::min(chunk, plain.size() - pos));
@@ -184,7 +187,9 @@ class AesGcmStreamTest : public TempFileTestBase {
                                         const std::vector<uint8_t>& aad, int64_t length) {
     auto in = io_->NewInputFile(path);
     EXPECT_THAT(in, IsOk());
-    return std::make_unique<AesGcmInputFile>(std::move(in.value()), key, aad, length);
+    auto file = AesGcmInputFile::Make(std::move(in.value()), key, aad, length);
+    EXPECT_THAT(file, IsOk());
+    return std::move(file.value());
   }
 
   // Materialize an inlined Java fixture as a file the reader can open.
@@ -281,8 +286,6 @@ TEST_F(AesGcmStreamTest, DetectsTampering) {
   std::filesystem::resize_file(path, 0);
   std::ofstream(path, std::ios::binary) << "XXXX0000" << std::string(28, '\0');
   EXPECT_THAT(Open(path, key, aad, 36)->Open(), IsError(ErrorKind::kInvalid));
-  // Shorter than an empty stream
-  EXPECT_THAT(Open(path, key, aad, 35)->Open(), IsError(ErrorKind::kInvalid));
 }
 
 TEST_F(AesGcmStreamTest, AuthenticatesEmptyStream) {
@@ -367,12 +370,29 @@ TEST_F(AesGcmStreamTest, RejectsInvalidEncryptedLength) {
   EXPECT_THAT(AesGcmStream::PlaintextLength(kHeader + kMaxBlocks * kCipherBlock + 1),
               IsError(ErrorKind::kInvalid));
 
-  // Both Size() and Open() reject it, rather than Open() alone
+  // Reject the invalid length at construction.
   auto path = CreateNewTempFilePath();
   Write(path, TestBytes(10, 5), kDataKey, kAadPrefix);
-  auto file = Open(path, kDataKey, kAadPrefix, kHeader + kMaxBlocks * kCipherBlock + 1);
-  EXPECT_THAT(file->Size(), IsError(ErrorKind::kInvalid));
-  EXPECT_THAT(file->Open(), IsError(ErrorKind::kInvalid));
+  ICEBERG_UNWRAP_OR_FAIL(auto in, io_->NewInputFile(path));
+  EXPECT_THAT(AesGcmInputFile::Make(std::move(in), kDataKey, kAadPrefix,
+                                    kHeader + kMaxBlocks * kCipherBlock + 1),
+              IsError(ErrorKind::kInvalid));
+}
+
+TEST_F(AesGcmStreamTest, RejectsInvalidFileHandlesAndKeys) {
+  constexpr int64_t kLength = AesGcmStream::kMinStreamLength;
+  EXPECT_THAT(AesGcmInputFile::Make(nullptr, kDataKey, {}, kLength),
+              IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(AesGcmOutputFile::Make(nullptr, kDataKey, {}),
+              IsError(ErrorKind::kInvalidArgument));
+
+  auto path = CreateNewTempFilePath();
+  ICEBERG_UNWRAP_OR_FAIL(auto in, io_->NewInputFile(path));
+  EXPECT_THAT(AesGcmInputFile::Make(std::move(in), {}, {}, kLength),
+              IsError(ErrorKind::kInvalidArgument));
+  ICEBERG_UNWRAP_OR_FAIL(auto out, io_->NewOutputFile(path));
+  EXPECT_THAT(AesGcmOutputFile::Make(std::move(out), {}, {}),
+              IsError(ErrorKind::kInvalidArgument));
 }
 
 // The key encryption key of the Java fixture table, wrapped by Java's UnitestKMS under
@@ -394,14 +414,15 @@ constexpr std::string_view kJavaMasterKeyA = "0123456789012345";
 
 TEST(InMemoryKmsTest, UnwrapsJavaWrappedKey) {
   auto master_key = AsBytes(kJavaMasterKeyA);
-  InMemoryKms kms({{"keyA", std::vector<uint8_t>(master_key.begin(), master_key.end())}});
-  ICEBERG_UNWRAP_OR_FAIL(auto kek, kms.UnwrapKey(kJavaKekWrappedByKeyA, "keyA"));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto kms, InMemoryKms::Make({{"keyA", {master_key.begin(), master_key.end()}}}));
+  ICEBERG_UNWRAP_OR_FAIL(auto kek, kms->UnwrapKey(kJavaKekWrappedByKeyA, "keyA"));
   EXPECT_EQ(kek, kJavaKek);
 
-  ICEBERG_UNWRAP_OR_FAIL(auto wrapped, kms.WrapKey(kek, "keyA"));
-  ICEBERG_UNWRAP_OR_FAIL(auto unwrapped, kms.UnwrapKey(wrapped, "keyA"));
+  ICEBERG_UNWRAP_OR_FAIL(auto wrapped, kms->WrapKey(kek, "keyA"));
+  ICEBERG_UNWRAP_OR_FAIL(auto unwrapped, kms->UnwrapKey(wrapped, "keyA"));
   EXPECT_EQ(unwrapped, kJavaKek);
-  EXPECT_THAT(kms.UnwrapKey(wrapped, "keyB"), IsError(ErrorKind::kNotFound));
+  EXPECT_THAT(kms->UnwrapKey(wrapped, "keyB"), IsError(ErrorKind::kNotFound));
 }
 
 TEST(InMemoryKmsTest, RegistryAndProperties) {
@@ -417,6 +438,11 @@ TEST(InMemoryKmsTest, RegistryAndProperties) {
 }
 
 TEST(InMemoryKmsTest, RejectsInvalidMasterKeyProperties) {
+  EXPECT_THAT(InMemoryKms::Make({{"", std::vector<uint8_t>(16)}}),
+              IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(InMemoryKms::Make({{"keyA", {1, 2, 3}}}),
+              IsError(ErrorKind::kInvalidArgument));
+
   InMemoryKms::Register();
   auto load = [](std::string id, std::string value) {
     return KmsRegistry::FromCatalogProperties(

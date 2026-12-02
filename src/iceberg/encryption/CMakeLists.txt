@@ -23,7 +23,8 @@ iceberg_install_all_headers(iceberg/encryption
                             encryption_key_metadata.h
                             encryption_manager.h
                             key_management_client.h
-                            standard_key_metadata.h)
+                            standard_key_metadata.h
+                            type_fwd.h)
 if(ICEBERG_BUILD_BUNDLE)
   iceberg_install_all_headers(iceberg/encryption
                               PATTERN

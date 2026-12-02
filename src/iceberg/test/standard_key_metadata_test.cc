@@ -19,6 +19,7 @@
 
 #include "iceberg/encryption/standard_key_metadata.h"
 
+#include <algorithm>
 #include <limits>
 #include <vector>
 
@@ -60,47 +61,75 @@ TEST(StandardKeyMetadataTest, ParseJavaVectors) {
 
   const auto& with_length = kJavaKeyMetadataWithLength;
   ICEBERG_UNWRAP_OR_FAIL(auto parsed, StandardKeyMetadata::Parse(with_length));
-  EXPECT_EQ(parsed.encryption_key, key);
-  EXPECT_EQ(parsed.aad_prefix, aad_prefix);
-  EXPECT_EQ(parsed.file_length, 1234567);
+  EXPECT_TRUE(std::ranges::equal(parsed.encryption_key(), key));
+  ASSERT_TRUE(parsed.aad_prefix().has_value());
+  EXPECT_TRUE(std::ranges::equal(*parsed.aad_prefix(), aad_prefix));
+  ICEBERG_UNWRAP_OR_FAIL(auto length, parsed.file_length());
+  EXPECT_EQ(length, 1234567);
   // Serialization is byte-for-byte identical to Java
   EXPECT_EQ(parsed.Serialize(), with_length);
 
   const auto& without_length = kJavaKeyMetadata;
   ICEBERG_UNWRAP_OR_FAIL(auto parsed2, StandardKeyMetadata::Parse(without_length));
-  EXPECT_EQ(parsed2.encryption_key, key);
-  EXPECT_FALSE(parsed2.file_length.has_value());
+  EXPECT_TRUE(std::ranges::equal(parsed2.encryption_key(), key));
+  ICEBERG_UNWRAP_OR_FAIL(auto missing_length, parsed2.file_length());
+  EXPECT_FALSE(missing_length.has_value());
   EXPECT_EQ(parsed2.Serialize(), without_length);
-  EXPECT_EQ(parsed2.WithFileLength(1234567).Serialize(), with_length);
+  ICEBERG_UNWRAP_OR_FAIL(auto resized, parsed2.WithFileLength(1234567));
+  EXPECT_EQ(resized.Serialize(), with_length);
 }
 
 TEST(StandardKeyMetadataTest, RoundTrip) {
-  StandardKeyMetadata metadata(TestBytes(32, 7));
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata, StandardKeyMetadata::Make(TestBytes(32, 7)));
   ICEBERG_UNWRAP_OR_FAIL(auto parsed, StandardKeyMetadata::Parse(metadata.Serialize()));
   EXPECT_EQ(parsed, metadata);
 
-  // Zig-zag varint boundaries, including negative values and ten-byte encodings
-  for (int64_t length :
-       {int64_t{0}, int64_t{63}, int64_t{64}, int64_t{1} << 40, int64_t{-1},
-        std::numeric_limits<int64_t>::min(), std::numeric_limits<int64_t>::max()}) {
-    auto with_length = metadata.WithFileLength(length);
+  // Zig-zag varint boundaries, including a ten-byte encoding.
+  for (int64_t length : {int64_t{0}, int64_t{63}, int64_t{64}, int64_t{1} << 40,
+                         std::numeric_limits<int64_t>::max()}) {
+    ICEBERG_UNWRAP_OR_FAIL(auto with_length, metadata.WithFileLength(length));
     ICEBERG_UNWRAP_OR_FAIL(auto round_trip,
                            StandardKeyMetadata::Parse(with_length.Serialize()));
     EXPECT_EQ(round_trip, with_length);
   }
 
+  // Avro accepts signed lengths. Preserve their encoding when reading existing metadata.
+  auto serialized = metadata.Serialize();
+  serialized.back() = 2;    // file_length's long branch.
+  serialized.push_back(1);  // -1
+  ICEBERG_UNWRAP_OR_FAIL(auto negative, StandardKeyMetadata::Parse(serialized));
+  ICEBERG_UNWRAP_OR_FAIL(auto negative_length, negative.file_length());
+  EXPECT_EQ(negative_length, -1);
+  EXPECT_EQ(negative.Serialize(), serialized);
+
+  serialized.pop_back();
+  serialized.insert(serialized.end(), 9, 0xff);
+  serialized.push_back(1);  // INT64_MIN
+  ICEBERG_UNWRAP_OR_FAIL(auto minimum, StandardKeyMetadata::Parse(serialized));
+  ICEBERG_UNWRAP_OR_FAIL(auto minimum_length, minimum.file_length());
+  EXPECT_EQ(minimum_length, std::numeric_limits<int64_t>::min());
+  EXPECT_EQ(minimum.Serialize(), serialized);
+
   // A present but empty AAD prefix is distinct from an absent one
-  StandardKeyMetadata empty_aad(TestBytes(16, 7), std::vector<uint8_t>{});
+  ICEBERG_UNWRAP_OR_FAIL(auto empty_aad, StandardKeyMetadata::Make(
+                                             TestBytes(16, 7), std::vector<uint8_t>{}));
   ICEBERG_UNWRAP_OR_FAIL(auto parsed_empty,
                          StandardKeyMetadata::Parse(empty_aad.Serialize()));
-  ASSERT_TRUE(parsed_empty.aad_prefix.has_value());
-  EXPECT_TRUE(parsed_empty.aad_prefix->empty());
+  ASSERT_TRUE(parsed_empty.aad_prefix().has_value());
+  EXPECT_TRUE(parsed_empty.aad_prefix()->empty());
   ICEBERG_UNWRAP_OR_FAIL(auto parsed_null,
                          StandardKeyMetadata::Parse(metadata.Serialize()));
-  EXPECT_FALSE(parsed_null.aad_prefix.has_value());
+  EXPECT_FALSE(parsed_null.aad_prefix().has_value());
 }
 
 TEST(StandardKeyMetadataTest, InvalidInput) {
+  EXPECT_THAT(StandardKeyMetadata::Make(TestBytes(15, 7)),
+              IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(StandardKeyMetadata::Make(TestBytes(16, 7), std::nullopt, -1),
+              IsError(ErrorKind::kInvalidArgument));
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata, StandardKeyMetadata::Make(TestBytes(16, 7)));
+  EXPECT_THAT(metadata.CopyWithLength(-1), IsError(ErrorKind::kInvalidArgument));
+
   EXPECT_THAT(StandardKeyMetadata::Parse(std::vector<uint8_t>{}),
               IsError(ErrorKind::kInvalid));
   // Unknown schema version

@@ -20,7 +20,12 @@
 #include "iceberg/encryption/encryption_manager.h"
 
 #include <mutex>
+#include <utility>
 
+#include "iceberg/encryption/encrypted_file.h"
+#include "iceberg/encryption/encrypted_files.h"
+#include "iceberg/encryption/encryption_manager_internal.h"
+#include "iceberg/logging/log_macros.h"
 #include "iceberg/util/macros.h"
 
 namespace iceberg {
@@ -49,13 +54,21 @@ Result<std::vector<std::unique_ptr<EncryptedOutputFile>>> EncryptionManager::Enc
 
 Result<std::unique_ptr<InputFile>> PlaintextEncryptionManager::Decrypt(
     std::unique_ptr<EncryptedInputFile> encrypted) {
-  return encrypted->ReleaseInputFile();
+  ICEBERG_PRECHECK(encrypted != nullptr, "Encrypted input file cannot be null");
+  if (encrypted->key_metadata().has_value()) {
+    ICEBERG_LOG_WARN(
+        "File encryption key metadata is present, but no encryption has been "
+        "configured.");
+  }
+  auto input = std::move(*encrypted).DetachInputFile();
+  ICEBERG_PRECHECK(input != nullptr, "Encrypted input file has no underlying file");
+  return input;
 }
 
 Result<std::unique_ptr<EncryptedOutputFile>> PlaintextEncryptionManager::Encrypt(
     std::unique_ptr<OutputFile> plain) {
-  return std::make_unique<BaseEncryptedOutputFile>(std::move(plain),
-                                                   BaseEncryptionKeyMetadata::Empty());
+  return EncryptedFiles::EncryptedOutput(std::move(plain),
+                                         BaseEncryptionKeyMetadata::Empty());
 }
 
 namespace {
@@ -75,19 +88,21 @@ RegistryState& State() {
 void EncryptionManagerRegistry::Register(Factory factory) {
   auto& state = State();
   std::lock_guard lock(state.mutex);
-  state.factory = std::move(factory);
+  state.factory.swap(factory);
+}
+
+void internal::RegisterDefaultEncryptionManagerFactory(
+    EncryptionManagerRegistry::Factory factory) {
+  auto& state = State();
+  std::lock_guard lock(state.mutex);
+  if (!state.factory) {
+    state.factory.swap(factory);
+  }
 }
 
 Result<std::shared_ptr<EncryptionManager>> EncryptionManagerRegistry::Make(
-    Options options) {
-  ICEBERG_PRECHECK(!options.table_key_id.empty(), "Invalid encryption key ID: empty");
-  ICEBERG_PRECHECK(options.data_key_length == 16 || options.data_key_length == 24 ||
-                       options.data_key_length == 32,
-                   "Invalid data key length: {} (must be 16, 24, or 32)",
-                   options.data_key_length);
-  ICEBERG_PRECHECK(options.kms != nullptr,
-                   "Cannot create an encryption manager without a KMS client; set the "
-                   "encryption.kms-type or encryption.kms-impl catalog property");
+    const std::vector<EncryptedKey>& keys, const TableProperties& table_properties,
+    std::shared_ptr<KeyManagementClient> kms_client) {
   Factory factory;
   {
     auto& state = State();
@@ -96,10 +111,14 @@ Result<std::shared_ptr<EncryptionManager>> EncryptionManagerRegistry::Make(
   }
   if (!factory) {
     return NotSupported(
-        "Table encryption is not available: link iceberg_bundle built with "
-        "ICEBERG_ENCRYPTION=ON and call iceberg::encryption::RegisterAll()");
+        "No encryption manager factory registered. For standard encryption, link "
+        "iceberg_bundle built with ICEBERG_ENCRYPTION=ON and call "
+        "iceberg::encryption::RegisterAll()");
   }
-  return factory(std::move(options));
+  ICEBERG_ASSIGN_OR_RAISE(auto manager,
+                          factory(keys, table_properties, std::move(kms_client)));
+  ICEBERG_PRECHECK(manager != nullptr, "Encryption manager factory returned null");
+  return manager;
 }
 
 }  // namespace iceberg

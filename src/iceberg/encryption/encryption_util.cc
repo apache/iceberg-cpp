@@ -19,9 +19,28 @@
 
 #include "iceberg/encryption/encryption_util.h"
 
+#include <utility>
+
+#include "iceberg/encryption/encryption_manager.h"
 #include "iceberg/encryption/standard_encryption_manager.h"
+#include "iceberg/table_properties.h"
+#include "iceberg/util/macros.h"
 
 namespace iceberg {
+
+Result<std::shared_ptr<EncryptionManager>> EncryptionUtil::MakeEncryptionManager(
+    const std::vector<EncryptedKey>& keys, const TableProperties& table_properties,
+    std::shared_ptr<KeyManagementClient> kms_client) {
+  ICEBERG_PRECHECK(kms_client != nullptr, "Invalid KMS client: null");
+  const auto& properties = table_properties.configs();
+  auto key_id = properties.find(TableProperties::kEncryptionTableKey.key());
+  if (key_id == properties.end()) {
+    static const auto plaintext = std::make_shared<PlaintextEncryptionManager>();
+    return plaintext;
+  }
+  ICEBERG_PRECHECK(!key_id->second.empty(), "Invalid encryption key ID: empty");
+  return EncryptionManagerRegistry::Make(keys, table_properties, std::move(kms_client));
+}
 
 Result<std::vector<uint8_t>> EncryptionUtil::DecryptManifestListKeyMetadata(
     const std::shared_ptr<EncryptionManager>& manager,

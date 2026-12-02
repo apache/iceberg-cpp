@@ -56,6 +56,7 @@
 #include "iceberg/encryption/encryption_manager.h"
 #include "iceberg/encryption/key_management_client.h"
 #include "iceberg/encryption/standard_key_metadata.h"
+#include "iceberg/encryption/type_fwd.h"
 #include "iceberg/exception.h"
 #include "iceberg/expression/aggregate.h"
 #include "iceberg/expression/binder.h"

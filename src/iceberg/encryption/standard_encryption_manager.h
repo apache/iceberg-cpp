@@ -29,8 +29,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include "iceberg/encryption/encrypted_key.h"
 #include "iceberg/encryption/encryption_manager.h"
-#include "iceberg/encryption/standard_key_metadata.h"
+#include "iceberg/encryption/type_fwd.h"
 #include "iceberg/iceberg_bundle_export.h"
 
 namespace iceberg {
@@ -55,7 +56,7 @@ struct ICEBERG_BUNDLE_EXPORT FileEncryptionKeys {
 /// - manifest key metadata: in the manifest list `key_metadata` field;
 /// - data and delete file key metadata: in the manifest `key_metadata` field.
 ///
-/// Unwrapped KEKs are cached for one hour. Thread-safe.
+/// The thread-safe manager reuses an unwrapped KEK for up to one hour.
 class ICEBERG_BUNDLE_EXPORT StandardEncryptionManager : public EncryptionManager {
  public:
   static constexpr std::string_view kKeyTimestamp = "KEY_TIMESTAMP";
@@ -64,81 +65,63 @@ class ICEBERG_BUNDLE_EXPORT StandardEncryptionManager : public EncryptionManager
   static constexpr std::chrono::milliseconds kUnwrappedKekCacheExpiry{3600LL * 1000};
 
   static Result<std::shared_ptr<StandardEncryptionManager>> Make(
-      EncryptionManagerRegistry::Options options);
+      std::vector<EncryptedKey> keys, std::string table_key_id, int32_t data_key_length,
+      std::shared_ptr<KeyManagementClient> kms_client);
 
-  // EncryptionManager. The batch overloads are re-exposed because overriding the
-  // single-file ones would otherwise hide them from callers of the concrete type.
   using EncryptionManager::Decrypt;
   using EncryptionManager::Encrypt;
 
-  /// \brief Decrypt a file.
+  /// \brief Return a NativeEncryptionInputFile, preserving an existing native wrapper.
   ///
-  /// If the argument is already a NativeEncryptionInputFile it is returned unchanged.
-  /// Otherwise the result is a NativeEncryptionInputFile (callers can dynamic_cast to it
-  /// to reach the native path) whose key metadata is parsed here but whose AGS1 stream
-  /// reader is only built when the file is opened or sized; only that stream path needs
-  /// the key metadata to carry the encrypted file length.
+  /// AGS1 Size() and Open() require the encrypted file length in the key metadata.
   Result<std::unique_ptr<InputFile>> Decrypt(
       std::unique_ptr<EncryptedInputFile> encrypted) override;
 
-  /// \brief Wrap a plain output file for encryption.
+  /// \brief Return a NativeEncryptionOutputFile for native encryption or AGS1 streaming.
   ///
-  /// The result is a NativeEncryptionOutputFile (callers can dynamic_cast to it to reach
-  /// the native path): plain_output_file() is the plain file for native writers, and
-  /// encrypting_output_file() writes an AGS1 stream with the same key and AAD prefix.
-  /// Neither is thread-safe.
+  /// Both paths use the same key and AAD prefix. The wrapper is not thread-safe.
   Result<std::unique_ptr<EncryptedOutputFile>> Encrypt(
       std::unique_ptr<OutputFile> plain) override;
 
-  Result<StandardKeyMetadata> NewKeyMetadata();
-  Result<std::unique_ptr<InputFile>> NewDecryptingInputFile(
-      std::unique_ptr<InputFile> encrypted, std::span<const uint8_t> key_metadata);
-  Result<std::unique_ptr<OutputFile>> NewEncryptingOutputFile(
-      std::unique_ptr<OutputFile> plain, const StandardKeyMetadata& key_metadata);
   Result<std::vector<uint8_t>> DecryptManifestListKeyMetadata(
       std::string_view manifest_list_key_id);
-  Result<FileEncryptionKeys> RegisterManifestListKeyMetadata(
-      const StandardKeyMetadata& key_metadata);
+
+  Result<FileEncryptionKeys> RegisterKeyMetadata(
+      const NativeEncryptionKeyMetadata& key_metadata);
 
   /// \brief All keys: those from table metadata and those created by this manager.
   std::vector<EncryptedKey> encryption_keys() const;
 
-  const std::string& table_key_id() const { return table_key_id_; }
-
-  /// \brief Shift the clock, for tests of KEK rotation and cache expiry.
-  void SetTestTimeShift(std::chrono::milliseconds shift);
-
  private:
+  friend struct StandardEncryptionManagerTestAccess;
+
   struct CachedKek {
     std::vector<uint8_t> key;
-    int64_t unwrapped_at_ms;
+    std::chrono::steady_clock::time_point cached_at = std::chrono::steady_clock::now();
   };
 
-  explicit StandardEncryptionManager(EncryptionManagerRegistry::Options options);
+  StandardEncryptionManager(std::vector<EncryptedKey> keys, std::string table_key_id,
+                            int32_t data_key_length,
+                            std::shared_ptr<KeyManagementClient> kms_client);
+
+  Result<StandardKeyMetadata> NewKeyMetadata();
 
   // The following require mutex_ to be held.
   Result<std::vector<uint8_t>> UnwrapKek(const std::string& kek_id);
-  Result<std::string> CurrentKekId();
+  Result<std::string> KeyEncryptionKeyId();
   void AddKey(EncryptedKey key);
 
-  int64_t NowMs() const;
+  int64_t CurrentTimeMillis() const;
 
   const std::string table_key_id_;
   const int32_t data_key_length_;
-  const std::shared_ptr<KeyManagementClient> kms_;
+  const std::shared_ptr<KeyManagementClient> kms_client_;
 
   mutable std::mutex mutex_;
-  std::chrono::milliseconds time_shift_{0};
-  std::vector<std::string> key_order_;
-  std::unordered_map<std::string, EncryptedKey> keys_;
-  std::unordered_map<std::string, CachedKek> unwrapped_keks_;
+  std::chrono::milliseconds test_time_shift_{0};
+  std::vector<std::string> encryption_key_order_;
+  std::unordered_map<std::string, EncryptedKey> encryption_keys_;
+  std::unordered_map<std::string, CachedKek> unwrapped_key_cache_;
 };
-
-namespace encryption {
-
-/// \brief Register StandardEncryptionManager in EncryptionManagerRegistry.
-ICEBERG_BUNDLE_EXPORT void RegisterStandardEncryptionManager();
-
-}  // namespace encryption
 
 }  // namespace iceberg

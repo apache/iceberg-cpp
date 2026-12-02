@@ -19,11 +19,11 @@
 
 #include "iceberg/encryption/encryption_register.h"
 
-#if ICEBERG_ENCRYPTION_ENABLED
-#  include "iceberg/encryption/standard_encryption_manager.h"
-#endif
-
 namespace iceberg::encryption {
+
+#if ICEBERG_ENCRYPTION_ENABLED
+void RegisterStandardEncryptionManager();
+#endif
 
 void RegisterAll() {
 #if ICEBERG_ENCRYPTION_ENABLED

@@ -24,9 +24,9 @@
 /// EncryptedInputFile / EncryptedOutputFile.
 
 #include <memory>
-#include <utility>
 
 #include "iceberg/encryption/encryption_key_metadata.h"
+#include "iceberg/encryption/type_fwd.h"
 #include "iceberg/file_io.h"
 #include "iceberg/iceberg_export.h"
 
@@ -37,38 +37,30 @@ class ICEBERG_EXPORT EncryptedInputFile {
  public:
   virtual ~EncryptedInputFile() = default;
 
-  /// \brief Give up the still-encrypted raw input file.
-  virtual std::unique_ptr<InputFile> ReleaseInputFile() = 0;
+  /// \brief Take ownership of a native wrapper, or leave encrypted intact and return
+  /// null.
+  static std::unique_ptr<NativeEncryptionInputFile> AsNative(
+      std::unique_ptr<EncryptedInputFile>& encrypted);
+
+  /// \brief Transfer ownership of the still-encrypted raw input file.
+  ///
+  /// Returns nullptr if the wrapper has no file. Use the returned handle for file access
+  /// after detaching.
+  virtual std::unique_ptr<InputFile> DetachInputFile() && = 0;
 
   /// \brief The key metadata needed to decrypt this file.
   virtual const EncryptionKeyMetadata& key_metadata() const = 0;
-};
-
-/// \brief EncryptedInputFile backed by a plain InputFile and opaque key metadata.
-class ICEBERG_EXPORT BaseEncryptedInputFile : public EncryptedInputFile {
- public:
-  BaseEncryptedInputFile(std::unique_ptr<InputFile> encrypted_file,
-                         std::shared_ptr<EncryptionKeyMetadata> key_metadata)
-      : encrypted_file_(std::move(encrypted_file)),
-        key_metadata_(std::move(key_metadata)) {}
-
-  std::unique_ptr<InputFile> ReleaseInputFile() override {
-    return std::move(encrypted_file_);
-  }
-
-  const EncryptionKeyMetadata& key_metadata() const override { return *key_metadata_; }
 
  private:
-  std::unique_ptr<InputFile> encrypted_file_;
-  std::shared_ptr<EncryptionKeyMetadata> key_metadata_;
+  virtual NativeEncryptionInputFile* native_input_file() noexcept { return nullptr; }
 };
 
 /// \brief An encrypted input file that supports both read paths of Java's
 /// NativeEncryptionInputFile.
 ///
 /// - Native path, for formats such as Parquet that perform their own modular decryption:
-///   ReleaseInputFile() gives the still-encrypted raw file and key_metadata() gives the
-///   key parameters (and AAD prefix) the native reader needs.
+///   key_metadata() gives the key parameters (and AAD prefix) the native reader needs.
+///   DetachInputFile() then transfers the still-encrypted raw file.
 /// - Stream path: the InputFile methods read the file as an AES GCM stream (AGS1),
 ///   decrypting it, and require the encrypted file length in the key metadata.
 ///
@@ -78,6 +70,9 @@ class ICEBERG_EXPORT NativeEncryptionInputFile : public EncryptedInputFile,
                                                  public InputFile {
  public:
   const NativeEncryptionKeyMetadata& key_metadata() const override = 0;
+
+ private:
+  NativeEncryptionInputFile* native_input_file() noexcept final { return this; }
 };
 
 /// \brief An encrypting output file together with the key metadata that was used (or
@@ -86,29 +81,11 @@ class ICEBERG_EXPORT EncryptedOutputFile {
  public:
   virtual ~EncryptedOutputFile() = default;
 
-  /// \brief The output file that writers should use.
-  ///
-  /// Unlike EncryptedInputFile::ReleaseInputFile, this is a non-consuming accessor:
-  /// implementations may need to keep ownership to finalize encryption on Close.
+  /// \brief Borrow the encrypting output file from this wrapper.
   virtual OutputFile& encrypting_output_file() const = 0;
 
   /// \brief The key metadata that was used to encrypt this file.
   virtual const EncryptionKeyMetadata& key_metadata() const = 0;
-};
-
-/// \brief EncryptedOutputFile backed by a plain OutputFile and opaque key metadata.
-class ICEBERG_EXPORT BaseEncryptedOutputFile : public EncryptedOutputFile {
- public:
-  BaseEncryptedOutputFile(std::unique_ptr<OutputFile> output_file,
-                          std::shared_ptr<EncryptionKeyMetadata> key_metadata)
-      : output_file_(std::move(output_file)), key_metadata_(std::move(key_metadata)) {}
-
-  OutputFile& encrypting_output_file() const override { return *output_file_; }
-  const EncryptionKeyMetadata& key_metadata() const override { return *key_metadata_; }
-
- private:
-  std::unique_ptr<OutputFile> output_file_;
-  std::shared_ptr<EncryptionKeyMetadata> key_metadata_;
 };
 
 /// \brief An encrypting output file that supports both write paths of Java's
@@ -131,9 +108,11 @@ class ICEBERG_EXPORT NativeEncryptionOutputFile : public EncryptedOutputFile,
   std::string_view location() const override {
     return encrypting_output_file().location();
   }
+
   Result<std::unique_ptr<PositionOutputStream>> Create() override {
     return encrypting_output_file().Create();
   }
+
   Result<std::unique_ptr<PositionOutputStream>> CreateOrOverwrite() override {
     return encrypting_output_file().CreateOrOverwrite();
   }

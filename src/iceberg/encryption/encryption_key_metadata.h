@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -41,10 +42,7 @@ class ICEBERG_EXPORT EncryptionKeyMetadata {
  public:
   virtual ~EncryptionKeyMetadata() = default;
 
-  /// \brief The serialized form of this key metadata.
-  ///
-  /// Implementations must not cache this value if their fields can change after
-  /// construction; it is recomputed on every call where that matters.
+  /// \brief Return an owning copy of the current serialized key metadata.
   virtual std::vector<uint8_t> buffer() const = 0;
 
   /// \brief Whether key metadata is present.
@@ -93,19 +91,20 @@ class ICEBERG_EXPORT BaseEncryptionKeyMetadata : public EncryptionKeyMetadata {
 /// Exposes the data encryption key and AAD prefix directly, for formats (such as
 /// Parquet) that perform their own native encryption rather than using the AGS1 stream
 /// format.
+/// Key and AAD views borrow storage from this object.
 class ICEBERG_EXPORT NativeEncryptionKeyMetadata : public EncryptionKeyMetadata {
  public:
   /// \brief The data encryption key.
-  virtual const std::vector<uint8_t>& EncryptionKey() const = 0;
+  virtual std::span<const uint8_t> encryption_key() const = 0;
 
   /// \brief The AAD prefix (file ID) used to bind ciphertext to this file, if any.
-  virtual const std::optional<std::vector<uint8_t>>& AadPrefix() const = 0;
+  virtual std::optional<std::span<const uint8_t>> aad_prefix() const = 0;
 
   /// \brief The encrypted (stored) file length, or nullopt if not yet known.
   ///
   /// Returns NotSupported unless the implementation tracks a file length.
-  virtual Result<std::optional<int64_t>> FileLength() const {
-    return NotSupported("FileLength is not implemented by this key metadata");
+  virtual Result<std::optional<int64_t>> file_length() const {
+    return NotSupported("file_length is not implemented by this key metadata");
   }
 
   /// \brief A copy of this key metadata, with the same key and AAD prefix, that records

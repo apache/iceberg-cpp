@@ -23,6 +23,7 @@
 /// KMS client with master keys held in memory, for tests and local development.
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -41,15 +42,14 @@ namespace iceberg {
 /// without AAD.
 class ICEBERG_BUNDLE_EXPORT InMemoryKms : public KeyManagementClient {
  public:
-  /// \brief The name used with `encryption.kms-impl` after RegisterInMemoryKms().
+  /// \brief The name used with `encryption.kms-impl` after Register().
   static constexpr std::string_view kName = "in-memory";
   /// \brief Catalog property prefix for master keys: `encryption.in-memory-kms.key.<id>`
   /// = Base64 of the key bytes.
   static constexpr std::string_view kKeyPropertyPrefix = "encryption.in-memory-kms.key.";
 
-  InMemoryKms() = default;
-  explicit InMemoryKms(std::unordered_map<std::string, std::vector<uint8_t>> master_keys)
-      : master_keys_(std::move(master_keys)) {}
+  static Result<std::unique_ptr<InMemoryKms>> Make(
+      std::unordered_map<std::string, std::vector<uint8_t>> master_keys = {});
 
   /// \brief Register this client in KmsRegistry under kName.
   static void Register();
@@ -64,6 +64,8 @@ class ICEBERG_BUNDLE_EXPORT InMemoryKms : public KeyManagementClient {
                                          std::string_view wrapping_key_id) override;
 
  private:
+  explicit InMemoryKms(std::unordered_map<std::string, std::vector<uint8_t>> master_keys);
+
   Result<const std::vector<uint8_t>*> MasterKey(std::string_view id) const;
 
   std::unordered_map<std::string, std::vector<uint8_t>> master_keys_;

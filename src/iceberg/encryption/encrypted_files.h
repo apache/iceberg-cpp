@@ -25,25 +25,26 @@
 
 #include <memory>
 
-#include "iceberg/encryption/encrypted_file.h"
+#include "iceberg/encryption/type_fwd.h"
 #include "iceberg/iceberg_export.h"
+#include "iceberg/result.h"
+#include "iceberg/type_fwd.h"
 
 namespace iceberg {
 
-/// \brief Builds EncryptedInputFile / EncryptedOutputFile wrappers around a plain file
-/// and its key metadata, for callers that do not need the native (modular) encryption
-/// wrappers.
+/// \brief Pairs existing input and output files with their key metadata.
 class ICEBERG_EXPORT EncryptedFiles {
  public:
   /// \brief Wrap a still-encrypted input file together with its key metadata.
-  static std::unique_ptr<EncryptedInputFile> Encrypted(
-      std::unique_ptr<InputFile> encrypted_file,
+  static Result<std::unique_ptr<EncryptedInputFile>> EncryptedInput(
+      std::unique_ptr<InputFile> encrypted_input_file,
       std::shared_ptr<EncryptionKeyMetadata> key_metadata);
 
-  /// \brief Wrap a plaintext output file together with the key metadata used (or to be
-  /// used) to encrypt it.
-  static std::unique_ptr<EncryptedOutputFile> Encrypted(
-      std::unique_ptr<OutputFile> output_file,
+  /// \brief Pair an existing encrypting output file with its key metadata.
+  ///
+  /// To encrypt a plain output file, use EncryptionManager::Encrypt.
+  static Result<std::unique_ptr<EncryptedOutputFile>> EncryptedOutput(
+      std::unique_ptr<OutputFile> encrypting_output_file,
       std::shared_ptr<EncryptionKeyMetadata> key_metadata);
 };
 

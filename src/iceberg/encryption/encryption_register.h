@@ -26,8 +26,8 @@
 
 namespace iceberg::encryption {
 
-/// \brief Register the standard encryption manager, if the bundle was built with
-/// ICEBERG_ENCRYPTION=ON. Otherwise a no-op, and encrypted tables are not supported.
+/// \brief Register the standard factory if encryption is enabled in the bundle and
+/// the registry is empty.
 ICEBERG_BUNDLE_EXPORT void RegisterAll();
 
 /// \brief Whether the bundle was built with table encryption support.

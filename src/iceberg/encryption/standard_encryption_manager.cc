@@ -21,12 +21,18 @@
 
 #include <array>
 #include <charconv>
-#include <optional>
+#include <utility>
 
 #include "iceberg/encryption/aes_gcm_internal.h"
 #include "iceberg/encryption/aes_gcm_stream.h"
+#include "iceberg/encryption/encrypted_file.h"
+#include "iceberg/encryption/encryption_manager_internal.h"
+#include "iceberg/encryption/key_management_client.h"
+#include "iceberg/encryption/standard_key_metadata.h"
+#include "iceberg/table_properties.h"
 #include "iceberg/util/base64.h"
 #include "iceberg/util/macros.h"
+#include "iceberg/util/string_util.h"
 
 namespace iceberg {
 
@@ -49,117 +55,91 @@ Result<std::string> GenerateKeyId() {
   return Base64::Encode(ToString(id));
 }
 
-std::optional<int64_t> ParseTimestamp(const EncryptedKey& key) {
+Result<int64_t> ParseTimestamp(const EncryptedKey& key) {
   auto it = key.properties.find(std::string(StandardEncryptionManager::kKeyTimestamp));
   if (it == key.properties.end()) {
-    return std::nullopt;
+    return Invalid("Key encryption key {} must be timestamped", key.key_id);
   }
   int64_t value = 0;
   const auto& str = it->second;
   auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), value);
   if (ec != std::errc{} || ptr != str.data() + str.size() || value < 0) {
-    return std::nullopt;
+    return Invalid("Invalid KEY_TIMESTAMP for key encryption key {}", key.key_id);
   }
   return value;
 }
 
-// Forwards to a file owned elsewhere, so one underlying file can serve both the native
-// path and the AGS1 stream path of a Native wrapper.
-class SharedInputFile : public InputFile {
- public:
-  explicit SharedInputFile(std::shared_ptr<InputFile> file) : file_(std::move(file)) {}
-
-  std::string_view location() const override { return file_->location(); }
-  Result<int64_t> Size() const override { return file_->Size(); }
-  Result<std::unique_ptr<SeekableInputStream>> Open() override { return file_->Open(); }
-
- private:
-  std::shared_ptr<InputFile> file_;
-};
-
-class SharedOutputFile : public OutputFile {
- public:
-  explicit SharedOutputFile(std::shared_ptr<OutputFile> file) : file_(std::move(file)) {}
-
-  std::string_view location() const override { return file_->location(); }
-  Result<std::unique_ptr<PositionOutputStream>> Create() override {
-    return file_->Create();
-  }
-  Result<std::unique_ptr<PositionOutputStream>> CreateOrOverwrite() override {
-    return file_->CreateOrOverwrite();
-  }
-
- private:
-  std::shared_ptr<OutputFile> file_;
-};
-
-// Mirrors Java's StandardDecryptedInputFile: the raw file and key metadata are available
-// to native readers right away, while the AGS1 reader, which needs the encrypted file
-// length from the key metadata, is built on first use of the InputFile methods.
 class StandardDecryptedInputFile : public NativeEncryptionInputFile {
  public:
-  StandardDecryptedInputFile(std::shared_ptr<InputFile> raw, StandardKeyMetadata metadata)
-      : raw_(std::move(raw)), metadata_(std::move(metadata)) {}
+  StandardDecryptedInputFile(std::unique_ptr<InputFile> encrypted_input_file,
+                             StandardKeyMetadata key_metadata)
+      : encrypted_input_file_(std::move(encrypted_input_file)),
+        key_metadata_(std::move(key_metadata)) {}
 
-  std::unique_ptr<InputFile> ReleaseInputFile() override {
-    return std::make_unique<SharedInputFile>(raw_);
+  std::unique_ptr<InputFile> DetachInputFile() && override {
+    return std::move(encrypted_input_file_);
   }
-  const NativeEncryptionKeyMetadata& key_metadata() const override { return metadata_; }
 
-  std::string_view location() const override { return raw_->location(); }
+  const NativeEncryptionKeyMetadata& key_metadata() const override {
+    return key_metadata_;
+  }
+
+  std::string_view location() const override {
+    return encrypted_input_file_ ? encrypted_input_file_->location() : std::string_view{};
+  }
+
   Result<int64_t> Size() const override {
-    ICEBERG_ASSIGN_OR_RAISE(auto file, Decrypting());
-    return file->Size();
+    ICEBERG_ASSIGN_OR_RAISE(auto encrypted_length, EncryptedLength());
+    return encryption::AesGcmPlaintextLength(key_metadata_.encryption_key(),
+                                             encrypted_length);
   }
+
   Result<std::unique_ptr<SeekableInputStream>> Open() override {
-    ICEBERG_ASSIGN_OR_RAISE(auto file, Decrypting());
-    return file->Open();
+    ICEBERG_ASSIGN_OR_RAISE(auto encrypted_length, EncryptedLength());
+    return encryption::OpenAesGcmInputStream(
+        *encrypted_input_file_, key_metadata_.encryption_key(),
+        key_metadata_.aad_prefix().value_or(std::span<const uint8_t>{}),
+        encrypted_length);
   }
 
  private:
-  Result<AesGcmInputFile*> Decrypting() const {
-    if (decrypting_ == nullptr) {
-      if (!metadata_.file_length.has_value()) {
-        // The length must come from trusted key metadata, not from the file system, so
-        // that truncation is detected (format/gcm-stream-spec.md, "File length").
-        return Invalid("Cannot read AES GCM stream {}: key metadata has no file length",
-                       raw_->location());
-      }
-      decrypting_ = std::make_unique<AesGcmInputFile>(
-          std::make_unique<SharedInputFile>(raw_), metadata_.encryption_key,
-          metadata_.aad_prefix.value_or(std::vector<uint8_t>{}), *metadata_.file_length);
+  Result<int64_t> EncryptedLength() const {
+    ICEBERG_PRECHECK(encrypted_input_file_ != nullptr,
+                     "Encrypted input file was detached");
+    ICEBERG_ASSIGN_OR_RAISE(auto file_length, key_metadata_.file_length());
+    // The length must come from trusted key metadata to detect truncation.
+    if (!file_length.has_value()) {
+      return Invalid("Cannot read AES GCM stream {}: key metadata has no file length",
+                     encrypted_input_file_->location());
     }
-    return decrypting_.get();
+    return *file_length;
   }
 
-  std::shared_ptr<InputFile> raw_;
-  StandardKeyMetadata metadata_;
-  mutable std::unique_ptr<AesGcmInputFile> decrypting_;
+  std::unique_ptr<InputFile> encrypted_input_file_;
+  StandardKeyMetadata key_metadata_;
 };
 
-// Mirrors Java's StandardEncryptedOutputFile: native writers use the plain file and the
-// key metadata; the AGS1 writer over the same file and key is built on first use.
 class StandardEncryptedOutputFile : public NativeEncryptionOutputFile {
  public:
-  StandardEncryptedOutputFile(std::shared_ptr<OutputFile> plain,
-                              StandardKeyMetadata metadata)
-      : plain_(std::move(plain)), metadata_(std::move(metadata)) {}
+  StandardEncryptedOutputFile(std::unique_ptr<AesGcmOutputFile> encrypting_output_file,
+                              OutputFile& plain_output_file,
+                              StandardKeyMetadata key_metadata)
+      : encrypting_output_file_(std::move(encrypting_output_file)),
+        plain_output_file_(plain_output_file),
+        key_metadata_(std::move(key_metadata)) {}
 
-  OutputFile& plain_output_file() const override { return *plain_; }
-  OutputFile& encrypting_output_file() const override {
-    if (encrypting_ == nullptr) {
-      encrypting_ = std::make_unique<AesGcmOutputFile>(
-          std::make_unique<SharedOutputFile>(plain_), metadata_.encryption_key,
-          metadata_.aad_prefix.value_or(std::vector<uint8_t>{}));
-    }
-    return *encrypting_;
+  OutputFile& plain_output_file() const override { return plain_output_file_; }
+
+  OutputFile& encrypting_output_file() const override { return *encrypting_output_file_; }
+
+  const NativeEncryptionKeyMetadata& key_metadata() const override {
+    return key_metadata_;
   }
-  const NativeEncryptionKeyMetadata& key_metadata() const override { return metadata_; }
 
  private:
-  std::shared_ptr<OutputFile> plain_;
-  StandardKeyMetadata metadata_;
-  mutable std::unique_ptr<AesGcmOutputFile> encrypting_;
+  std::unique_ptr<AesGcmOutputFile> encrypting_output_file_;
+  OutputFile& plain_output_file_;  // Owned by encrypting_output_file_.
+  StandardKeyMetadata key_metadata_;
 };
 
 Result<StandardKeyMetadata> CastOrParse(const EncryptionKeyMetadata& key_metadata) {
@@ -170,105 +150,92 @@ Result<StandardKeyMetadata> CastOrParse(const EncryptionKeyMetadata& key_metadat
   return StandardKeyMetadata::Parse(buffer);
 }
 
+Result<std::shared_ptr<EncryptionManager>> MakeStandardEncryptionManager(
+    const std::vector<EncryptedKey>& keys, const TableProperties& table_properties,
+    std::shared_ptr<KeyManagementClient> kms_client) {
+  const auto& dek = TableProperties::kEncryptionDekLength;
+  auto data_key_length = dek.value();
+  const auto& properties = table_properties.configs();
+  if (auto it = properties.find(dek.key()); it != properties.end()) {
+    ICEBERG_ASSIGN_OR_RAISE(data_key_length,
+                            StringUtils::ParseNumber<int32_t>(it->second));
+  }
+  return StandardEncryptionManager::Make(
+      keys, table_properties.Get(TableProperties::kEncryptionTableKey), data_key_length,
+      std::move(kms_client));
+}
+
 }  // namespace
 
 Result<std::shared_ptr<StandardEncryptionManager>> StandardEncryptionManager::Make(
-    EncryptionManagerRegistry::Options options) {
-  ICEBERG_PRECHECK(!options.table_key_id.empty(), "Invalid encryption key ID: empty");
-  ICEBERG_PRECHECK(options.data_key_length == 16 || options.data_key_length == 24 ||
-                       options.data_key_length == 32,
+    std::vector<EncryptedKey> keys, std::string table_key_id, int32_t data_key_length,
+    std::shared_ptr<KeyManagementClient> kms_client) {
+  ICEBERG_PRECHECK(!table_key_id.empty(), "Invalid encryption key ID: empty");
+  ICEBERG_PRECHECK(encryption::IsValidAesKeyLength(data_key_length),
                    "Invalid data key length: {} (must be 16, 24, or 32)",
-                   options.data_key_length);
-  ICEBERG_PRECHECK(options.kms != nullptr, "Invalid KMS client: null");
-  return std::shared_ptr<StandardEncryptionManager>(
-      new StandardEncryptionManager(std::move(options)));
+                   data_key_length);
+  ICEBERG_PRECHECK(kms_client != nullptr, "Invalid KMS client: null");
+  return std::shared_ptr<StandardEncryptionManager>(new StandardEncryptionManager(
+      std::move(keys), std::move(table_key_id), data_key_length, std::move(kms_client)));
 }
 
 StandardEncryptionManager::StandardEncryptionManager(
-    EncryptionManagerRegistry::Options options)
-    : table_key_id_(std::move(options.table_key_id)),
-      data_key_length_(options.data_key_length),
-      kms_(std::move(options.kms)) {
-  for (auto& key : options.encryption_keys) {
+    std::vector<EncryptedKey> keys, std::string table_key_id, int32_t data_key_length,
+    std::shared_ptr<KeyManagementClient> kms_client)
+    : table_key_id_(std::move(table_key_id)),
+      data_key_length_(data_key_length),
+      kms_client_(std::move(kms_client)) {
+  for (auto& key : keys) {
     AddKey(std::move(key));
   }
 }
 
 void StandardEncryptionManager::AddKey(EncryptedKey key) {
   auto key_id = key.key_id;
-  if (keys_.insert_or_assign(key_id, std::move(key)).second) {
-    key_order_.push_back(std::move(key_id));
+  if (encryption_keys_.insert_or_assign(key_id, std::move(key)).second) {
+    encryption_key_order_.push_back(std::move(key_id));
   }
 }
 
-void StandardEncryptionManager::SetTestTimeShift(std::chrono::milliseconds shift) {
-  std::lock_guard lock(mutex_);
-  time_shift_ = shift;
-}
-
-int64_t StandardEncryptionManager::NowMs() const {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(
-             std::chrono::system_clock::now().time_since_epoch() + time_shift_)
+int64_t StandardEncryptionManager::CurrentTimeMillis() const {
+  auto now = std::chrono::system_clock::now().time_since_epoch();
+  return (std::chrono::duration_cast<std::chrono::milliseconds>(now) + test_time_shift_)
       .count();
 }
 
 Result<StandardKeyMetadata> StandardEncryptionManager::NewKeyMetadata() {
-  StandardKeyMetadata metadata;
-  metadata.encryption_key.resize(data_key_length_);
-  ICEBERG_RETURN_UNEXPECTED(SecureRandomBytes(metadata.encryption_key));
-  metadata.aad_prefix.emplace(kAadPrefixLength);
-  ICEBERG_RETURN_UNEXPECTED(SecureRandomBytes(*metadata.aad_prefix));
-  return metadata;
-}
-
-Result<std::unique_ptr<InputFile>> StandardEncryptionManager::NewDecryptingInputFile(
-    std::unique_ptr<InputFile> encrypted, std::span<const uint8_t> key_metadata) {
-  ICEBERG_PRECHECK(encrypted != nullptr, "Encrypted input file cannot be null");
-  ICEBERG_ASSIGN_OR_RAISE(auto metadata, StandardKeyMetadata::Parse(key_metadata));
-  if (!metadata.file_length.has_value()) {
-    // The length must come from trusted key metadata, not from the file system, so that
-    // truncation is detected (format/gcm-stream-spec.md, "File length").
-    return Invalid("Cannot read AES GCM stream {}: key metadata has no file length",
-                   encrypted->location());
-  }
-  return std::make_unique<AesGcmInputFile>(
-      std::move(encrypted), std::move(metadata.encryption_key),
-      metadata.aad_prefix.value_or(std::vector<uint8_t>{}), *metadata.file_length);
-}
-
-Result<std::unique_ptr<OutputFile>> StandardEncryptionManager::NewEncryptingOutputFile(
-    std::unique_ptr<OutputFile> plain, const StandardKeyMetadata& key_metadata) {
-  ICEBERG_PRECHECK(plain != nullptr, "Output file cannot be null");
-  return std::make_unique<AesGcmOutputFile>(
-      std::move(plain), key_metadata.encryption_key,
-      key_metadata.aad_prefix.value_or(std::vector<uint8_t>{}));
+  std::vector<uint8_t> encryption_key(data_key_length_);
+  ICEBERG_RETURN_UNEXPECTED(SecureRandomBytes(encryption_key));
+  std::vector<uint8_t> aad_prefix(kAadPrefixLength);
+  ICEBERG_RETURN_UNEXPECTED(SecureRandomBytes(aad_prefix));
+  return StandardKeyMetadata::Make(std::move(encryption_key), std::move(aad_prefix));
 }
 
 Result<std::vector<uint8_t>> StandardEncryptionManager::UnwrapKek(
     const std::string& kek_id) {
-  int64_t now = NowMs();
-  if (auto it = unwrapped_keks_.find(kek_id); it != unwrapped_keks_.end()) {
-    if (now - it->second.unwrapped_at_ms < kUnwrappedKekCacheExpiry.count()) {
+  if (auto it = unwrapped_key_cache_.find(kek_id); it != unwrapped_key_cache_.end()) {
+    const auto age = std::chrono::steady_clock::now() - it->second.cached_at;
+    if (age < kUnwrappedKekCacheExpiry) {
       return it->second.key;
     }
-    unwrapped_keks_.erase(it);
+    unwrapped_key_cache_.erase(it);
   }
-  auto it = keys_.find(kek_id);
-  if (it == keys_.end()) {
+  auto it = encryption_keys_.find(kek_id);
+  if (it == encryption_keys_.end()) {
     return Invalid("Cannot find key encryption key with id {}", kek_id);
   }
   ICEBERG_ASSIGN_OR_RAISE(
       auto kek,
-      kms_->UnwrapKey(AsBytes(it->second.encrypted_key_metadata), table_key_id_));
-  unwrapped_keks_.insert_or_assign(kek_id, CachedKek{.key = kek, .unwrapped_at_ms = now});
+      kms_client_->UnwrapKey(AsBytes(it->second.encrypted_key_metadata), table_key_id_));
+  unwrapped_key_cache_.insert_or_assign(kek_id, CachedKek{.key = kek});
   return kek;
 }
 
 Result<std::vector<uint8_t>> StandardEncryptionManager::DecryptManifestListKeyMetadata(
     std::string_view manifest_list_key_id) {
   std::lock_guard lock(mutex_);
-  auto it = keys_.find(std::string(manifest_list_key_id));
-  if (it == keys_.end()) {
+  auto it = encryption_keys_.find(std::string(manifest_list_key_id));
+  if (it == encryption_keys_.end()) {
     return Invalid("Cannot find manifest list key metadata with id {}",
                    manifest_list_key_id);
   }
@@ -280,8 +247,9 @@ Result<std::vector<uint8_t>> StandardEncryptionManager::DecryptManifestListKeyMe
 
   const std::string& kek_id = *manifest_list_key.encrypted_by_id;
   ICEBERG_ASSIGN_OR_RAISE(auto kek, UnwrapKek(kek_id));
-  auto timestamp = keys_.at(kek_id).properties.find(std::string(kKeyTimestamp));
-  if (timestamp == keys_.at(kek_id).properties.end()) {
+  auto timestamp =
+      encryption_keys_.at(kek_id).properties.find(std::string(kKeyTimestamp));
+  if (timestamp == encryption_keys_.at(kek_id).properties.end()) {
     return Invalid("Key encryption key {} must be timestamped", kek_id);
   }
 
@@ -291,15 +259,15 @@ Result<std::vector<uint8_t>> StandardEncryptionManager::DecryptManifestListKeyMe
                          AsBytes(timestamp->second));
 }
 
-Result<std::string> StandardEncryptionManager::CurrentKekId() {
-  int64_t now = NowMs();
-  for (const auto& key_id : key_order_) {
-    const EncryptedKey& key = keys_.at(key_id);
+Result<std::string> StandardEncryptionManager::KeyEncryptionKeyId() {
+  const int64_t now = CurrentTimeMillis();
+  for (const auto& key_id : encryption_key_order_) {
+    const EncryptedKey& key = encryption_keys_.at(key_id);
     if (key.encrypted_by_id != table_key_id_) {
       continue;
     }
-    auto timestamp = ParseTimestamp(key);
-    if (timestamp.has_value() && now - *timestamp < kKekLifespan.count()) {
+    ICEBERG_ASSIGN_OR_RAISE(auto timestamp, ParseTimestamp(key));
+    if (timestamp > now || now - timestamp < kKekLifespan.count()) {
       return key_id;
     }
   }
@@ -307,49 +275,47 @@ Result<std::string> StandardEncryptionManager::CurrentKekId() {
   // No unexpired key encryption key: create one, wrapped by the table master key.
   std::vector<uint8_t> kek(data_key_length_);
   ICEBERG_RETURN_UNEXPECTED(SecureRandomBytes(kek));
-  ICEBERG_ASSIGN_OR_RAISE(auto wrapped, kms_->WrapKey(kek, table_key_id_));
+  ICEBERG_ASSIGN_OR_RAISE(auto wrapped, kms_client_->WrapKey(kek, table_key_id_));
+  const int64_t timestamp = CurrentTimeMillis();
   ICEBERG_ASSIGN_OR_RAISE(auto kek_id, GenerateKeyId());
-  AddKey(EncryptedKey{.key_id = kek_id,
-                      .encrypted_key_metadata = ToString(wrapped),
-                      .encrypted_by_id = table_key_id_,
-                      .properties = {{std::string(kKeyTimestamp), std::to_string(now)}}});
-  unwrapped_keks_.insert_or_assign(
-      kek_id, CachedKek{.key = std::move(kek), .unwrapped_at_ms = now});
+  AddKey(EncryptedKey{
+      .key_id = kek_id,
+      .encrypted_key_metadata = ToString(wrapped),
+      .encrypted_by_id = table_key_id_,
+      .properties = {{std::string(kKeyTimestamp), std::to_string(timestamp)}}});
+  unwrapped_key_cache_.insert_or_assign(kek_id, CachedKek{.key = std::move(kek)});
   return kek_id;
 }
 
-Result<FileEncryptionKeys> StandardEncryptionManager::RegisterManifestListKeyMetadata(
-    const StandardKeyMetadata& key_metadata) {
-  ICEBERG_PRECHECK(key_metadata.file_length.has_value(),
-                   "Manifest list key metadata must include the file length");
+Result<FileEncryptionKeys> StandardEncryptionManager::RegisterKeyMetadata(
+    const NativeEncryptionKeyMetadata& key_metadata) {
+  auto serialized = key_metadata.buffer();
   std::lock_guard lock(mutex_);
-  ICEBERG_ASSIGN_OR_RAISE(auto kek_id, CurrentKekId());
+  ICEBERG_ASSIGN_OR_RAISE(auto kek_id, KeyEncryptionKeyId());
   ICEBERG_ASSIGN_OR_RAISE(auto kek, UnwrapKek(kek_id));
-  const EncryptedKey& kek_entry = keys_.at(kek_id);
+  const EncryptedKey& kek_entry = encryption_keys_.at(kek_id);
   const std::string& timestamp = kek_entry.properties.at(std::string(kKeyTimestamp));
 
   ICEBERG_ASSIGN_OR_RAISE(auto cipher, AesGcmCipher::Make(kek));
   ICEBERG_ASSIGN_OR_RAISE(auto encrypted,
-                          cipher->Encrypt(key_metadata.Serialize(), AsBytes(timestamp)));
+                          cipher->Encrypt(serialized, AsBytes(timestamp)));
   ICEBERG_ASSIGN_OR_RAISE(auto file_key_id, GenerateKeyId());
   EncryptedKey file_key{.key_id = file_key_id,
                         .encrypted_key_metadata = ToString(encrypted),
                         .encrypted_by_id = kek_id};
   AddKey(file_key);
-  return FileEncryptionKeys{.key_encryption_key = keys_.at(kek_id),
+  return FileEncryptionKeys{.key_encryption_key = encryption_keys_.at(kek_id),
                             .file_key = std::move(file_key)};
 }
 
 Result<std::unique_ptr<InputFile>> StandardEncryptionManager::Decrypt(
     std::unique_ptr<EncryptedInputFile> encrypted) {
   ICEBERG_PRECHECK(encrypted != nullptr, "Encrypted input file cannot be null");
-  // A native wrapper already carries both the native and the stream path.
-  if (auto* native = dynamic_cast<NativeEncryptionInputFile*>(encrypted.get())) {
-    encrypted.release();
-    return std::unique_ptr<InputFile>(native);
+  if (auto native = EncryptedInputFile::AsNative(encrypted)) {
+    return native;
   }
   ICEBERG_ASSIGN_OR_RAISE(auto metadata, CastOrParse(encrypted->key_metadata()));
-  std::shared_ptr<InputFile> raw = encrypted->ReleaseInputFile();
+  auto raw = std::move(*encrypted).DetachInputFile();
   ICEBERG_PRECHECK(raw != nullptr, "Encrypted input file has no underlying file");
   return std::make_unique<StandardDecryptedInputFile>(std::move(raw),
                                                       std::move(metadata));
@@ -359,16 +325,24 @@ Result<std::unique_ptr<EncryptedOutputFile>> StandardEncryptionManager::Encrypt(
     std::unique_ptr<OutputFile> plain) {
   ICEBERG_PRECHECK(plain != nullptr, "Output file cannot be null");
   ICEBERG_ASSIGN_OR_RAISE(auto key_metadata, NewKeyMetadata());
-  return std::make_unique<StandardEncryptedOutputFile>(std::move(plain),
-                                                       std::move(key_metadata));
+  const auto aad_prefix = key_metadata.aad_prefix();
+  ICEBERG_CHECK(aad_prefix.has_value() && aad_prefix->size() == kAadPrefixLength,
+                "Standard encryption requires a {}-byte AAD prefix", kAadPrefixLength);
+  auto* plain_output_file = plain.get();
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto encrypting_output_file,
+      AesGcmOutputFile::Make(std::move(plain), key_metadata.encryption_key(),
+                             *aad_prefix));
+  return std::make_unique<StandardEncryptedOutputFile>(
+      std::move(encrypting_output_file), *plain_output_file, std::move(key_metadata));
 }
 
 std::vector<EncryptedKey> StandardEncryptionManager::encryption_keys() const {
   std::lock_guard lock(mutex_);
   std::vector<EncryptedKey> result;
-  result.reserve(key_order_.size());
-  for (const auto& key_id : key_order_) {
-    result.push_back(keys_.at(key_id));
+  result.reserve(encryption_key_order_.size());
+  for (const auto& key_id : encryption_key_order_) {
+    result.push_back(encryption_keys_.at(key_id));
   }
   return result;
 }
@@ -376,12 +350,8 @@ std::vector<EncryptedKey> StandardEncryptionManager::encryption_keys() const {
 namespace encryption {
 
 void RegisterStandardEncryptionManager() {
-  EncryptionManagerRegistry::Register([](EncryptionManagerRegistry::Options options)
-                                          -> Result<std::shared_ptr<EncryptionManager>> {
-    ICEBERG_ASSIGN_OR_RAISE(auto manager,
-                            StandardEncryptionManager::Make(std::move(options)));
-    return manager;
-  });
+  ::iceberg::internal::RegisterDefaultEncryptionManagerFactory(
+      MakeStandardEncryptionManager);
 }
 
 namespace {

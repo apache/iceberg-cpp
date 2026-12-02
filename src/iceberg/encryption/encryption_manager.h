@@ -22,18 +22,14 @@
 /// \file iceberg/encryption/encryption_manager.h
 /// Table encryption manager interface and the registry that creates one.
 
-#include <cstdint>
 #include <functional>
 #include <memory>
-#include <string>
 #include <vector>
 
-#include "iceberg/encryption/encrypted_file.h"
-#include "iceberg/encryption/encrypted_key.h"
-#include "iceberg/encryption/key_management_client.h"
-#include "iceberg/file_io.h"
+#include "iceberg/encryption/type_fwd.h"
 #include "iceberg/iceberg_export.h"
 #include "iceberg/result.h"
+#include "iceberg/type_fwd.h"
 
 namespace iceberg {
 
@@ -42,9 +38,9 @@ namespace iceberg {
 /// This interface does not require a particular key metadata encoding or encryption
 /// algorithm; those are the business of the specific implementation (such as
 /// StandardEncryptionManager, which needs a crypto provider and lives in the bundle
-/// library) and of EncryptedFiles / EncryptionUtil, which build the EncryptedInputFile /
-/// EncryptedOutputFile wrappers this interface consumes. The core library reaches the
-/// standard implementation through EncryptionManagerRegistry.
+/// library). EncryptedFiles builds the EncryptedInputFile / EncryptedOutputFile
+/// wrappers. The core library reaches the standard implementation through
+/// EncryptionManagerRegistry.
 class ICEBERG_EXPORT EncryptionManager {
  public:
   virtual ~EncryptionManager() = default;
@@ -62,6 +58,8 @@ class ICEBERG_EXPORT EncryptionManager {
   ///
   /// The default implementation decrypts each file in order; implementations may
   /// override it to decrypt more efficiently, for example by batching KMS calls.
+  /// TODO(encryption): Support lazy batches with Stream so callers can consume files on
+  /// demand.
   virtual Result<std::vector<std::unique_ptr<InputFile>>> Decrypt(
       std::vector<std::unique_ptr<EncryptedInputFile>> encrypted);
 
@@ -87,33 +85,22 @@ class ICEBERG_EXPORT PlaintextEncryptionManager : public EncryptionManager {
 
 /// \brief Creates the encryption manager of encrypted tables.
 ///
-/// The bundle library registers the standard implementation (see
-/// iceberg::encryption::RegisterAll()). Without it, encrypted tables cannot be read or
-/// written. A registry is used so that the core library can reach a standard-specific
-/// implementation without depending on it directly; Options is therefore
-/// standard-specific and not part of the general EncryptionManager contract.
+/// The bundle library supplies the standard implementation as a default (see
+/// iceberg::encryption::RegisterAll()). An explicitly registered factory takes
+/// precedence. Each factory validates its own properties.
 class ICEBERG_EXPORT EncryptionManagerRegistry {
  public:
-  struct Options {
-    /// The table master key ID in the KMS (table property `encryption.key-id`), taken
-    /// from a trusted source.
-    std::string table_key_id;
-    /// Length of generated data keys: 16, 24 or 32 bytes.
-    int32_t data_key_length = 16;
-    /// The table metadata `encryption-keys`.
-    std::vector<EncryptedKey> encryption_keys;
-    /// The catalog's KMS client.
-    std::shared_ptr<KeyManagementClient> kms;
-  };
+  using Factory = std::function<Result<std::shared_ptr<EncryptionManager>>(
+      const std::vector<EncryptedKey>& keys, const TableProperties& table_properties,
+      std::shared_ptr<KeyManagementClient> kms_client)>;
 
-  using Factory =
-      std::function<Result<std::shared_ptr<EncryptionManager>>(Options options)>;
-
-  /// \brief Register the encryption manager implementation.
+  /// \brief Replace the current factory, or clear it by passing an empty factory.
   static void Register(Factory factory);
 
   /// \brief Create an encryption manager.
-  static Result<std::shared_ptr<EncryptionManager>> Make(Options options);
+  static Result<std::shared_ptr<EncryptionManager>> Make(
+      const std::vector<EncryptedKey>& keys, const TableProperties& table_properties,
+      std::shared_ptr<KeyManagementClient> kms_client);
 };
 
 }  // namespace iceberg
