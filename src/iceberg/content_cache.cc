@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <list>
 #include <mutex>
@@ -326,20 +327,29 @@ class CachedInputFile : public InputFile {
     if (!writing && generation == generation_) {
       return {};
     }
-    // Some backends limit the stream itself to the hint, even for a longer file.
-    if (verify_location_ && !cache_->MatchesStorageSize(*verify_location_, size_)) {
-      return Invalid("Cannot verify size {} for invalidated input file {}", size_,
-                     location_);
-    }
+    const auto whole_size = whole_size_at_first_open_.load();
+    const bool prefix = whole_size > size_;
     std::array<std::byte, 1> byte;
     if (size_ > 0) {
       ICEBERG_RETURN_UNEXPECTED(stream.ReadFully(size_ - 1, byte));
     }
-    ICEBERG_RETURN_UNEXPECTED(stream.Seek(size_));
-    ICEBERG_ASSIGN_OR_RAISE(auto count, stream.Read(byte));
-    if (count != 0 || cache_->Generation() != generation) {
-      return Invalid("File changed since opening input file {}", location_);
+    if (!prefix) {
+      ICEBERG_RETURN_UNEXPECTED(stream.Seek(size_));
+      ICEBERG_ASSIGN_OR_RAISE(auto count, stream.Read(byte));
+      if (count != 0) {
+        return Invalid("File changed since opening input file {}", location_);
+      }
     }
+    // Some backends report EOF at the hint. Check the actual length separately.
+    // For a known prefix, compare with the original whole-file length, not the hint.
+    const auto expected_whole_size = prefix ? whole_size : size_;
+    if (verify_location_ &&
+        cache_->StorageSize(*verify_location_).value_or(-1) != expected_whole_size) {
+      return Invalid("Cannot verify size {} for invalidated input file {}",
+                     expected_whole_size, location_);
+    }
+    // Mutations on unrelated paths can advance the generation during validation.
+    // Insert() already uses that generation to prevent stale cache fills.
     return stream.Seek(0);
   }
 
@@ -352,13 +362,22 @@ class CachedInputFile : public InputFile {
     if (auto cached = cache_->FindForHandle(location_, generation_, size_, &can_load)) {
       return cached;
     }
-    if (can_load && verify_location_) {
-      // A hinted Arrow stream can report EOF at the hint. Confirm the full length
-      // independently once, only if this handle actually needs to populate the cache.
-      std::call_once(verify_once_, [&] {
-        complete_ = cache_->MatchesStorageSize(*verify_location_, size_);
-      });
-      can_load = complete_;
+    if (verify_location_) {
+      const auto is_current = [&] {
+        bool writing;
+        return cache_->Generation(&writing) == generation_ && !writing;
+      };
+      if (can_load || is_current()) {
+        // A backend may echo the hint and report EOF there. Remember the original
+        // whole-file size even for a cache bypass so the same prefix can reopen.
+        std::call_once(verify_once_, [&] {
+          const auto size = cache_->StorageSize(*verify_location_);
+          if (size && is_current()) {
+            whole_size_at_first_open_.store(*size);
+          }
+        });
+      }
+      can_load = can_load && whole_size_at_first_open_.load() == size_;
     }
     if (!can_load) {
       return nullptr;
@@ -381,7 +400,7 @@ class CachedInputFile : public InputFile {
   uint64_t generation_ = 0;
   std::optional<std::string> verify_location_;
   std::once_flag verify_once_;
-  bool complete_ = false;
+  std::atomic<int64_t> whole_size_at_first_open_{-1};
   MetadataContent content_;
 };
 
@@ -562,7 +581,12 @@ Result<std::optional<ContentCacheOptions>> ContentCacheOptions::FromProperties(
 
 ContentCache::ContentCache(std::shared_ptr<FileIO> io, ContentCacheOptions options)
     : io_(std::move(io)),
-      options_(options),
+      options_([&] {
+        ICEBERG_CHECK_OR_DIE(std::in_range<int64_t>(options.max_total_bytes),
+                             "Content cache byte budget {} exceeds int64_t max",
+                             options.max_total_bytes);
+        return options;
+      }()),
       registry_(GlobalContentCacheRegistry()),
       registration_(std::make_shared<ContentCacheRegistration>(
           io_.get(), ManifestFileIO::GetRegistration(io_.get()))),
@@ -707,9 +731,9 @@ Result<std::unique_ptr<InputFile>> ContentCache::NewInputFileOnMiss(
                                            generation, std::move(verify_location));
 }
 
-bool ContentCache::MatchesStorageSize(const std::string& location, int64_t size) const {
-  auto whole = storage_.io->NewInputFile(location);
-  return whole && (*whole)->Size().value_or(-1) == size;
+Result<int64_t> ContentCache::StorageSize(const std::string& location) const {
+  ICEBERG_ASSIGN_OR_RAISE(auto whole, storage_.io->NewInputFile(location));
+  return whole->Size();
 }
 
 }  // namespace iceberg::internal

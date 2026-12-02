@@ -20,6 +20,7 @@
 #include <array>
 #include <barrier>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -119,6 +120,25 @@ class FailingOpenFileIO : public FileIO {
 
 TEST(MetadataCacheTest, RejectsNullStorage) {
   EXPECT_THROW(MakeCache(nullptr), IcebergError);
+}
+
+TEST(MetadataCacheTest, RejectsUnrepresentableByteBudgetAtConstruction) {
+  constexpr auto kSizeMax = std::numeric_limits<size_t>::max();
+  if (!std::in_range<int64_t>(kSizeMax)) {
+    EXPECT_THROW(MakeCache(std::make_shared<MockFileIO>(),
+                           ContentCacheOptions{.max_total_bytes = kSizeMax}),
+                 IcebergError);
+  }
+  const size_t max_budget =
+      std::in_range<int64_t>(kSizeMax)
+          ? kSizeMax
+          : static_cast<size_t>(std::numeric_limits<int64_t>::max());
+  auto storage = std::make_shared<MockFileIO>();
+  storage->AddFile("manifest", "x");
+  auto cache = MakeCache(storage, ContentCacheOptions{.max_total_bytes = max_budget});
+  EXPECT_THAT(cache->Wrap()->ReadFile("manifest", std::nullopt),
+              HasValue(::testing::Eq("x")));
+  EXPECT_TRUE(cache->Find("manifest"));
 }
 
 TEST(MetadataCacheTest, WholeFileOnlyBackendSupportsCachedReadsAndWrites) {
@@ -466,6 +486,56 @@ TEST(MetadataCacheTest, InFlightReadAheadCannotCacheBytesAfterSiblingOverwrite) 
     EXPECT_THAT(reader->ReadFile("manifest", std::nullopt),
                 HasValue(::testing::Eq("longer")));
   }
+}
+
+TEST(MetadataCacheTest, UnrelatedWriteFinishingDuringEofValidationDoesNotFailRead) {
+  class Storage : public MockFileIO {
+   public:
+    MOCK_METHOD((Result<std::unique_ptr<InputFile>>), NewInputFile, (std::string),
+                (override));
+  };
+  class Input : public InputFile {
+   public:
+    std::string_view location() const override { return "manifest"; }
+    Result<int64_t> Size() const override { return 3; }
+    MOCK_METHOD((Result<std::unique_ptr<SeekableInputStream>>), Open, (), (override));
+  };
+  class Stream : public SeekableInputStream {
+   public:
+    Result<int64_t> Position() const override { return 0; }
+    MOCK_METHOD(Status, Seek, (int64_t), (override));
+    MOCK_METHOD((Result<int64_t>), Read, (std::span<std::byte>), (override));
+    MOCK_METHOD(Status, ReadFully, (int64_t, std::span<std::byte>), (override));
+    Status Close() override { return {}; }
+  };
+
+  auto storage = std::make_shared<Storage>();
+  auto cache = MakeCache(storage);
+  auto adapter = cache->Wrap();
+  auto input = std::make_unique<Input>();
+  auto stream = std::make_unique<Stream>();
+  ICEBERG_UNWRAP_OR_FAIL(auto output, adapter->NewOutputFile("unrelated"));
+  ICEBERG_UNWRAP_OR_FAIL(auto writer, output->CreateOrOverwrite());
+
+  {
+    ::testing::InSequence sequence;
+    EXPECT_CALL(*stream, ReadFully(2, ::testing::_))
+        .WillOnce(::testing::Return(Status{}));
+    EXPECT_CALL(*stream, Seek(3)).WillOnce(::testing::Return(Status{}));
+    EXPECT_CALL(*stream, Read(::testing::_)).WillOnce([&](auto) -> Result<int64_t> {
+      ICEBERG_RETURN_UNEXPECTED(writer->Close());
+      return 0;
+    });
+    EXPECT_CALL(*stream, Seek(0)).WillOnce(::testing::Return(Status{}));
+  }
+  EXPECT_CALL(*input, Open())
+      .WillOnce(::testing::Return(::testing::ByMove(std::move(stream))));
+  EXPECT_CALL(*storage, NewInputFile("manifest"))
+      .WillOnce(::testing::Return(::testing::ByMove(std::move(input))));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto file, adapter->NewInputFile("manifest"));
+  EXPECT_THAT(file->Open(), IsOk());
+  EXPECT_FALSE(cache->Find("manifest"));
 }
 
 TEST(MetadataCacheTest, FailedOverwriteInvalidatesSiblingBeforeStorageChanges) {

@@ -418,6 +418,33 @@ TEST_F(LocalFileIOTest, HintedStreamEndsAtReportedSizeAcrossCacheLimits) {
   }
 }
 
+TEST_F(LocalFileIOTest, HintedPrefixCanReopenAfterAnUnrelatedWrite) {
+  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "12345678"), IsOk());
+  const auto other_path = CreateNewTempFilePath();
+  for (size_t limit : {8, 2}) {
+    SCOPED_TRACE(limit);
+    auto cache = std::make_shared<internal::ContentCache>(
+        file_io_, internal::ContentCacheOptions{.max_content_length = limit});
+    auto adapter = cache->Wrap();
+    ICEBERG_UNWRAP_OR_FAIL(auto file, adapter->NewInputFile(temp_filepath_, 4));
+    ICEBERG_UNWRAP_OR_FAIL(auto first, file->Open());
+    std::string bytes(8, '_');
+    auto buffer = std::as_writable_bytes(std::span(bytes));
+    ASSERT_THAT(first->Read(buffer), HasValue(::testing::Eq(4)));
+    ASSERT_EQ(bytes, "1234____");
+    ASSERT_THAT(first->Close(), IsOk());
+
+    ASSERT_THAT(adapter->WriteFile(other_path, "unrelated"), IsOk());
+    ICEBERG_UNWRAP_OR_FAIL(auto second, file->Open());
+    bytes.assign(8, '_');
+    EXPECT_THAT(second->Read(std::as_writable_bytes(std::span(bytes))),
+                HasValue(::testing::Eq(4)));
+    EXPECT_EQ(bytes, "1234____");
+    EXPECT_THAT(second->Close(), IsOk());
+    EXPECT_FALSE(cache->Find(temp_filepath_));
+  }
+}
+
 TEST_F(LocalFileIOTest, ColdHandleRejectsLongerReplacementAfterOverwrite) {
   for (size_t limit : {2, 8}) {
     for (bool hinted : {false, true}) {
