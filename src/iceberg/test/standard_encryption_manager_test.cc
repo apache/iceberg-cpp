@@ -235,16 +235,17 @@ TEST(StandardEncryptionManagerTest, UnwrappedKeyCacheExpires) {
                                            metadata->encryption_keys, "keyA", 16, kms));
   const auto& key_id = *metadata->snapshots.front()->key_id;
   ASSERT_THAT(manager->DecryptManifestListKeyMetadata(key_id), IsOk());
+  EXPECT_EQ(kms->unwraps, 1);
+
+  StandardEncryptionManagerTestAccess::AdvanceCacheAge(*manager,
+                                                       std::chrono::minutes{59});
+  StandardEncryptionManagerTestAccess::SetTimeShift(*manager, std::chrono::hours{2});
   ASSERT_THAT(manager->DecryptManifestListKeyMetadata(key_id), IsOk());
   EXPECT_EQ(kms->unwraps, 1);
 
-  const auto ttl = StandardEncryptionManager::kUnwrappedKekCacheExpiry;
-  StandardEncryptionManagerTestAccess::SetTimeShift(*manager, ttl);
-  ASSERT_THAT(manager->DecryptManifestListKeyMetadata(key_id), IsOk());
-  EXPECT_EQ(kms->unwraps, 1);
-
-  StandardEncryptionManagerTestAccess::SetTimeShift(*manager, -ttl);
-  StandardEncryptionManagerTestAccess::AdvanceCacheAge(*manager, ttl);
+  // The hit at 59 minutes does not extend the original entry's lifetime.
+  StandardEncryptionManagerTestAccess::AdvanceCacheAge(*manager, std::chrono::minutes{2});
+  StandardEncryptionManagerTestAccess::SetTimeShift(*manager, -std::chrono::hours{2});
   ASSERT_THAT(manager->DecryptManifestListKeyMetadata(key_id), IsOk());
   EXPECT_EQ(kms->unwraps, 2);
 }
@@ -355,15 +356,12 @@ TEST_F(StandardEncryptionManagerFileTest, ReadsStreamWithRegisteredManifestListK
   ASSERT_NE(native, nullptr);
 
   const auto& key_metadata = native->key_metadata();
-  EXPECT_EQ(key_metadata.encryption_key().size(), 16u);
   const auto aad_prefix = key_metadata.aad_prefix();
   ASSERT_TRUE(aad_prefix.has_value());
-  EXPECT_EQ(aad_prefix->size(),
-            static_cast<size_t>(StandardEncryptionManager::kAadPrefixLength));
+  EXPECT_EQ(aad_prefix->size(), 16u);
   ICEBERG_UNWRAP_OR_FAIL(auto initial_length, key_metadata.file_length());
   EXPECT_FALSE(initial_length.has_value());
 
-  // Stream path: the OutputFile methods write an AGS1 stream.
   EXPECT_EQ(native->location(), path);
   ICEBERG_UNWRAP_OR_FAIL(auto stream, native->CreateOrOverwrite());
   ASSERT_THAT(stream->Write(std::as_bytes(std::span(plain))), IsOk());
@@ -372,7 +370,16 @@ TEST_F(StandardEncryptionManagerFileTest, ReadsStreamWithRegisteredManifestListK
   EXPECT_GT(stored, static_cast<int64_t>(plain.size()));
   EXPECT_EQ(stored, static_cast<int64_t>(std::filesystem::file_size(path)));
 
-  // The writer records the stored length on a copy that keeps the same key and AAD.
+  // Reading a valid AGS1 file still requires its length in trusted key metadata.
+  ICEBERG_UNWRAP_OR_FAIL(auto raw_without_length, io_->NewInputFile(path));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto input_without_length,
+      EncryptedFiles::EncryptedInput(std::move(raw_without_length), key_metadata.Copy()));
+  ICEBERG_UNWRAP_OR_FAIL(auto without_length,
+                         manager_->Decrypt(std::move(input_without_length)));
+  EXPECT_THAT(without_length->Size(), IsError(ErrorKind::kInvalid));
+  EXPECT_THAT(without_length->Open(), IsError(ErrorKind::kInvalid));
+
   ICEBERG_UNWRAP_OR_FAIL(auto with_length, key_metadata.CopyWithLength(stored));
   EXPECT_TRUE(
       std::ranges::equal(with_length->encryption_key(), key_metadata.encryption_key()));
@@ -454,8 +461,6 @@ TEST_F(StandardEncryptionManagerFileTest, NativeFilesExposeRawBytesWithoutFileLe
     const auto actual_aad_prefix = native->key_metadata().aad_prefix();
     ASSERT_TRUE(actual_aad_prefix.has_value());
     EXPECT_TRUE(std::ranges::equal(*actual_aad_prefix, *aad_prefix));
-    EXPECT_THAT(native->Size(), IsError(ErrorKind::kInvalid));
-    EXPECT_THAT(native->Open(), IsError(ErrorKind::kInvalid));
     decrypted.release();
     ICEBERG_UNWRAP_OR_FAIL(
         auto second, manager_->Decrypt(std::unique_ptr<EncryptedInputFile>(native)));

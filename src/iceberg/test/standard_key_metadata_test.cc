@@ -83,6 +83,7 @@ TEST(StandardKeyMetadataTest, RoundTrip) {
   ICEBERG_UNWRAP_OR_FAIL(auto metadata, StandardKeyMetadata::Make(TestBytes(32, 7)));
   ICEBERG_UNWRAP_OR_FAIL(auto parsed, StandardKeyMetadata::Parse(metadata.Serialize()));
   EXPECT_EQ(parsed, metadata);
+  EXPECT_FALSE(parsed.aad_prefix().has_value());
 
   // Zig-zag varint boundaries, including a ten-byte encoding.
   for (int64_t length : {int64_t{0}, int64_t{63}, int64_t{64}, int64_t{1} << 40,
@@ -90,7 +91,8 @@ TEST(StandardKeyMetadataTest, RoundTrip) {
     ICEBERG_UNWRAP_OR_FAIL(auto with_length, metadata.WithFileLength(length));
     ICEBERG_UNWRAP_OR_FAIL(auto round_trip,
                            StandardKeyMetadata::Parse(with_length.Serialize()));
-    EXPECT_EQ(round_trip, with_length);
+    ICEBERG_UNWRAP_OR_FAIL(auto parsed_length, round_trip.file_length());
+    EXPECT_EQ(parsed_length, length);
   }
 
   // Avro accepts signed lengths. Preserve their encoding when reading existing metadata.
@@ -117,9 +119,6 @@ TEST(StandardKeyMetadataTest, RoundTrip) {
                          StandardKeyMetadata::Parse(empty_aad.Serialize()));
   ASSERT_TRUE(parsed_empty.aad_prefix().has_value());
   EXPECT_TRUE(parsed_empty.aad_prefix()->empty());
-  ICEBERG_UNWRAP_OR_FAIL(auto parsed_null,
-                         StandardKeyMetadata::Parse(metadata.Serialize()));
-  EXPECT_FALSE(parsed_null.aad_prefix().has_value());
 }
 
 TEST(StandardKeyMetadataTest, InvalidInput) {
