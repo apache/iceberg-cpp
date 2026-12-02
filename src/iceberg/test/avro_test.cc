@@ -37,6 +37,7 @@
 #include <arrow/filesystem/filesystem.h>
 #include <arrow/json/from_string.h>
 #include <arrow/record_batch.h>
+#include <avro/Compiler.hh>
 #include <avro/DataFile.hh>
 #include <avro/Generic.hh>
 #include <gtest/gtest.h>
@@ -49,6 +50,7 @@
 #include "iceberg/expression/literal.h"
 #include "iceberg/file_reader.h"
 #include "iceberg/metadata_columns.h"
+#include "iceberg/name_mapping.h"
 #include "iceberg/schema.h"
 #include "iceberg/schema_internal.h"
 #include "iceberg/test/matchers.h"
@@ -137,7 +139,8 @@ class AvroReaderTest : public TempFileTestBase {
 
   bool skip_datum_{true};
 
-  void CreateSimpleAvroFile() {
+  void CreateSimpleAvroFile(
+      std::string_view rows = R"([[1, "Alice"], [2, "Bob"], [3, "Charlie"]])") {
     // Create simple avro file using the writer API instead of direct Avro library
     auto schema = std::make_shared<Schema>(std::vector<SchemaField>{
         SchemaField::MakeRequired(1, "id", std::make_shared<IntType>()),
@@ -147,10 +150,9 @@ class AvroReaderTest : public TempFileTestBase {
     ASSERT_THAT(ToArrowSchema(*schema, &arrow_c_schema), IsOk());
     auto arrow_schema = ::arrow::ImportType(&arrow_c_schema).ValueOrDie();
 
-    auto array = ::arrow::json::ArrayFromJSONString(
-                     ::arrow::struct_(arrow_schema->fields()),
-                     R"([[1, "Alice"], [2, "Bob"], [3, "Charlie"]])")
-                     .ValueOrDie();
+    auto array =
+        ::arrow::json::ArrayFromJSONString(::arrow::struct_(arrow_schema->fields()), rows)
+            .ValueOrDie();
 
     struct ArrowArray arrow_array;
     auto export_result = ::arrow::ExportArray(*array, &arrow_array);
@@ -565,7 +567,82 @@ class AvroReaderParameterizedTest : public AvroReaderTest,
     AvroReaderTest::SetUp();
     skip_datum_ = GetParam();
   }
+
+  Result<std::unique_ptr<Reader>> OpenWithPartitionValues(
+      std::vector<SchemaField> fields, std::unordered_map<int32_t, Literal> values) {
+    ReaderOptions options{.path = temp_avro_file_,
+                          .io = file_io_,
+                          .projection = std::make_shared<Schema>(std::move(fields)),
+                          .id_to_constant = std::move(values)};
+    options.properties.Set(ReaderProperties::kAvroSkipDatum, skip_datum_);
+    return ReaderFactoryRegistry::Open(FileFormatType::kAvro, options);
+  }
 };
+
+TEST_P(AvroReaderParameterizedTest, ReadsPartitionValuesOnlyForMissingFieldIds) {
+  ASSERT_NO_FATAL_FAILURE(CreateSimpleAvroFile(R"([[1, "Alice"], [2, null]])"));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto reader,
+      OpenWithPartitionValues(
+          {SchemaField::MakeOptional(2, "name", string()),
+           SchemaField(3, "region", string(), /*optional=*/true, /*doc=*/{},
+                       std::make_shared<const Literal>(Literal::String("default")))},
+          {{2, Literal::String("partition-name")}, {3, Literal::Null(unknown())}}));
+  ASSERT_NO_FATAL_FAILURE(VerifyNextBatch(*reader, R"([["Alice",null], [null,null]])"));
+  VerifyExhausted(*reader);
+}
+
+TEST_P(AvroReaderParameterizedTest, PromotesDecimalPartitionConstant) {
+  ASSERT_NO_FATAL_FAILURE(CreateSimpleAvroFile("[[1, null]]"));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto reader,
+      OpenWithPartitionValues({SchemaField::MakeRequired(3, "amount", decimal(18, 2))},
+                              {{3, Literal::Decimal(12345, 9, 2)}}));
+  ASSERT_NO_FATAL_FAILURE(VerifyNextBatch(*reader, R"([["123.45"]])"));
+  VerifyExhausted(*reader);
+}
+
+TEST_P(AvroReaderParameterizedTest, ReadsMappedFieldAndPartitionConstantWithoutFileIds) {
+  const auto path = CreateNewTempFilePathWithSuffix(".avro");
+  const auto file_schema = ::avro::compileJsonSchemaFromString(R"({
+    "type": "record", "name": "row",
+    "fields": [{"name":"old_id","type":"int"}, {"name":"region","type":"string"}]
+  })");
+  ::avro::DataFileWriter<::avro::GenericDatum> writer(path.c_str(), file_schema);
+  ::avro::GenericDatum row(file_schema);
+  row.value<::avro::GenericRecord>().fieldAt(0).value<int32_t>() = 42;
+  row.value<::avro::GenericRecord>().fieldAt(1).value<std::string>() = "US";
+  writer.write(row);
+  writer.close();
+
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeRequired(1, "id", int32()),
+                               SchemaField::MakeRequired(2, "region", string())});
+  ReaderOptions options{.path = path,
+                        .io = arrow::ArrowFileSystemFileIO::MakeLocalFileIO(),
+                        .projection = schema,
+                        .name_mapping = NameMapping::Make(
+                            {MappedField{.names = {"old_id"}, .field_id = 1},
+                             MappedField{.names = {"region"}, .field_id = 2}}),
+                        .id_to_constant = {{2, Literal::String("CN")}}};
+  options.properties.Set(ReaderProperties::kAvroSkipDatum, skip_datum_);
+  ICEBERG_UNWRAP_OR_FAIL(auto reader,
+                         ReaderFactoryRegistry::Open(FileFormatType::kAvro, options));
+  ASSERT_NO_FATAL_FAILURE(VerifyNextBatch(*reader, R"([[42,"CN"]])"));
+  VerifyExhausted(*reader);
+}
+
+TEST_P(AvroReaderParameterizedTest, RepeatedReadsReportInvalidConstant) {
+  ASSERT_NO_FATAL_FAILURE(CreateSimpleAvroFile());
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto reader,
+      OpenWithPartitionValues({SchemaField::MakeRequired(3, "missing", int32())},
+                              {{3, Literal::String("not an integer")}}));
+  auto first = reader->Schema();
+  ASSERT_FALSE(first.has_value());
+  ASSERT_THAT(reader->Schema(), HasErrorMessage(first.error().message));
+  EXPECT_THAT(reader->Next(), HasErrorMessage(first.error().message));
+}
 
 TEST_P(AvroReaderParameterizedTest, AvroWriterBasicType) {
   auto schema = std::make_shared<iceberg::Schema>(std::vector<SchemaField>{

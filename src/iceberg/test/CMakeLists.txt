@@ -142,7 +142,11 @@ add_iceberg_test(expression_test
                  residual_evaluator_test.cc
                  strict_metrics_evaluator_test.cc)
 
-add_iceberg_test(encryption_test SOURCES kms_test.cc standard_key_metadata_test.cc)
+add_iceberg_test(encryption_test
+                 SOURCES
+                 encryption_manager_test.cc
+                 kms_test.cc
+                 standard_key_metadata_test.cc)
 
 add_iceberg_test(json_serde_test
                  SOURCES
@@ -160,6 +164,8 @@ endif()
 
 add_iceberg_test(scheduled_executor_test SOURCES scheduled_executor_test.cc)
 set_tests_properties(scheduled_executor_test PROPERTIES TIMEOUT 60)
+
+add_iceberg_test(view_metadata_test SOURCES view_metadata_test.cc)
 
 add_iceberg_test(util_test
                  USE_DATA
@@ -181,6 +187,7 @@ add_iceberg_test(util_test
                  lazy_test.cc
                  location_util_test.cc
                  math_util_internal_test.cc
+                 mumbling_bitmap_test.cc
                  executor_util_test.cc
                  roaring_position_bitmap_test.cc
                  position_delete_index_test.cc
@@ -261,6 +268,7 @@ if(ICEBERG_BUILD_BUNDLE)
                    USE_BUNDLE
                    SOURCES
                    metrics_test_base.cc
+                   parquet_bloom_row_group_filter_test.cc
                    parquet_data_test.cc
                    parquet_row_group_filter_test.cc
                    parquet_metrics_test.cc
@@ -272,17 +280,30 @@ if(ICEBERG_BUILD_BUNDLE)
   endif()
 
   if(ICEBERG_ENCRYPTION)
-    add_iceberg_test(crypto_test USE_BUNDLE SOURCES aes_gcm_test.cc)
+    add_iceberg_test(crypto_test
+                     USE_BUNDLE
+                     SOURCES
+                     aes_gcm_test.cc
+                     standard_encryption_manager_test.cc)
   endif()
 
   add_iceberg_test(scan_test
                    USE_BUNDLE
                    SOURCES
+                   arrow_batch_sizer_test.cc
                    file_scan_task_test.cc
                    incremental_append_scan_test.cc
                    incremental_changelog_scan_test.cc
+                   parallel_scan_reader_test.cc
                    scan_planning_metrics_test.cc
                    table_scan_test.cc)
+
+  # Allocation replacement must reach the reader's allocations. With a static
+  # library they are resolved by the test executable on every platform.
+  if(TARGET iceberg_data_static)
+    target_sources(scan_test PRIVATE allocation_failure.cc)
+    target_compile_definitions(scan_test PRIVATE ICEBERG_TEST_ALLOCATION_FAILURE)
+  endif()
 
   add_iceberg_test(table_update_test
                    USE_BUNDLE

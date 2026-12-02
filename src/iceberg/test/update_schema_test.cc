@@ -2378,6 +2378,43 @@ TEST_F(UpdateSchemaTest, TestMoveMissingReferenceColumnFails) {
   EXPECT_THAT(result2, HasErrorMessage("Cannot move y after missing column: items"));
 }
 
+TEST_F(UpdateSchemaTest, TestMoveWithDeletedColumnFails) {
+  ICEBERG_UNWRAP_OR_FAIL(auto update1, table_->NewUpdateSchema());
+  update1->MoveFirst("z").DeleteColumn("z");
+  auto result1 = update1->Apply();
+  EXPECT_THAT(result1, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result1, HasErrorMessage("Cannot move missing column with id"));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto update2, table_->NewUpdateSchema());
+  update2->SetIdentifierFields({}).MoveBefore("x", "z").DeleteColumn("z");
+  auto result2 = update2->Apply();
+  EXPECT_THAT(result2, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result2, HasErrorMessage("before missing reference column with id"));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto update3, table_->NewUpdateSchema());
+  update3->SetIdentifierFields({}).MoveAfter("x", "z").DeleteColumn("z");
+  auto result3 = update3->Apply();
+  EXPECT_THAT(result3, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result3, HasErrorMessage("after missing reference column with id"));
+}
+
+TEST_F(UpdateSchemaTest, TestMoveInDeletedStructIsSkipped) {
+  ICEBERG_UNWRAP_OR_FAIL(auto setup, table_->NewUpdateSchema());
+  auto struct_type = std::make_shared<StructType>(std::vector<SchemaField>{
+      SchemaField(100, "a", int32(), true), SchemaField(101, "b", int32(), true)});
+  setup->AddColumn("s", struct_type);
+  EXPECT_THAT(setup->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto reloaded, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto update, reloaded->NewUpdateSchema());
+  update->MoveBefore("s.a", "s.b").DeleteColumn("s.b").DeleteColumn("s");
+
+  ICEBERG_UNWRAP_OR_FAIL(auto result, update->Apply());
+  ASSERT_TRUE(result.schema != nullptr);
+  ICEBERG_UNWRAP_OR_FAIL(auto s_opt, result.schema->FindFieldByName("s"));
+  EXPECT_FALSE(s_opt.has_value());
+}
+
 TEST_F(UpdateSchemaTest, TestMovePrimitiveMapKeyFails) {
   ICEBERG_UNWRAP_OR_FAIL(auto setup, table_->NewUpdateSchema());
   auto map_type = std::make_shared<MapType>(SchemaField(98, "key", string(), false),

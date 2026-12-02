@@ -166,29 +166,35 @@ Result<std::shared_ptr<::arrow::Scalar>> ToArrowScalar(const Literal& literal,
   }
 }
 
+Result<std::shared_ptr<::arrow::Scalar>> ToArrowStorageScalar(
+    const Literal& literal, const std::shared_ptr<::arrow::DataType>& type,
+    ::arrow::MemoryPool* pool) {
+  const auto& storage_type =
+      type->id() == ::arrow::Type::EXTENSION
+          ? internal::checked_cast<const ::arrow::ExtensionType&>(*type).storage_type()
+          : type;
+  if (literal.IsNull()) {
+    return ::arrow::MakeNullScalar(storage_type);
+  }
+  ICEBERG_ASSIGN_OR_RAISE(auto scalar, ToArrowScalar(literal, pool));
+  if (scalar->type->Equals(*storage_type)) {
+    return scalar;
+  }
+  ::arrow::compute::ExecContext context(pool);
+  ICEBERG_ARROW_ASSIGN_OR_RETURN(
+      auto cast, ::arrow::compute::Cast(scalar, storage_type,
+                                        ::arrow::compute::CastOptions::Safe(), &context));
+  return cast.scalar();
+}
+
 Result<std::shared_ptr<::arrow::Array>> MakeDefaultArray(
     const Literal& literal, const std::shared_ptr<::arrow::DataType>& type,
     int64_t num_rows, ::arrow::MemoryPool* pool) {
-  // An extension type (e.g. `arrow.uuid` for an Iceberg UUID) is backed by a storage
-  // type, and compute::Cast has no kernel that casts a storage array into an extension
-  // type. Materialize the array as the storage type and wrap it in the extension type.
-  if (type->id() == ::arrow::Type::EXTENSION) {
-    const auto& extension_type =
-        internal::checked_cast<const ::arrow::ExtensionType&>(*type);
-    ICEBERG_ASSIGN_OR_RAISE(
-        std::shared_ptr<::arrow::Array> storage,
-        MakeDefaultArray(literal, extension_type.storage_type(), num_rows, pool));
-    return ::arrow::ExtensionType::WrapArray(type, storage);
-  }
-
-  ICEBERG_ASSIGN_OR_RAISE(std::shared_ptr<::arrow::Scalar> scalar,
-                          ToArrowScalar(literal, pool));
-  ICEBERG_ARROW_ASSIGN_OR_RETURN(std::shared_ptr<::arrow::Array> array,
+  ICEBERG_ASSIGN_OR_RAISE(auto scalar, ToArrowStorageScalar(literal, type, pool));
+  ICEBERG_ARROW_ASSIGN_OR_RETURN(auto array,
                                  ::arrow::MakeArrayFromScalar(*scalar, num_rows, pool));
-  if (!array->type()->Equals(*type)) {
-    ICEBERG_ARROW_ASSIGN_OR_RETURN(::arrow::Datum cast_result,
-                                   ::arrow::compute::Cast(array, type));
-    return cast_result.make_array();
+  if (type->id() == ::arrow::Type::EXTENSION) {
+    return ::arrow::ExtensionType::WrapArray(type, array);
   }
   return array;
 }

@@ -36,23 +36,58 @@
 #include "iceberg/file_reader.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/nanoarrow_status_internal.h"
+#include "iceberg/partition_spec.h"
 #include "iceberg/row/arrow_array_wrapper.h"
 #include "iceberg/schema.h"
 #include "iceberg/table_scan.h"
+#include "iceberg/transform.h"
 #include "iceberg/util/macros.h"
 
 namespace iceberg {
 
 namespace {
 
-ReaderOptions MakeReaderOptions(const FileScanTask& task, std::shared_ptr<FileIO> io,
-                                std::shared_ptr<Schema> projection,
-                                std::shared_ptr<Expression> filter, bool case_sensitive,
-                                std::shared_ptr<NameMapping> name_mapping,
-                                ReaderProperties properties,
-                                std::optional<int64_t> first_row_id,
-                                std::optional<int64_t> data_sequence_number) {
+Result<std::unordered_map<int32_t, Literal>> IdentityPartitionConstants(
+    const FileScanTask& task) {
+  const auto& file = *task.data_file();
+  const auto& spec = task.spec();
+  std::unordered_map<int32_t, Literal> id_to_constant;
+  if (!spec) {
+    return id_to_constant;
+  }
+  if (file.partition_spec_id && *file.partition_spec_id != spec->spec_id()) {
+    return InvalidArgument("File {} has partition spec ID {}, but task uses spec {}",
+                           file.file_path, *file.partition_spec_id, spec->spec_id());
+  }
+  if (file.partition.num_fields() != spec->fields().size()) {
+    return InvalidArgument(
+        "Partition of file {} has {} values, but partition spec {} has {} fields",
+        file.file_path, file.partition.num_fields(), spec->spec_id(),
+        spec->fields().size());
+  }
+  for (size_t i = 0; i < spec->fields().size(); ++i) {
+    const auto& field = spec->fields()[i];
+    if (field.transform() == nullptr) {
+      return InvalidArgument("Missing transform for partition field {}",
+                             field.field_id());
+    }
+    if (field.transform()->transform_type() == TransformType::kIdentity) {
+      ICEBERG_ASSIGN_OR_RAISE(auto value, file.partition.ValueAt(i));
+      id_to_constant.emplace(field.source_id(), value.get());
+    }
+  }
+  return id_to_constant;
+}
+
+Result<ReaderOptions> MakeReaderOptions(
+    const FileScanTask& task, std::shared_ptr<FileIO> io,
+    std::shared_ptr<Schema> projection, std::shared_ptr<Expression> filter,
+    bool case_sensitive, std::shared_ptr<NameMapping> name_mapping,
+    ReaderProperties properties, std::optional<int64_t> first_row_id,
+    std::optional<int64_t> data_sequence_number) {
   const auto& data_file = *task.data_file();
+  ICEBERG_ASSIGN_OR_RAISE(auto id_to_constant, IdentityPartitionConstants(task));
+  // TODO(gangwu): Support projection of _spec_id and the table-wide _partition struct.
   return ReaderOptions{
       .path = data_file.file_path,
       .length = static_cast<size_t>(data_file.file_size_in_bytes),
@@ -68,6 +103,7 @@ ReaderOptions MakeReaderOptions(const FileScanTask& task, std::shared_ptr<FileIO
       .first_row_id = first_row_id,
       .data_sequence_number = data_sequence_number,
       .properties = std::move(properties),
+      .id_to_constant = std::move(id_to_constant),
   };
 }
 
@@ -263,9 +299,11 @@ class FileScanTaskReader::Impl {
     }
 
     if (task.delete_files().empty() && !apply_residual) {
-      auto options = MakeReaderOptions(
-          task, io_, projected_schema_, filter, case_sensitive_, name_mapping_,
-          properties_, data_file->first_row_id, data_file->data_sequence_number);
+      ICEBERG_ASSIGN_OR_RAISE(
+          auto options,
+          MakeReaderOptions(task, io_, projected_schema_, filter, case_sensitive_,
+                            name_mapping_, properties_, data_file->first_row_id,
+                            data_file->data_sequence_number));
       ICEBERG_ASSIGN_OR_RAISE(
           auto reader, ReaderFactoryRegistry::Open(data_file->file_format, options));
       return MakeArrowArrayStream(std::move(reader));
@@ -287,9 +325,11 @@ class FileScanTaskReader::Impl {
       required_schema = delete_filter->RequiredSchema();
     }
 
-    auto options = MakeReaderOptions(task, io_, required_schema, filter, case_sensitive_,
-                                     name_mapping_, properties_, data_file->first_row_id,
-                                     data_file->data_sequence_number);
+    ICEBERG_ASSIGN_OR_RAISE(
+        auto options,
+        MakeReaderOptions(task, io_, required_schema, filter, case_sensitive_,
+                          name_mapping_, properties_, data_file->first_row_id,
+                          data_file->data_sequence_number));
     ICEBERG_ASSIGN_OR_RAISE(auto reader,
                             ReaderFactoryRegistry::Open(data_file->file_format, options));
 

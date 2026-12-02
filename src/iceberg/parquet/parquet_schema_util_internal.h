@@ -20,6 +20,7 @@
 #pragma once
 
 #include <optional>
+#include <unordered_map>
 
 #include <parquet/arrow/schema.h>
 #include <parquet/type_fwd.h>
@@ -54,10 +55,15 @@ Status ValidateParquetTypeCompatibility(
 ///
 /// \param expected_schema The Iceberg Schema that defines the expected structure.
 /// \param parquet_schema The Parquet schema to read data from.
+/// \param id_to_constant Identity partition values for missing file field IDs.
+/// \param ids_from_name_mapping Whether the manifest's field IDs were supplied by a
+/// name mapping. Partition values take precedence over mapped fields.
 /// \return The schema projection result with column indices of projected Parquet columns
 /// specified via ParquetExtraAttributes.
-Result<SchemaProjection> Project(const Schema& expected_schema,
-                                 const ::parquet::arrow::SchemaManifest& parquet_schema);
+Result<SchemaProjection> Project(
+    const Schema& expected_schema, const ::parquet::arrow::SchemaManifest& parquet_schema,
+    const std::unordered_map<int32_t, Literal>& id_to_constant = {},
+    bool ids_from_name_mapping = false);
 
 /// \brief Get the selected column indices by walking through the projection result.
 ///

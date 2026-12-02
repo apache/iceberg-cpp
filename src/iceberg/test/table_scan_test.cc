@@ -36,6 +36,7 @@
 
 #include "iceberg/data/data_writer.h"
 #include "iceberg/data/file_scan_task_reader.h"
+#include "iceberg/data/parallel_scan_reader.h"
 #include "iceberg/data_table_scan.h"
 #include "iceberg/expression/expressions.h"
 #include "iceberg/metadata_columns.h"
@@ -149,16 +150,17 @@ class TableScanTest : public ScanTestBase {
   /// single snapshot references them.
   std::shared_ptr<TableMetadata> MakeTaskPlanningMetadata(
       std::vector<ManifestEntry> data_entries,
-      std::vector<ManifestEntry> delete_entries = {}) {
+      std::vector<ManifestEntry> delete_entries = {},
+      std::shared_ptr<PartitionSpec> file_spec = PartitionSpec::Unpartitioned()) {
     constexpr int64_t kSnapshotId = 1000L;
     constexpr int64_t kSequenceNumber = 1L;
 
     std::vector<ManifestFile> manifests;
-    manifests.push_back(WriteDataManifest(GetParam(), kSnapshotId,
-                                          std::move(data_entries), unpartitioned_spec_));
+    manifests.push_back(
+        WriteDataManifest(GetParam(), kSnapshotId, std::move(data_entries), file_spec));
     if (!delete_entries.empty()) {
-      manifests.push_back(WriteDeleteManifest(
-          GetParam(), kSnapshotId, std::move(delete_entries), unpartitioned_spec_));
+      manifests.push_back(WriteDeleteManifest(GetParam(), kSnapshotId,
+                                              std::move(delete_entries), file_spec));
     }
     std::string manifest_list_path =
         WriteManifestList(GetParam(), kSnapshotId, kSequenceNumber, std::move(manifests));
@@ -555,6 +557,7 @@ TEST_P(TableScanTest, PlanRowLineage) {
   ASSERT_EQ(tasks.size(), 1);
   EXPECT_EQ(tasks[0]->data_file()->first_row_id, 0L);
   EXPECT_EQ(tasks[0]->data_file()->data_sequence_number, kDataSequenceNumber);
+  EXPECT_EQ(tasks[0]->data_file()->file_sequence_number, kFileSequenceNumber);
 }
 
 TEST_P(TableScanTest, PlanFilesWithMultipleManifests) {
@@ -812,6 +815,7 @@ TEST_P(TableScanTest, PlanFilesWithDeleteFiles) {
     ASSERT_EQ(planned_tasks.size(), 2);
     for (const auto& task : planned_tasks) {
       ASSERT_EQ(task->delete_files().size(), 1);
+      EXPECT_EQ(task->delete_files().front()->file_sequence_number, 2);
       if (task->data_file()->file_path == "/path/to/data1.parquet") {
         EXPECT_EQ(task->delete_files().front()->file_path, "/path/to/pos_delete.parquet");
       } else {
@@ -1085,6 +1089,49 @@ TEST_P(TableScanTest, PlanTasksUsesFixedByteRangesWithoutUsableManifestOffsets) 
   }
 }
 
+TEST_P(TableScanTest, ParallelScanRejectsMissingHistoricalResidualField) {
+  if (GetParam() < 3) {
+    GTEST_SKIP() << "The unknown type requires format v3";
+  }
+  parquet::RegisterAll();
+  ICEBERG_UNWRAP_OR_FAIL(auto file, WriteParquetDataFile("historical.parquet", 3, 3));
+  auto metadata =
+      MakeTaskPlanningMetadata({MakeEntry(ManifestStatus::kAdded, 1000L, 1L, file)});
+  auto current_schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeRequired(1, "legacy_id", int32()),
+                               schema_->fields()[1],
+                               SchemaField::MakeOptional(3, "id", unknown())},
+      /*schema_id=*/1);
+  metadata->schemas.push_back(current_schema);
+  metadata->current_schema_id = current_schema->schema_id();
+  metadata->last_column_id = 3;
+
+  ICEBERG_UNWRAP_OR_FAIL(auto builder, MakeScanBuilder<DataTableScan>(metadata));
+  builder->UseSnapshot(1000L).Select({"data"}).Filter(Expressions::NotNull("id"));
+  ICEBERG_UNWRAP_OR_FAIL(auto scan, builder->Build());
+  ICEBERG_UNWRAP_OR_FAIL(auto projection, scan->schema());
+  ASSERT_EQ(projection->fields().size(), 1U);
+  EXPECT_EQ(projection->fields()[0].name(), "data");
+  ICEBERG_UNWRAP_OR_FAIL(auto groups, scan->PlanTasksStream());
+
+  test::InlineExecutor executor;
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto stream,
+      ParallelScanReader::Open(std::move(groups),
+                               {.reader_options = {.io = file_io_,
+                                                   .table_schema = current_schema,
+                                                   .projected_schema = projection},
+                                .executor = &executor,
+                                .worker_count = 1,
+                                .max_queued_batches = 1,
+                                .max_queued_bytes = 1024}));
+  auto batches = ::arrow::ImportRecordBatchReader(&stream).ValueOrDie();
+  auto next = batches->Next();
+  ASSERT_FALSE(next.ok());
+  EXPECT_THAT(next.status().message(), testing::HasSubstr("Cannot find field 'id'"));
+  EXPECT_THAT(next.status().message(), testing::HasSubstr("historical.parquet"));
+}
+
 TEST_P(TableScanTest, FixedByteRangesReadEveryParquetRowOnce) {
   parquet::RegisterAll();
 
@@ -1093,8 +1140,19 @@ TEST_P(TableScanTest, FixedByteRangesReadEveryParquetRowOnce) {
                          WriteParquetDataFile("planned-data.parquet", kRows, 50));
   ASSERT_GT(entry_file->split_offsets.size(), 1);
   entry_file->split_offsets.clear();
+
+  // A migrated file stores its region only in the manifest partition tuple.
+  schema_ = std::make_shared<Schema>(
+      std::vector<SchemaField>{schema_->fields()[0], schema_->fields()[1],
+                               SchemaField::MakeRequired(3, "region", string())});
+  ICEBERG_UNWRAP_OR_FAIL(
+      partitioned_spec_,
+      PartitionSpec::Make(1, {{3, 1000, "region", Transform::Identity()}}));
+  entry_file->partition_spec_id = partitioned_spec_->spec_id();
+  entry_file->partition = PartitionValues({Literal::String("CN")});
   auto metadata = MakeTaskPlanningMetadata(
-      {MakeEntry(ManifestStatus::kAdded, 1000L, 1L, entry_file)});
+      {MakeEntry(ManifestStatus::kAdded, 1000L, 1L, entry_file)}, {}, partitioned_spec_);
+  metadata->last_column_id = 3;
 
   const int64_t target = entry_file->file_size_in_bytes / 4;
   ICEBERG_UNWRAP_OR_FAIL(auto builder, MakeScanBuilder<DataTableScan>(metadata));
@@ -1110,13 +1168,17 @@ TEST_P(TableScanTest, FixedByteRangesReadEveryParquetRowOnce) {
   std::vector<int32_t> ids;
   for (const auto& group : groups) {
     for (const auto& task : group->tasks()) {
+      ASSERT_TRUE(task->is_split());
       ICEBERG_UNWRAP_OR_FAIL(auto stream, reader->Open(*task));
       auto batches = ::arrow::ImportRecordBatchReader(&stream).ValueOrDie();
       for (auto next : *batches) {
         ASSERT_TRUE(next.ok()) << next.status();
         const auto& column = static_cast<const ::arrow::Int32Array&>(*(*next)->column(0));
+        const auto& region =
+            static_cast<const ::arrow::StringArray&>(*(*next)->column(2));
         for (int64_t row = 0; row < column.length(); ++row) {
           ids.push_back(column.Value(row));
+          EXPECT_EQ(region.GetView(row), "CN");
         }
       }
     }

@@ -48,6 +48,9 @@ Status IdToFieldVisitor::Visit(const NestedType& type) {
     if (!it.second) {
       return InvalidSchema("Duplicate field id found: {}", field.field_id());
     }
+    if (field.type() == nullptr) {
+      return InvalidSchema("Field '{}' has no type", field.name());
+    }
     ICEBERG_RETURN_UNEXPECTED(VisitTypeInline(*field.type(), this));
   }
   return {};

@@ -790,8 +790,8 @@ Status DeleteFileIndex::Builder::AddEqualityDelete(
   }
   const auto& spec = spec_it->second;
 
-  if (spec->fields().empty()) {
-    // Global equality delete for unpartitioned tables
+  if (spec->IsUnpartitioned()) {
+    // Global equality delete for unpartitioned spec
     ICEBERG_RETURN_UNEXPECTED(global_deletes.Add(std::move(entry)));
   } else {
     // Partition-scoped equality delete

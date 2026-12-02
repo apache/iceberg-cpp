@@ -66,31 +66,41 @@ struct AesGcmStream {
 /// truncation of the file is detected.
 class ICEBERG_BUNDLE_EXPORT AesGcmInputFile : public InputFile {
  public:
-  AesGcmInputFile(std::unique_ptr<InputFile> source, std::vector<uint8_t> key,
-                  std::vector<uint8_t> aad_prefix, int64_t encrypted_length);
+  static Result<std::unique_ptr<AesGcmInputFile>> Make(
+      std::unique_ptr<InputFile> source, std::span<const uint8_t> key,
+      std::span<const uint8_t> aad_prefix, int64_t encrypted_length);
 
   std::string_view location() const override { return source_->location(); }
   Result<int64_t> Size() const override;
   Result<std::unique_ptr<SeekableInputStream>> Open() override;
 
  private:
+  AesGcmInputFile(std::unique_ptr<InputFile> source, std::vector<uint8_t> key,
+                  std::vector<uint8_t> aad_prefix, int64_t encrypted_length,
+                  int64_t plaintext_length);
+
   std::unique_ptr<InputFile> source_;
   std::vector<uint8_t> key_;
   std::vector<uint8_t> aad_prefix_;
   int64_t encrypted_length_;
+  int64_t plaintext_length_;
 };
 
 /// \brief An OutputFile that writes an AGS1 file.
 class ICEBERG_BUNDLE_EXPORT AesGcmOutputFile : public OutputFile {
  public:
-  AesGcmOutputFile(std::unique_ptr<OutputFile> target, std::vector<uint8_t> key,
-                   std::vector<uint8_t> aad_prefix);
+  static Result<std::unique_ptr<AesGcmOutputFile>> Make(
+      std::unique_ptr<OutputFile> target, std::span<const uint8_t> key,
+      std::span<const uint8_t> aad_prefix);
 
   std::string_view location() const override { return target_->location(); }
   Result<std::unique_ptr<PositionOutputStream>> Create() override;
   Result<std::unique_ptr<PositionOutputStream>> CreateOrOverwrite() override;
 
  private:
+  AesGcmOutputFile(std::unique_ptr<OutputFile> target, std::vector<uint8_t> key,
+                   std::vector<uint8_t> aad_prefix);
+
   std::unique_ptr<OutputFile> target_;
   std::vector<uint8_t> key_;
   std::vector<uint8_t> aad_prefix_;

@@ -26,8 +26,10 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 
 #include "iceberg/arrow_c_data.h"
+#include "iceberg/expression/literal.h"
 #include "iceberg/file_format.h"
 #include "iceberg/result.h"
 #include "iceberg/type_fwd.h"
@@ -88,7 +90,7 @@ class ICEBERG_EXPORT ReaderProperties : public ConfigBase<ReaderProperties> {
   /// \brief Validate Arrow batches before merge-on-read projection.
   /// Default: true. Disable only when the reader is trusted to produce valid arrays.
   inline static Entry<bool> kArrowValidateBatch{"read.arrow.validate-batch", true};
-  /// \brief Use footer statistics to prune Parquet row groups.
+  /// \brief Prune Parquet row groups using statistics, dictionaries, and Bloom filters.
   inline static Entry<bool> kParquetRowGroupFilter{
       "read.parquet.row-group-filter.enabled", true};
   /// \brief Skip GenericDatum in Avro reader for better performance.
@@ -129,6 +131,11 @@ struct ICEBERG_EXPORT ReaderOptions {
   std::optional<int64_t> data_sequence_number;
   /// \brief Format-specific or implementation-specific properties.
   ReaderProperties properties;
+
+  /// \brief Identity partition values keyed by Iceberg source field ID.
+  /// For a field ID absent from the file, a supplied value (including null)
+  /// takes precedence over name mapping and the field's initial default.
+  std::unordered_map<int32_t, Literal> id_to_constant;
 };
 
 /// \brief Factory function to create a reader of a specific file format.

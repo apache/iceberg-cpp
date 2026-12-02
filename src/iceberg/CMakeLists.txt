@@ -33,6 +33,8 @@ set(ICEBERG_SOURCES
     deletes/position_delete_index.cc
     deletes/position_delete_range_consumer.cc
     deletes/roaring_position_bitmap.cc
+    encryption/encrypted_files.cc
+    encryption/encryption_manager.cc
     encryption/key_management_client.cc
     encryption/standard_key_metadata.cc
     expression/aggregate.cc
@@ -161,6 +163,7 @@ set(ICEBERG_SOURCES
     util/decimal.cc
     util/gzip_internal.cc
     util/location_util.cc
+    util/mumbling_bitmap.cc
     util/murmurhash3_internal.cc
     util/property_util.cc
     util/retry_util.cc
@@ -177,6 +180,8 @@ set(ICEBERG_SOURCES
     util/type_util.cc
     util/url_encoder.cc
     util/uuid.cc
+    view/view_metadata.cc
+    view/view_version.cc
     util/zstd_internal.cc)
 
 set(ICEBERG_STATIC_BUILD_INTERFACE_LIBS)
@@ -257,11 +262,13 @@ if(MSVC_TOOLCHAIN)
 endif()
 
 set(ICEBERG_DATA_SOURCES
+    data/arrow_batch_sizer.cc
     data/data_writer.cc
     data/delete_filter.cc
     data/delete_loader.cc
     data/equality_delete_writer.cc
     data/file_scan_task_reader.cc
+    data/parallel_scan_reader.cc
     data/position_delete_writer.cc
     data/writer.cc)
 
@@ -271,13 +278,14 @@ set(ICEBERG_DATA_STATIC_INSTALL_INTERFACE_LIBS)
 set(ICEBERG_DATA_SHARED_INSTALL_INTERFACE_LIBS)
 
 list(APPEND ICEBERG_DATA_STATIC_BUILD_INTERFACE_LIBS
-     "$<IF:$<TARGET_EXISTS:iceberg_static>,iceberg_static,iceberg_shared>")
+     "$<IF:$<TARGET_EXISTS:iceberg_static>,iceberg_static,iceberg_shared>"
+     Threads::Threads)
 list(APPEND ICEBERG_DATA_SHARED_BUILD_INTERFACE_LIBS
      "$<IF:$<TARGET_EXISTS:iceberg_shared>,iceberg_shared,iceberg_static>")
 list(APPEND
      ICEBERG_DATA_STATIC_INSTALL_INTERFACE_LIBS
      "$<IF:$<TARGET_EXISTS:iceberg::iceberg_static>,iceberg::iceberg_static,iceberg::iceberg_shared>"
-)
+     Threads::Threads)
 list(APPEND
      ICEBERG_DATA_SHARED_INSTALL_INTERFACE_LIBS
      "$<IF:$<TARGET_EXISTS:iceberg::iceberg_shared>,iceberg::iceberg_shared,iceberg::iceberg_static>"
@@ -290,6 +298,8 @@ add_iceberg_lib(iceberg_data
                 ${ICEBERG_INCLUDES}
                 SHARED_LINK_LIBS
                 ${ICEBERG_DATA_SHARED_BUILD_INTERFACE_LIBS}
+                SHARED_PRIVATE_LINK_LIBS
+                Threads::Threads
                 STATIC_LINK_LIBS
                 ${ICEBERG_DATA_STATIC_BUILD_INTERFACE_LIBS}
                 STATIC_INSTALL_INTERFACE_LIBS
@@ -315,6 +325,7 @@ add_subdirectory(util)
 add_subdirectory(inspect)
 add_subdirectory(metrics)
 add_subdirectory(logging)
+add_subdirectory(view)
 
 if(ICEBERG_BUILD_BUNDLE)
   set(ICEBERG_BUNDLE_SOURCES
@@ -333,12 +344,16 @@ if(ICEBERG_BUILD_BUNDLE)
       avro/avro_register.cc
       avro/avro_schema_util.cc
       avro/avro_stream_internal.cc
+      encryption/encryption_register.cc
+      parquet/parquet_bloom_row_group_filter.cc
       parquet/parquet_data_util.cc
+      parquet/parquet_dictionary_row_group_filter.cc
       parquet/parquet_metrics.cc
       parquet/parquet_metrics_row_group_filter.cc
       parquet/parquet_reader.cc
       parquet/parquet_register.cc
       parquet/parquet_schema_util.cc
+      parquet/parquet_value_util.cc
       parquet/parquet_writer.cc
       parquet/row_number_reader.cc)
 
@@ -347,7 +362,9 @@ if(ICEBERG_BUILD_BUNDLE)
          ICEBERG_BUNDLE_SOURCES
          encryption/aes_gcm.cc
          encryption/aes_gcm_stream.cc
-         encryption/in_memory_kms.cc)
+         encryption/encryption_util.cc
+         encryption/in_memory_kms.cc
+         encryption/standard_encryption_manager.cc)
   endif()
 
   # Libraries to link with exported libiceberg_bundle.{so,a}.
@@ -422,6 +439,11 @@ if(ICEBERG_BUILD_BUNDLE)
 
   foreach(target iceberg_bundle_static iceberg_bundle_shared)
     if(TARGET ${target})
+      if(ICEBERG_ENCRYPTION)
+        target_compile_definitions(${target} PRIVATE ICEBERG_ENCRYPTION_ENABLED=1)
+      else()
+        target_compile_definitions(${target} PRIVATE ICEBERG_ENCRYPTION_ENABLED=0)
+      endif()
       if(ICEBERG_S3)
         target_compile_definitions(${target}
                                    PUBLIC "$<BUILD_INTERFACE:ICEBERG_S3_ENABLED=1>")

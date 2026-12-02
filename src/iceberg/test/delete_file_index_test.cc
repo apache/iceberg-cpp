@@ -67,6 +67,12 @@ class DeleteFileIndexTest : public testing::TestWithParam<int8_t> {
             /*spec_id=*/1, {PartitionField(/*source_id=*/2, /*field_id=*/1000,
                                            "data_bucket", Transform::Bucket(16))}));
 
+    // All-void spec: the bucket field of partitioned_spec_ dropped the way v1 drops
+    // partition fields, by replacing its transform with void
+    ICEBERG_UNWRAP_OR_FAIL(
+        void_spec_, PartitionSpec::Make(
+                        2, {PartitionField(2, 1000, "data_bucket", Transform::Void())}));
+
     // Unpartitioned spec
     unpartitioned_spec_ = PartitionSpec::Unpartitioned();
 
@@ -188,6 +194,7 @@ class DeleteFileIndexTest : public testing::TestWithParam<int8_t> {
 
   std::unordered_map<int32_t, std::shared_ptr<PartitionSpec>> GetSpecsById() {
     return {{partitioned_spec_->spec_id(), partitioned_spec_},
+            {void_spec_->spec_id(), void_spec_},
             {unpartitioned_spec_->spec_id(), unpartitioned_spec_}};
   }
 
@@ -210,6 +217,7 @@ class DeleteFileIndexTest : public testing::TestWithParam<int8_t> {
   std::shared_ptr<FileIO> file_io_;
   std::shared_ptr<Schema> schema_;
   std::shared_ptr<PartitionSpec> partitioned_spec_;
+  std::shared_ptr<PartitionSpec> void_spec_;
   std::shared_ptr<PartitionSpec> unpartitioned_spec_;
 
   std::shared_ptr<DataFile> file_a_;
@@ -723,6 +731,26 @@ TEST_P(DeleteFileIndexTest, TestPartitionedTableScanWithGlobalDeletes) {
   ICEBERG_UNWRAP_OR_FAIL(auto deletes, index->ForDataFile(1, *file_a_));
   EXPECT_EQ(deletes.size(), 1);
   EXPECT_EQ(deletes[0]->file_path, "/path/to/eq-delete.parquet");
+}
+
+TEST_P(DeleteFileIndexTest, TestPartitionedTableScanWithAllVoidSpecEqDeletes) {
+  auto version = GetParam();
+
+  auto eq_delete = MakeEqualityDeleteFile("/path/to/void-eq-delete.parquet",
+                                          PartitionValues({Literal::Null(string())}),
+                                          void_spec_->spec_id());
+
+  std::vector<ManifestEntry> entries;
+  entries.push_back(MakeDeleteEntry(1000L, 2, eq_delete));
+
+  auto manifest = WriteDeleteManifest(version, 1000L, std::move(entries), void_spec_);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto index, BuildIndex({manifest}));
+  EXPECT_TRUE(index->has_equality_deletes());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto deletes, index->ForDataFile(1, *file_a_));
+  ASSERT_EQ(deletes.size(), 1);
+  EXPECT_EQ(deletes[0]->file_path, "/path/to/void-eq-delete.parquet");
 }
 
 TEST_P(DeleteFileIndexTest, TestPartitionedTableScanWithGlobalAndPartitionDeletes) {

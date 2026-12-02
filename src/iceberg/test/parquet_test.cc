@@ -244,7 +244,8 @@ class ParquetReaderTest : public TempFileTestBase {
     temp_parquet_file_ = "parquet_reader_test.parquet";
   }
 
-  void CreateSimpleParquetFile() {
+  void CreateSimpleParquetFile(
+      std::string_view rows = R"([[1, "Foo"],[2, "Bar"],[3, "Baz"]])") {
     auto schema = std::make_shared<Schema>(
         std::vector<SchemaField>{SchemaField::MakeRequired(1, "id", int32()),
                                  SchemaField::MakeOptional(2, "name", string())});
@@ -254,8 +255,7 @@ class ParquetReaderTest : public TempFileTestBase {
     auto arrow_schema = ::arrow::ImportType(&arrow_c_schema).ValueOrDie();
 
     auto array =
-        ::arrow::json::ArrayFromJSONString(::arrow::struct_(arrow_schema->fields()),
-                                           R"([[1, "Foo"],[2, "Bar"],[3, "Baz"]])")
+        ::arrow::json::ArrayFromJSONString(::arrow::struct_(arrow_schema->fields()), rows)
             .ValueOrDie();
 
     WriterProperties writer_properties;
@@ -517,6 +517,23 @@ class ParquetReaderTest : public TempFileTestBase {
   std::string temp_parquet_file_;
 };
 
+TEST_F(ParquetReaderTest, ReadsPartitionValuesOnlyForMissingFieldIds) {
+  ASSERT_NO_FATAL_FAILURE(CreateSimpleParquetFile(R"([[1,"Foo"],[2,null],[3,"Baz"]])"));
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeOptional(2, "renamed", string()),
+                               SchemaField::MakeRequired(3, "constant", int64()),
+                               SchemaField::MakeOptional(4, "missing", string())});
+
+  ReaderOptions options{.path = temp_parquet_file_, .io = file_io_, .projection = schema};
+  options.id_to_constant = {
+      {2, Literal::String("CN")}, {3, Literal::Int(7)}, {4, Literal::Null(unknown())}};
+  ICEBERG_UNWRAP_OR_FAIL(auto reader,
+                         ReaderFactoryRegistry::Open(FileFormatType::kParquet, options));
+  ASSERT_NO_FATAL_FAILURE(
+      VerifyNextBatch(*reader, R"([["Foo",7,null],[null,7,null],["Baz",7,null]])"));
+  VerifyExhausted(*reader);
+}
+
 TEST_F(ParquetReaderTest, ReadTwoFields) {
   CreateSimpleParquetFile();
 
@@ -552,26 +569,31 @@ TEST_F(ParquetReaderTest, ReadWithoutFieldIdsOrNameMapping) {
 TEST_F(ParquetReaderTest, ReadWithNameMapping) {
   ASSERT_NO_FATAL_FAILURE(CreateParquetFileWithoutFieldIds(
       ::arrow::struct_({::arrow::field("id", ::arrow::int32()),
-                        ::arrow::field("name", ::arrow::utf8())}),
-      R"([[1, "Foo"], [2, "Bar"], [3, "Baz"]])"));
+                        ::arrow::field("name", ::arrow::utf8()),
+                        ::arrow::field("region", ::arrow::utf8())}),
+      R"([[1, "Foo", "US"], [2, "Bar", "US"]])"));
   auto schema = std::make_shared<Schema>(std::vector<SchemaField>{
       SchemaField::MakeOptional(2, "full_name", string()),
       SchemaField::MakeOptional(1, "id", int64()),
       SchemaField::MakeOptional(3, "extra", string()),
+      SchemaField::MakeOptional(4, "region", string()),
   });
   auto mapping = NameMapping::Make({
       MappedField{.names = {"id"}, .field_id = 1},
       MappedField{.names = {"name", "full_name"}, .field_id = 2},
+      MappedField{.names = {"region"}, .field_id = 4},
   });
 
   ICEBERG_UNWRAP_OR_FAIL(
-      auto reader, ReaderFactoryRegistry::Open(FileFormatType::kParquet,
-                                               {.path = temp_parquet_file_,
-                                                .io = file_io_,
-                                                .projection = schema,
-                                                .name_mapping = std::move(mapping)}));
-  ASSERT_NO_FATAL_FAILURE(VerifyNextBatch(
-      *reader, R"([["Foo", 1, null], ["Bar", 2, null], ["Baz", 3, null]])"));
+      auto reader,
+      ReaderFactoryRegistry::Open(FileFormatType::kParquet,
+                                  {.path = temp_parquet_file_,
+                                   .io = file_io_,
+                                   .projection = schema,
+                                   .name_mapping = std::move(mapping),
+                                   .id_to_constant = {{4, Literal::String("CN")}}}));
+  ASSERT_NO_FATAL_FAILURE(
+      VerifyNextBatch(*reader, R"([["Foo", 1, null, "CN"], ["Bar", 2, null, "CN"]])"));
   ASSERT_NO_FATAL_FAILURE(VerifyExhausted(*reader));
 }
 

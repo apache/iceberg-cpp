@@ -34,6 +34,7 @@
 #include <arrow/util/key_value_metadata.h>
 #include <parquet/arrow/reader.h>
 #include <parquet/arrow/schema.h>
+#include <parquet/bloom_filter_reader.h>
 #include <parquet/file_reader.h>
 #include <parquet/properties.h>
 
@@ -41,7 +42,9 @@
 #include "iceberg/arrow/arrow_status_internal.h"
 #include "iceberg/arrow/metadata_column_util_internal.h"
 #include "iceberg/expression/binder.h"
+#include "iceberg/parquet/parquet_bloom_row_group_filter_internal.h"
 #include "iceberg/parquet/parquet_data_util_internal.h"
+#include "iceberg/parquet/parquet_dictionary_row_group_filter_internal.h"
 #include "iceberg/parquet/parquet_metrics_row_group_filter_internal.h"
 #include "iceberg/parquet/parquet_register.h"
 #include "iceberg/parquet/parquet_schema_util_internal.h"
@@ -60,9 +63,10 @@ Result<std::shared_ptr<::arrow::io::RandomAccessFile>> OpenInputStream(
   return arrow::OpenArrowInputStream(options.io, options.path, options.length);
 }
 
-Result<SchemaProjection> BuildProjection(::parquet::arrow::FileReader* reader,
-                                         const Schema& read_schema,
-                                         const NameMapping* name_mapping) {
+Result<SchemaProjection> BuildProjection(
+    ::parquet::arrow::FileReader* reader, const Schema& read_schema,
+    const NameMapping* name_mapping,
+    const std::unordered_map<int32_t, Literal>& id_to_constant) {
   auto metadata = reader->parquet_reader()->metadata();
 
   if (!HasFieldIds(metadata->schema()->schema_root())) {
@@ -75,11 +79,11 @@ Result<SchemaProjection> BuildProjection(::parquet::arrow::FileReader* reader,
         metadata->schema(), metadata->key_value_metadata(), reader->properties(),
         &schema_manifest));
     ApplyNameMapping(*name_mapping, &schema_manifest);
-    return Project(read_schema, schema_manifest);
+    return Project(read_schema, schema_manifest, id_to_constant,
+                   /*ids_from_name_mapping=*/true);
   }
 
-  ICEBERG_ASSIGN_OR_RAISE(auto projection, Project(read_schema, reader->manifest()));
-  return projection;
+  return Project(read_schema, reader->manifest(), id_to_constant);
 }
 
 // Stored ARROW:schema metadata can override ArrowReaderProperties::set_list_type().
@@ -133,6 +137,8 @@ class ParquetReader::Impl {
 
     read_schema_ = options.projection;
     stats_filter_.reset();
+    dictionary_filter_.reset();
+    bloom_filter_.reset();
 
     // Prepare reader properties
     ::parquet::ReaderProperties reader_properties(pool_);
@@ -153,8 +159,9 @@ class ParquetReader::Impl {
                                                     arrow_reader_properties));
 
     // Project read schema onto the Parquet file schema
-    ICEBERG_ASSIGN_OR_RAISE(projection_, BuildProjection(reader_.get(), *read_schema_,
-                                                         options.name_mapping.get()));
+    ICEBERG_ASSIGN_OR_RAISE(
+        projection_, BuildProjection(reader_.get(), *read_schema_,
+                                     options.name_mapping.get(), options.id_to_constant));
     if (options.filter &&
         options.properties.Get(ReaderProperties::kParquetRowGroupFilter)) {
       auto filter = options.filter;
@@ -165,9 +172,14 @@ class ParquetReader::Impl {
       }
       ICEBERG_ASSIGN_OR_RAISE(stats_filter_, ParquetMetricsRowGroupFilter::Make(
                                                  filter, *reader_->manifest().descr));
+      ICEBERG_ASSIGN_OR_RAISE(
+          dictionary_filter_,
+          ParquetDictionaryRowGroupFilter::Make(filter, *reader_->manifest().descr));
+      ICEBERG_ASSIGN_OR_RAISE(bloom_filter_, ParquetBloomRowGroupFilter::Make(
+                                                 filter, *reader_->manifest().descr));
     }
 
-    ICEBERG_RETURN_UNEXPECTED(PlanRowGroups(options));
+    ICEBERG_RETURN_UNEXPECTED(PlanRowGroups(options, reader_properties));
 
     metadata_context_ = {.file_path = options.path,
                          .first_row_id = options.first_row_id,
@@ -257,7 +269,8 @@ class ParquetReader::Impl {
   }
 
  private:
-  Status PlanRowGroups(const ReaderOptions& options) {
+  Status PlanRowGroups(const ReaderOptions& options,
+                       const ::parquet::ReaderProperties& reader_properties) {
     auto metadata = reader_->parquet_reader()->metadata();
     if (options.split.has_value()) {
       const auto& split = *options.split;
@@ -300,6 +313,21 @@ class ParquetReader::Impl {
         auto row_group = metadata->RowGroup(row_group_index);
         ICEBERG_ASSIGN_OR_RAISE(
             auto should_read, stats_filter_->ShouldRead(reader_->manifest(), *row_group));
+        if (should_read && dictionary_filter_) {
+          ICEBERG_ASSIGN_OR_RAISE(
+              should_read, dictionary_filter_->ShouldRead(reader_->manifest(), *metadata,
+                                                          row_group_index, input_stream_,
+                                                          reader_properties));
+        }
+        if (should_read && bloom_filter_) {
+          auto make_bloom_reader = [this, row_group_index] {
+            return reader_->parquet_reader()->GetBloomFilterReader().RowGroup(
+                row_group_index);
+          };
+          ICEBERG_ASSIGN_OR_RAISE(
+              should_read, bloom_filter_->ShouldRead(reader_->manifest(), *row_group,
+                                                     make_bloom_reader));
+        }
         if (should_read) {
           row_group_indices_[selected_count++] = row_group_index;
         }
@@ -357,6 +385,8 @@ class ParquetReader::Impl {
   std::shared_ptr<::iceberg::Schema> read_schema_;
   // Footer-statistics filter for row group pruning, if enabled.
   std::unique_ptr<ParquetMetricsRowGroupFilter> stats_filter_;
+  std::unique_ptr<ParquetDictionaryRowGroupFilter> dictionary_filter_;
+  std::unique_ptr<ParquetBloomRowGroupFilter> bloom_filter_;
   // The projection result to apply to the read schema.
   SchemaProjection projection_;
   // The input stream to read Parquet file.

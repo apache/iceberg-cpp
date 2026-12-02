@@ -24,7 +24,9 @@
 
 #include <concepts>
 #include <memory>
+#include <string>
 #include <typeinfo>
+#include <variant>
 
 #include "iceberg/expression/aggregate.h"
 #include "iceberg/expression/expression.h"
@@ -33,6 +35,7 @@
 #include "iceberg/expression/term.h"
 #include "iceberg/iceberg_export.h"
 #include "iceberg/result.h"
+#include "iceberg/type.h"
 #include "iceberg/util/checked_cast.h"
 #include "iceberg/util/macros.h"
 
@@ -233,9 +236,17 @@ class ICEBERG_EXPORT BoundVisitor : public ExpressionVisitor<R> {
           case Expression::Operation::kNotEq:
             return NotEq(pred->term(), literal_pred.literal());
           case Expression::Operation::kStartsWith:
-            return StartsWith(pred->term(), literal_pred.literal());
-          case Expression::Operation::kNotStartsWith:
-            return NotStartsWith(pred->term(), literal_pred.literal());
+          case Expression::Operation::kNotStartsWith: {
+            const auto& prefix = literal_pred.literal();
+            if (pred->term()->type()->type_id() != TypeId::kString ||
+                !std::holds_alternative<std::string>(prefix.value())) {
+              return InvalidExpression("{} requires a string term and a string prefix",
+                                       ToString(pred->op()));
+            }
+            return pred->op() == Expression::Operation::kStartsWith
+                       ? StartsWith(pred->term(), prefix)
+                       : NotStartsWith(pred->term(), prefix);
+          }
           default:
             return InvalidExpression("Invalid operation for BoundLiteralPredicate: {}",
                                      ToString(pred->op()));
@@ -326,6 +337,62 @@ Result<R> Visit(const std::shared_ptr<Expression>& expr, V& visitor) {
     }
     default:
       return InvalidExpression("Unknown expression operation: {}", expr->ToString());
+  }
+}
+
+/// \brief Traverse an expression tree with a boolean visitor, short-circuiting And/Or.
+///
+/// Like Visit, but skips the right child of an And when the left child is false and of
+/// an Or when the left child is true, so errors from a skipped child are not reported.
+/// Mirrors Java's ExpressionVisitors.visitEvaluator.
+///
+/// \tparam V The visitor type (must derive from ExpressionVisitor<bool>)
+/// \param expr The expression to traverse
+/// \param visitor The visitor to use for traversal
+/// \return The result produced by the visitor for the root expression node
+template <typename V>
+  requires std::derived_from<V, ExpressionVisitor<bool>>
+Result<bool> VisitEvaluator(const std::shared_ptr<Expression>& expr, V& visitor) {
+  ICEBERG_DCHECK(expr != nullptr, "Expression cannot be null");
+
+  if (expr->is_bound_predicate()) {
+    return visitor.Predicate(std::dynamic_pointer_cast<BoundPredicate>(expr));
+  }
+
+  if (expr->is_unbound_predicate()) {
+    return visitor.Predicate(std::dynamic_pointer_cast<UnboundPredicate>(expr));
+  }
+
+  switch (expr->op()) {
+    case Expression::Operation::kNot: {
+      const auto& not_expr = internal::checked_pointer_cast<Not>(expr);
+      ICEBERG_ASSIGN_OR_RAISE(auto child_result,
+                              VisitEvaluator(not_expr->child(), visitor));
+      return visitor.Not(child_result);
+    }
+    case Expression::Operation::kAnd: {
+      const auto& and_expr = internal::checked_pointer_cast<And>(expr);
+      ICEBERG_ASSIGN_OR_RAISE(auto left_result,
+                              VisitEvaluator(and_expr->left(), visitor));
+      if (!left_result) {
+        return visitor.AlwaysFalse();
+      }
+      ICEBERG_ASSIGN_OR_RAISE(auto right_result,
+                              VisitEvaluator(and_expr->right(), visitor));
+      return visitor.And(left_result, right_result);
+    }
+    case Expression::Operation::kOr: {
+      const auto& or_expr = internal::checked_pointer_cast<Or>(expr);
+      ICEBERG_ASSIGN_OR_RAISE(auto left_result, VisitEvaluator(or_expr->left(), visitor));
+      if (left_result) {
+        return visitor.AlwaysTrue();
+      }
+      ICEBERG_ASSIGN_OR_RAISE(auto right_result,
+                              VisitEvaluator(or_expr->right(), visitor));
+      return visitor.Or(left_result, right_result);
+    }
+    default:
+      return Visit<bool, V>(expr, visitor);
   }
 }
 
