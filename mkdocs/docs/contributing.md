@@ -109,10 +109,10 @@ Then select `Dev Containers: Reopen in Container` from the Command Palette.
 
 ### Running module tests
 
-The AWS, Hive, and SQL Catalog test suites run automatically on pull requests
-and pushes to `main` that change a module's source directories, tests, or
-build files. Changes limited to shared CMake configuration or workflow files
-skip all three suites by default.
+On pull requests, the AWS, Hive, and SQL Catalog suites run automatically
+when their C++ source files or headers change. For AWS this covers S3 and
+SigV4. Changes limited to CMake files, shared tests, scripts, or workflows
+skip these suites. Every push to `main` or to a tag runs all three suites.
 
 To request a suite for any open pull request, a contributor with write access
 can post the corresponding command as a separate PR comment.

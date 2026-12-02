@@ -20,17 +20,13 @@ name: Hive Tests
 on:
   push:
     branches: [main]
-    paths: &module_paths
-      - 'src/iceberg/catalog/hive/**'
-      - 'thirdparty/hive_metastore/**'
-      - 'src/iceberg/test/hive_*'
-      - 'src/iceberg/test/hms_*'
-      - 'dev/update_hive_thrift.sh'
-      - 'ci/scripts/build_iceberg.sh'
-      - '!**/*.md'
+    tags: ['**']
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: *module_paths
+    paths:
+      - 'src/iceberg/catalog/hive/**/*.cc'
+      - 'src/iceberg/catalog/hive/**/*.cpp'
+      - 'src/iceberg/catalog/hive/**/*.h'
   workflow_call:
     inputs:
       pr_head_sha:
@@ -39,7 +35,7 @@ on:
         required: true
 
 concurrency:
-  group: hive-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number || github.sha }}
+  group: hive-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.number || github.event.issue.number || github.sha }}
   cancel-in-progress: true
 
 permissions:

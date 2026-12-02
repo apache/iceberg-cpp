@@ -20,20 +20,16 @@ name: AWS Tests
 on:
   push:
     branches: [main]
-    paths: &module_paths
-      - 'src/iceberg/arrow/**'
-      - 'src/iceberg/catalog/rest/auth/**'
-      - 'src/iceberg/catalog/rest/http_*'
-      - 'src/iceberg/catalog/rest/rest_file_io.*'
-      - 'src/iceberg/catalog/rest/CMakeLists.txt'
-      - 'src/iceberg/test/*arrow*io*'
-      - 'src/iceberg/test/sigv4*'
-      - 'ci/scripts/build_iceberg.sh'
-      - 'ci/scripts/start_object_store.sh'
-      - '!**/*.md'
+    tags: ['**']
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: *module_paths
+    paths:
+      - 'src/iceberg/arrow/s3/**/*.cc'
+      - 'src/iceberg/arrow/s3/**/*.cpp'
+      - 'src/iceberg/arrow/s3/**/*.h'
+      - 'src/iceberg/catalog/rest/auth/sigv4*.cc'
+      - 'src/iceberg/catalog/rest/auth/sigv4*.cpp'
+      - 'src/iceberg/catalog/rest/auth/sigv4*.h'
   workflow_call:
     inputs:
       pr_head_sha:
@@ -42,7 +38,7 @@ on:
         required: true
 
 concurrency:
-  group: aws-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number || github.sha }}
+  group: aws-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.number || github.event.issue.number || github.sha }}
   cancel-in-progress: true
 
 permissions:

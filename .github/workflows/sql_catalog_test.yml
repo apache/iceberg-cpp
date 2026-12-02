@@ -20,13 +20,13 @@ name: SQL Catalog Tests
 on:
   push:
     branches: [main]
-    paths: &module_paths
-      - 'src/iceberg/catalog/sql/**'
-      - 'src/iceberg/test/sql_catalog_*'
-      - '!**/*.md'
+    tags: ['**']
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: *module_paths
+    paths:
+      - 'src/iceberg/catalog/sql/**/*.cc'
+      - 'src/iceberg/catalog/sql/**/*.cpp'
+      - 'src/iceberg/catalog/sql/**/*.h'
   workflow_call:
     inputs:
       pr_head_sha:
@@ -35,7 +35,7 @@ on:
         required: true
 
 concurrency:
-  group: sql-catalog-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number || github.sha }}
+  group: sql-catalog-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.number || github.event.issue.number || github.sha }}
   cancel-in-progress: true
 
 permissions:
