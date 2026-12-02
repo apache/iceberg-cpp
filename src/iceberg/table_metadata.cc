@@ -321,6 +321,45 @@ Result<std::shared_ptr<Snapshot>> TableMetadata::SnapshotById(int64_t snapshot_i
   return *iter;
 }
 
+Status TableMetadata::Validate() const {
+  if (format_version > 1) {
+    ICEBERG_CHECK(last_sequence_number >= kInitialSequenceNumber,
+                  "last-sequence-number cannot be negative: {}", last_sequence_number);
+  }
+  if (format_version >= kMinFormatVersionRowLineage) {
+    ICEBERG_CHECK(next_row_id >= kInitialRowId, "next-row-id cannot be negative: {}",
+                  next_row_id);
+  }
+  for (const auto& snapshot : snapshots) {
+    ICEBERG_CHECK(snapshot != nullptr, "Cannot validate a null snapshot");
+    if (format_version > 1) {
+      ICEBERG_CHECK(snapshot->sequence_number >= kInitialSequenceNumber,
+                    "Snapshot {} sequence-number cannot be negative: {}",
+                    snapshot->snapshot_id, snapshot->sequence_number);
+      ICEBERG_CHECK(
+          last_sequence_number >= snapshot->sequence_number,
+          "last-sequence-number {} is below retained snapshot {} sequence-number {}",
+          last_sequence_number, snapshot->snapshot_id, snapshot->sequence_number);
+    }
+    if (format_version >= kMinFormatVersionRowLineage &&
+        snapshot->first_row_id.has_value()) {
+      ICEBERG_CHECK(snapshot->added_rows.has_value(),
+                    "Snapshot {} has first-row-id but no added-rows",
+                    snapshot->snapshot_id);
+      const auto first_row_id = snapshot->first_row_id.value();
+      ICEBERG_CHECK(first_row_id >= 0 && snapshot->added_rows.value() >= 0,
+                    "Snapshot {} row lineage fields must be non-negative",
+                    snapshot->snapshot_id);
+      // added-rows is an upper bound. Writers may advance next-row-id using the
+      // number of IDs actually assigned.
+      ICEBERG_CHECK(first_row_id <= next_row_id,
+                    "next-row-id {} is below retained snapshot {} first-row-id {}",
+                    next_row_id, snapshot->snapshot_id, first_row_id);
+    }
+  }
+  return {};
+}
+
 int64_t TableMetadata::NextSequenceNumber() const {
   return format_version > 1 ? last_sequence_number + 1 : kInitialSequenceNumber;
 }
@@ -498,7 +537,9 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataUtil::Read(
   }
 
   ICEBERG_ASSIGN_OR_RAISE(auto json, FromJsonString(content));
-  return TableMetadataFromJson(json);
+  ICEBERG_ASSIGN_OR_RAISE(auto metadata, TableMetadataFromJson(json));
+  ICEBERG_RETURN_UNEXPECTED(metadata->Validate());
+  return metadata;
 }
 
 Result<std::string> TableMetadataUtil::Write(FileIO& io, const TableMetadata* base,
@@ -514,6 +555,7 @@ Result<std::string> TableMetadataUtil::Write(FileIO& io, const TableMetadata* ba
 Status TableMetadataUtil::Write(FileIO& io, const std::string& location,
                                 const TableMetadata& metadata) {
   ICEBERG_ASSIGN_OR_RAISE(auto codec_type, Codec::FromFileName(location));
+  ICEBERG_RETURN_UNEXPECTED(metadata.Validate());
   ICEBERG_ASSIGN_OR_RAISE(auto json, ToJson(metadata));
   ICEBERG_ASSIGN_OR_RAISE(auto json_string, ToJsonString(json));
 
@@ -1115,12 +1157,22 @@ Status TableMetadataBuilder::Impl::AddSnapshot(std::shared_ptr<Snapshot> snapsho
                 "Attempting to add a snapshot before a sort order is added");
   ICEBERG_CHECK(!snapshots_by_id_.contains(snapshot->snapshot_id),
                 "Snapshot already exists for id: {}", snapshot->snapshot_id);
-  if (metadata_.format_version != 1 &&
-      snapshot->sequence_number <= metadata_.last_sequence_number &&
-      snapshot->parent_snapshot_id.has_value()) {
-    return RetryableValidationFailed(
-        "Cannot add snapshot with sequence number {} older than last sequence number {}",
-        snapshot->sequence_number, metadata_.last_sequence_number);
+  if (metadata_.format_version > 1) {
+    ICEBERG_CHECK(snapshot->sequence_number >= TableMetadata::kInitialSequenceNumber,
+                  "Snapshot {} sequence-number cannot be negative: {}",
+                  snapshot->snapshot_id, snapshot->sequence_number);
+    // Keep accepting parentless sequence zero for initialization and legacy snapshots.
+    const bool initial_sequence =
+        snapshot->sequence_number == TableMetadata::kInitialSequenceNumber &&
+        metadata_.last_sequence_number == TableMetadata::kInitialSequenceNumber &&
+        !snapshot->parent_snapshot_id.has_value();
+    if (snapshot->sequence_number <= metadata_.last_sequence_number &&
+        !initial_sequence) {
+      return RetryableValidationFailed(
+          "Cannot add snapshot with sequence number {} not newer than last sequence "
+          "number {}",
+          snapshot->sequence_number, metadata_.last_sequence_number);
+    }
   }
 
   metadata_.last_sequence_number = snapshot->sequence_number;
@@ -1448,6 +1500,7 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataBuilder::Impl::Build() {
                           UpdateSnapshotLog(metadata_.current_snapshot_id));
 
   // 5. Create and return the TableMetadata
+  ICEBERG_RETURN_UNEXPECTED(metadata_.Validate());
   return std::make_unique<TableMetadata>(std::move(metadata_));
 }
 

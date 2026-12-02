@@ -100,6 +100,22 @@ TEST_F(MetadataIOTest, ReadWriteMetadata) {
   EXPECT_EQ(*metadata_read, metadata);
 }
 
+TEST_F(MetadataIOTest, ValidatesMetadataOnReadAndWriteOutsideJsonSerde) {
+  auto metadata = PrepareMetadata();
+  metadata.format_version = 2;
+  metadata.snapshots.front()->sequence_number = 1;
+  auto write = TableMetadataUtil::Write(*io_, temp_filepath_, metadata);
+  EXPECT_THAT(write, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(write, HasErrorMessage("last-sequence-number"));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(metadata));
+  EXPECT_THAT(TableMetadataFromJson(json), IsOk());
+  ASSERT_THAT(io_->WriteFile(temp_filepath_, json.dump()), IsOk());
+  auto read = TableMetadataUtil::Read(*io_, temp_filepath_);
+  EXPECT_THAT(read, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(read, HasErrorMessage("last-sequence-number"));
+}
+
 TEST_F(MetadataIOTest, ReadWriteCompressedMetadata) {
   TableMetadata metadata = PrepareMetadata();
 
