@@ -1463,6 +1463,57 @@ TEST(TableMetadataBuilderTest, RemoveSnapshotRef) {
   EXPECT_TRUE(metadata->refs.contains("ref1"));
 }
 
+TEST(TableMetadataBuilderTest, StaleParentlessSnapshotIsRetryable) {
+  auto base = CreateBaseMetadata();
+  base->last_sequence_number = 3;
+  for (int64_t sequence_number : {2, 3}) {
+    SCOPED_TRACE(sequence_number);
+    auto builder = TableMetadataBuilder::BuildFrom(base.get());
+    builder->AddSnapshot(std::make_shared<Snapshot>(
+        Snapshot{.snapshot_id = 7, .sequence_number = sequence_number}));
+    EXPECT_THAT(builder->Build(), IsError(ErrorKind::kRetryableValidationFailed));
+    EXPECT_EQ(builder->current().last_sequence_number, 3);
+  }
+
+  auto builder = TableMetadataBuilder::BuildFrom(base.get());
+  builder->AddSnapshot(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 7, .sequence_number = 4}));
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata, builder->Build());
+  EXPECT_EQ(metadata->last_sequence_number, 4);
+}
+
+TEST(TableMetadataBuilderTest, AcceptsInitialParentlessSnapshotSequenceZero) {
+  auto base = CreateBaseMetadata();
+  auto builder = TableMetadataBuilder::BuildFrom(base.get());
+  builder->AddSnapshot(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1, .sequence_number = 0}));
+  EXPECT_THAT(builder->Build(), IsOk());
+}
+
+TEST(TableMetadataBuilderTest, ValidatesFinalRetainedSnapshotBounds) {
+  auto base = CreateBaseMetadata();
+  base->snapshots.push_back(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1, .sequence_number = 1}));
+  EXPECT_THAT(TableMetadataBuilder::BuildFrom(base.get())->Build(),
+              HasErrorMessage("is below retained snapshot 1 sequence-number"));
+  base->last_sequence_number = 1;
+  EXPECT_THAT(TableMetadataBuilder::BuildFrom(base.get())->Build(), IsOk());
+
+  base->format_version = 3;
+  auto& snapshot = base->snapshots.front();
+  snapshot->first_row_id = 15;
+  EXPECT_THAT(TableMetadataBuilder::BuildFrom(base.get())->Build(),
+              HasErrorMessage("no added-rows"));
+  snapshot->added_rows = -1;
+  EXPECT_THAT(TableMetadataBuilder::BuildFrom(base.get())->Build(),
+              HasErrorMessage("row lineage fields must be non-negative"));
+  snapshot->added_rows = 100;
+  EXPECT_THAT(TableMetadataBuilder::BuildFrom(base.get())->Build(),
+              HasErrorMessage("is below retained snapshot 1 first-row-id"));
+  base->next_row_id = 15;
+  EXPECT_THAT(TableMetadataBuilder::BuildFrom(base.get())->Build(), IsOk());
+}
+
 TEST(TableMetadataBuilderTest, SetRefRejectsTagForMainBranch) {
   auto base = CreateBaseMetadata();
   auto builder = TableMetadataBuilder::BuildFrom(base.get());

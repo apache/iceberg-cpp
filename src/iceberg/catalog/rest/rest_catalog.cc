@@ -61,6 +61,7 @@
 #include "iceberg/schema.h"
 #include "iceberg/sort_order.h"
 #include "iceberg/table.h"
+#include "iceberg/table_metadata.h"
 #include "iceberg/table_requirement.h"
 #include "iceberg/table_requirements.h"
 #include "iceberg/table_update.h"
@@ -915,6 +916,7 @@ Result<std::shared_ptr<Transaction>> RestCatalog::StageCreateTable(
       auto result,
       CreateTableInternal(identifier, schema, spec, order, location, properties,
                           /*stage_create=*/true, *contextual_session));
+  ICEBERG_RETURN_UNEXPECTED(result.metadata->Validate());
   auto table_config = std::move(result.config);
   auto storage_credentials = std::move(result.storage_credentials);
   // Before the FileIO: refreshing its credentials reuses the table session.
@@ -1034,6 +1036,7 @@ Result<std::shared_ptr<Table>> RestCatalog::MakeTableFromLoadResult(
     const TableIdentifier& identifier, LoadTableResult result,
     const SessionContext& context,
     std::shared_ptr<auth::AuthSession> contextual_session) {
+  ICEBERG_RETURN_UNEXPECTED(result.metadata->Validate());
   auto table_config = std::move(result.config);
   auto storage_credentials = std::move(result.storage_credentials);
   // Labels are usually absent; keep the table free of an empty Labels allocation.
@@ -1062,6 +1065,13 @@ Result<std::shared_ptr<Table>> RestCatalog::MakeTableFromCommitResponse(
     const SessionContext& context,
     const std::unordered_map<std::string, std::string>& table_config,
     std::shared_ptr<auth::AuthSession> table_session, std::shared_ptr<FileIO> table_io) {
+  if (auto status = response.metadata->Validate(); !status) {
+    auto error =
+        CommitStateUnknown("Invalid metadata in successful commit response for {}: {}",
+                           identifier.ToString(), status.error().message);
+    ICEBERG_LOG_ERROR("{}", error.error().message);
+    return error;
+  }
   ICEBERG_ASSIGN_OR_RAISE(auto reporter, MakeTableReporter(identifier, table_session));
   // Reuse the bound FileIO because commit responses carry no config or credentials.
   auto table_catalog = std::make_shared<TableScopedCatalog>(
