@@ -30,7 +30,6 @@
 #include "iceberg/schema.h"
 #include "iceberg/util/json_util_internal.h"
 #include "iceberg/util/macros.h"
-#include "iceberg/util/string_util.h"
 #include "iceberg/util/timepoint.h"
 #include "iceberg/view/json_serde_internal.h"
 #include "iceberg/view/view_metadata_internal.h"
@@ -97,15 +96,10 @@ Result<nlohmann::json> RequiredArray(const nlohmann::json& json, std::string_vie
   return array;
 }
 
-bool IsSqlType(std::string_view type) {
-  return StringUtils::EqualsIgnoreCase(type, kSqlRepresentationType) ||
-         StringUtils::EqualsIgnoreCase(type, "ſql");
-}
-
 Status ValidateRepresentation(const ViewRepresentation& representation) {
   if (const auto* unknown_ptr = std::get_if<UnknownViewRepresentation>(&representation)) {
     const auto& unknown = *unknown_ptr;
-    if (IsSqlType(unknown.type)) {
+    if (IsSqlRepresentationType(unknown.type)) {
       return ValidationFailed("Unknown view representation must have a non-SQL type");
     }
     if (unknown.extra_fields.contains("type")) {
@@ -134,7 +128,7 @@ Result<ViewRepresentation> ViewRepresentationFromJson(const nlohmann::json& json
   ICEBERG_RETURN_UNEXPECTED(RequireObject(json, "View representation"));
   ICEBERG_ASSIGN_OR_RAISE(auto type, GetJsonValue<std::string>(json, kType));
   ViewRepresentation representation;
-  if (IsSqlType(type)) {
+  if (IsSqlRepresentationType(type)) {
     ICEBERG_ASSIGN_OR_RAISE(auto sql, GetJsonValue<std::string>(json, kSql));
     ICEBERG_ASSIGN_OR_RAISE(auto dialect, GetJsonValue<std::string>(json, kDialect));
     representation =
@@ -202,7 +196,7 @@ Result<ViewHistoryEntry> ViewHistoryEntryFromJson(const nlohmann::json& json) {
 }
 
 Result<nlohmann::json> ToJson(const ViewMetadata& metadata) {
-  ICEBERG_RETURN_UNEXPECTED(internal::ValidateViewMetadataForRead(metadata));
+  ICEBERG_RETURN_UNEXPECTED(internal::ValidateViewMetadataForWrite(metadata));
   nlohmann::json schemas = nlohmann::json::array();
   for (const auto& schema : metadata.schemas) {
     ICEBERG_ASSIGN_OR_RAISE(auto value, ToJson(*schema));
