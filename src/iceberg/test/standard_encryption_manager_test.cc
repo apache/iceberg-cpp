@@ -20,6 +20,7 @@
 #include "iceberg/encryption/standard_encryption_manager.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -535,8 +536,8 @@ TEST(StandardEncryptionManagerTest, FactoryUsesTableProperties) {
   auto io = arrow::MakeLocalFileIO();
   auto properties = TableProperties::FromMap({{"encryption.key-id", "keyA"}});
   const auto& dek_length = TableProperties::kEncryptionDekLength.key();
-  const std::pair<const char*, size_t> lengths[] = {
-      {nullptr, 16}, {"16", 16}, {"24", 24}, {"32", 32}};
+  constexpr std::array<std::pair<const char*, size_t>, 4> lengths = {
+      {{nullptr, 16}, {"16", 16}, {"24", 24}, {"32", 32}}};
   for (const auto& [configured, expected] : lengths) {
     if (configured) {
       properties.mutable_configs()[dek_length] = configured;
