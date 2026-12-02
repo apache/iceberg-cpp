@@ -26,19 +26,24 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      # Run for code/build changes and this suite's workflow dependencies.
-      - '**'
-      - '!.asf.yaml'
-      - '!.devcontainer/**'
-      - '!.github/**'
+      - 'src/iceberg/arrow/s3/**'
+      - 'src/iceberg/catalog/rest/auth/sigv4*'
+      - '!**/CMakeLists.txt'
+      - '!**/*.cmake'
+      - '!**/*.in'
       - '!**/*.md'
-      - '!dev/**'
-      - '!mkdocs/**'
-      - '.github/workflows/aws_test.yml'
-      - '.github/actions/**'
+  workflow_call:
+    inputs:
+      pr_head_sha:
+        description: PR head commit selected by the comment command
+        type: string
+        required: true
 
 concurrency:
-  group: ${{ github.repository }}-${{ github.head_ref || github.sha }}-${{ github.workflow }}
+  group: >-
+    ${{ github.event_name == 'issue_comment'
+        && format('module-ci-aws-{0}', github.event.issue.number)
+        || format('{0}-{1}-{2}', github.repository, github.head_ref || github.sha, github.workflow) }}
   cancel-in-progress: true
 
 permissions:
@@ -88,6 +93,7 @@ jobs:
       - name: Checkout iceberg-cpp
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.pr_head_sha }}
           persist-credentials: false
       - name: Install dependencies on Ubuntu
         if: ${{ startsWith(matrix.runs-on, 'ubuntu') }}
@@ -151,7 +157,7 @@ jobs:
             --sigv4 ${{ matrix.sigv4 }} \
             --bundle-awssdk ${{ matrix.bundle_awssdk }}
       - name: Save sccache
-        if: always()
+        if: always() && github.event_name != 'issue_comment'
         uses: ./.github/actions/save-sccache
         with:
           key-prefix: sccache-aws-${{ matrix.runs-on }}-bundle${{ matrix.bundle_awssdk }}-s3${{ matrix.s3 }}-sigv4${{ matrix.sigv4 }}
