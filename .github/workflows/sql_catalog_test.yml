@@ -19,14 +19,18 @@ name: SQL Catalog Tests
 
 on:
   push:
-    branches: [main]
-    tags: ['**']
+    branches:
+      - main
+    tags:
+      - '**'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - 'src/iceberg/catalog/sql/**/*.cc'
-      - 'src/iceberg/catalog/sql/**/*.cpp'
-      - 'src/iceberg/catalog/sql/**/*.h'
+      - 'src/iceberg/catalog/sql/**'
+      - '!**/CMakeLists.txt'
+      - '!**/*.cmake'
+      - '!**/*.in'
+      - '!**/*.md'
   workflow_call:
     inputs:
       pr_head_sha:
@@ -35,7 +39,10 @@ on:
         required: true
 
 concurrency:
-  group: sql-catalog-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.number || github.event.issue.number || github.sha }}
+  group: >-
+    ${{ github.event_name == 'issue_comment'
+        && format('module-ci-sql-catalog-{0}', github.event.issue.number)
+        || format('{0}-{1}-{2}', github.repository, github.head_ref || github.sha, github.workflow) }}
   cancel-in-progress: true
 
 permissions:

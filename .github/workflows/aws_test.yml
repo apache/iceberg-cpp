@@ -19,17 +19,19 @@ name: AWS Tests
 
 on:
   push:
-    branches: [main]
-    tags: ['**']
+    branches:
+      - main
+    tags:
+      - '**'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - 'src/iceberg/arrow/s3/**/*.cc'
-      - 'src/iceberg/arrow/s3/**/*.cpp'
-      - 'src/iceberg/arrow/s3/**/*.h'
-      - 'src/iceberg/catalog/rest/auth/sigv4*.cc'
-      - 'src/iceberg/catalog/rest/auth/sigv4*.cpp'
-      - 'src/iceberg/catalog/rest/auth/sigv4*.h'
+      - 'src/iceberg/arrow/s3/**'
+      - 'src/iceberg/catalog/rest/auth/sigv4*'
+      - '!**/CMakeLists.txt'
+      - '!**/*.cmake'
+      - '!**/*.in'
+      - '!**/*.md'
   workflow_call:
     inputs:
       pr_head_sha:
@@ -38,7 +40,10 @@ on:
         required: true
 
 concurrency:
-  group: aws-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.number || github.event.issue.number || github.sha }}
+  group: >-
+    ${{ github.event_name == 'issue_comment'
+        && format('module-ci-aws-{0}', github.event.issue.number)
+        || format('{0}-{1}-{2}', github.repository, github.head_ref || github.sha, github.workflow) }}
   cancel-in-progress: true
 
 permissions:

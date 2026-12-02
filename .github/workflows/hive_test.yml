@@ -19,14 +19,18 @@ name: Hive Tests
 
 on:
   push:
-    branches: [main]
-    tags: ['**']
+    branches:
+      - main
+    tags:
+      - '**'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - 'src/iceberg/catalog/hive/**/*.cc'
-      - 'src/iceberg/catalog/hive/**/*.cpp'
-      - 'src/iceberg/catalog/hive/**/*.h'
+      - 'src/iceberg/catalog/hive/**'
+      - '!**/CMakeLists.txt'
+      - '!**/*.cmake'
+      - '!**/*.in'
+      - '!**/*.md'
   workflow_call:
     inputs:
       pr_head_sha:
@@ -35,7 +39,10 @@ on:
         required: true
 
 concurrency:
-  group: hive-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.number || github.event.issue.number || github.sha }}
+  group: >-
+    ${{ github.event_name == 'issue_comment'
+        && format('module-ci-hive-{0}', github.event.issue.number)
+        || format('{0}-{1}-{2}', github.repository, github.head_ref || github.sha, github.workflow) }}
   cancel-in-progress: true
 
 permissions:
