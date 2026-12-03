@@ -26,7 +26,7 @@ const SqlViewRepresentation* GetSql(const ViewRepresentation& repr) {
 }
 
 std::string_view RepresentationType(const ViewRepresentation& repr) {
-  if (const auto* sql = GetSql(repr)) {
+  if (GetSql(repr)) {
     return kSqlRepresentationType;
   }
   return std::get<UnknownViewRepresentation>(repr).type;
