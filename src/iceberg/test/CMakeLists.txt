@@ -290,6 +290,8 @@ if(ICEBERG_BUILD_BUNDLE)
                    parallel_table_scan_test.cc
                    scan_planning_metrics_test.cc
                    table_scan_test.cc)
+  # Bound regressions where planning and reading share a bounded executor.
+  set_tests_properties(scan_test PROPERTIES TIMEOUT 180)
 
   # Allocation replacement must reach the reader's allocations. With a static
   # library they are resolved by the test executable on every platform.

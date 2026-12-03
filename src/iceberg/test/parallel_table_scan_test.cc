@@ -21,6 +21,7 @@
 // ParallelScanReader, compared with PlanFilesStream() and the serial task reader.
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <format>
 #include <map>
@@ -50,6 +51,7 @@
 #include "iceberg/data_table_scan.h"
 #include "iceberg/expression/expressions.h"
 #include "iceberg/metadata_columns.h"
+#include "iceberg/parquet/parquet_data_util_internal.h"
 #include "iceberg/parquet/parquet_register.h"
 #include "iceberg/schema_internal.h"
 #include "iceberg/test/executor.h"
@@ -221,7 +223,7 @@ class ParallelTableScanTest : public ScanTestBase {
     return result.data_files[0];
   }
 
-  // Reads the canonical row-group starts that the Parquet reader assigns to ranges.
+  // Reads canonical page starts from the file metadata (not split assignment points).
   Result<std::vector<int64_t>> RowGroupStarts(const DataFile& data_file) {
     ICEBERG_ASSIGN_OR_RAISE(auto input,
                             arrow::OpenArrowInputStream(file_io_, data_file.file_path));
@@ -241,15 +243,34 @@ class ParallelTableScanTest : public ScanTestBase {
 
   std::shared_ptr<TableMetadata> MakeMetadata(
       const std::vector<WrittenFile>& files,
-      std::vector<std::shared_ptr<DataFile>> delete_files = {}) {
+      std::vector<std::shared_ptr<DataFile>> delete_files = {},
+      bool separate_data_manifests = false) {
     std::vector<ManifestEntry> data_entries;
     for (const auto& file : files) {
       data_entries.push_back(MakeEntry(ManifestStatus::kAdded, kSnapshotId,
                                        kSequenceNumber, file.data_file));
     }
     std::vector<ManifestFile> manifests;
-    manifests.push_back(WriteDataManifest(GetParam(), kSnapshotId,
-                                          std::move(data_entries), unpartitioned_spec_));
+    if (separate_data_manifests) {
+      int64_t next_row_id = 0;
+      for (auto& entry : data_entries) {
+        // Each separate v3 manifest owns a disjoint row-ID range.
+        if (GetParam() >= 3) {
+          entry.data_file = std::make_shared<DataFile>(*entry.data_file);
+          entry.data_file->first_row_id = next_row_id;
+        }
+        auto manifest =
+            WriteDataManifest(GetParam(), kSnapshotId, {entry}, unpartitioned_spec_);
+        if (GetParam() >= 3) {
+          manifest.first_row_id = next_row_id;
+          next_row_id += entry.data_file->record_count;
+        }
+        manifests.push_back(std::move(manifest));
+      }
+    } else {
+      manifests.push_back(WriteDataManifest(
+          GetParam(), kSnapshotId, std::move(data_entries), unpartitioned_spec_));
+    }
     if (!delete_files.empty()) {
       std::vector<ManifestEntry> delete_entries;
       for (auto& file : delete_files) {
@@ -285,6 +306,7 @@ class ParallelTableScanTest : public ScanTestBase {
     std::shared_ptr<Expression> filter;
     bool case_sensitive = true;
     std::shared_ptr<Schema> projection;
+    Executor* planning_executor = nullptr;
   };
 
   Result<std::unique_ptr<DataTableScan>> BuildScan(
@@ -295,6 +317,9 @@ class ParallelTableScanTest : public ScanTestBase {
                       std::to_string(settings.target_split_size));
     }
     builder->CaseSensitive(settings.case_sensitive);
+    if (settings.planning_executor != nullptr) {
+      builder->PlanWith(*settings.planning_executor);
+    }
     if (settings.filter != nullptr) {
       builder->Filter(settings.filter);
     }
@@ -422,26 +447,58 @@ TEST_P(ParallelTableScanTest, MissingManifestOffsetsUseFixedRanges) {
   ExpectParallelMatches(metadata, settings, ExpectedRows(files));
 }
 
-TEST_P(ParallelTableScanTest, ManifestOffsetsThatMissCanonicalStarts) {
-  ICEBERG_UNWRAP_OR_FAIL(auto written, WriteDataFile("shifted.parquet", 0, 2400,
+TEST_P(ParallelTableScanTest, ManifestOffsetsAtRowGroupMidpoints) {
+  ICEBERG_UNWRAP_OR_FAIL(auto written, WriteDataFile("midpoints.parquet", 0, 2400,
                                                      /*max_row_group_rows=*/200));
-  ICEBERG_UNWRAP_OR_FAIL(auto starts, RowGroupStarts(*written.data_file));
-  ASSERT_EQ(starts.size(), 12U);
-  // Valid (increasing, in-bounds) offsets that fall inside row groups, so that
-  // planned ranges disagree with the starts the reader assigns rows by.
-  std::vector<int64_t> shifted;
-  for (size_t group = 0; group < starts.size(); ++group) {
-    const int64_t end = group + 1 < starts.size() ? starts[group + 1]
-                                                  : written.data_file->file_size_in_bytes;
-    shifted.push_back(starts[group] + (end - starts[group]) / 2);
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto input, arrow::OpenArrowInputStream(file_io_, written.data_file->file_path));
+  auto parquet_metadata = ::parquet::ReadMetaData(input);
+  ASSERT_EQ(parquet_metadata->num_row_groups(), 12);
+  std::vector<int64_t> midpoints;
+  for (int group = 0; group < parquet_metadata->num_row_groups(); ++group) {
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto midpoint, parquet::RowGroupMidpoint(*parquet_metadata->RowGroup(group),
+                                                 written.data_file->file_size_in_bytes));
+    midpoints.push_back(midpoint);
   }
-  written.data_file->split_offsets = shifted;
-  std::vector<WrittenFile> files{written};
-  auto metadata = MakeMetadata(files);
-  ScanSettings settings{.target_split_size = written.data_file->file_size_in_bytes / 6};
+  // Every midpoint is an exact planned boundary, inside its row group's pages.
+  // With half-open ranges, that group's rows belong to the following split.
+  written.data_file->split_offsets = midpoints;
+  auto metadata = MakeMetadata({written});
+  ScanSettings settings{.target_split_size = 1};
   ICEBERG_UNWRAP_OR_FAIL(auto groups, PlanGroups(metadata, settings));
-  EXPECT_GE(CountSplitTasks(groups), 3U);
-  ExpectParallelMatches(metadata, settings, ExpectedRows(files));
+  ASSERT_EQ(CountSplitTasks(groups), midpoints.size() + 1);
+  ICEBERG_UNWRAP_OR_FAIL(auto reader, FileScanTaskReader::Make(ReaderOptions(settings)));
+  size_t boundary_splits = 0;
+  for (const auto& group : groups) {
+    for (const auto& task : group->tasks()) {
+      SCOPED_TRACE(
+          std::format("split [{}, {})", task->start(), task->start() + task->length()));
+      std::vector<Row> expected;
+      int32_t first_id = written.first_id;
+      for (size_t index = 0; index < midpoints.size(); ++index) {
+        const int64_t rows =
+            parquet_metadata->RowGroup(static_cast<int>(index))->num_rows();
+        if (midpoints[index] >= task->start() &&
+            midpoints[index] - task->start() < task->length()) {
+          for (int32_t row = 0; row < rows; ++row) {
+            const int32_t id = first_id + row;
+            expected.push_back(Row{.id = id, .data = DataValue(id)});
+          }
+        }
+        first_id += static_cast<int32_t>(rows);
+      }
+      if (std::ranges::find(midpoints, task->start()) != midpoints.end()) {
+        ++boundary_splits;
+        ASSERT_FALSE(expected.empty());
+      }
+      ICEBERG_UNWRAP_OR_FAIL(auto stream, reader->Open(*task));
+      ICEBERG_UNWRAP_OR_FAIL(auto rows, CollectRows(&stream));
+      EXPECT_EQ(rows, expected);
+    }
+  }
+  EXPECT_EQ(boundary_splits, midpoints.size());
+  ExpectParallelMatches(metadata, settings, ExpectedRows({written}));
 }
 
 TEST_P(ParallelTableScanTest, OneLargeRowGroupWithoutOffsets) {
@@ -451,7 +508,7 @@ TEST_P(ParallelTableScanTest, OneLargeRowGroupWithoutOffsets) {
   written.data_file->split_offsets.clear();
   std::vector<WrittenFile> files{written};
   auto metadata = MakeMetadata(files);
-  // Several ranges, only one of which holds the row group's start.
+  // Several ranges, only one of which holds the row group's midpoint.
   ScanSettings settings{.target_split_size = written.data_file->file_size_in_bytes / 4};
   ICEBERG_UNWRAP_OR_FAIL(auto groups, PlanGroups(metadata, settings));
   EXPECT_GE(CountSplitTasks(groups), 4U);
@@ -485,8 +542,15 @@ TEST_P(ParallelTableScanTest, MixedParquetAndAvroFiles) {
     files.push_back(std::move(written));
   }
   auto metadata = MakeMetadata(files);
-  ScanSettings settings{.target_split_size = files[0].data_file->file_size_in_bytes / 3};
+  // Choose a target below an Avro file's actual size, so size alone cannot
+  // explain why it remains whole. Also force the Parquet files to split.
+  ScanSettings settings{.target_split_size =
+                            std::min(files[0].data_file->file_size_in_bytes / 3,
+                                     files[1].data_file->file_size_in_bytes / 2)};
+  ASSERT_GT(settings.target_split_size, 0);
+  ASSERT_GT(files[1].data_file->file_size_in_bytes, settings.target_split_size);
   ICEBERG_UNWRAP_OR_FAIL(auto groups, PlanGroups(metadata, settings));
+  ASSERT_GT(CountSplitTasks(groups), 0U);
   for (const auto& group : groups) {
     for (const auto& task : group->tasks()) {
       if (task->data_file()->file_format == FileFormatType::kAvro) {
@@ -649,6 +713,45 @@ TEST_P(ParallelTableScanTest, RowLineageAndPositionsAreAbsolute) {
   }
   std::ranges::sort(expected);
   ExpectParallelMatches(metadata, settings, expected);
+}
+
+TEST_P(ParallelTableScanTest, PlanningAndReadingShareBoundedExecutor) {
+  // Count only planner submissions while forwarding to the same four-thread
+  // pool used by the reader. This proves the asynchronous manifest path is used.
+  class PlanningExecutor : public Executor {
+   public:
+    explicit PlanningExecutor(Executor& executor) : executor_(executor) {}
+    Status Submit(ExecutorTask task) override {
+      submissions.fetch_add(1, std::memory_order_relaxed);
+      return executor_.Submit(std::move(task));
+    }
+    std::atomic<int> submissions{0};
+
+   private:
+    Executor& executor_;
+  } planning_executor(executor_);
+
+  std::vector<WrittenFile> files;
+  for (int file = 0; file < 4; ++file) {
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto written, WriteDataFile(std::format("shared-{}.parquet", file), file * 1000,
+                                    1000, /*max_row_group_rows=*/100));
+    files.push_back(std::move(written));
+  }
+  // More than one manifest is required for DataTableScan to use PlanWith().
+  auto metadata = MakeMetadata(files, {}, /*separate_data_manifests=*/true);
+  ScanSettings settings{.target_split_size = files[0].data_file->file_size_in_bytes / 4,
+                        .planning_executor = &planning_executor};
+  for (int32_t workers : {1, 4}) {
+    SCOPED_TRACE(workers);
+    planning_executor.submissions.store(0, std::memory_order_relaxed);
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto rows, ReadInParallel(metadata, settings, workers,
+                                  /*max_queued_batches=*/1, /*max_queued_bytes=*/1));
+    EXPECT_EQ(rows, ExpectedRows(files));
+    EXPECT_GE(planning_executor.submissions.load(std::memory_order_relaxed),
+              files.size());
+  }
 }
 
 TEST_P(ParallelTableScanTest, EarlyReleaseBetweenCallbacks) {

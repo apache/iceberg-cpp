@@ -21,11 +21,11 @@
 //
 // Two workloads are written under --dir: a few large multi-row-group Parquet files,
 // and hundreds of small Parquet files. For each workload the benchmark runs paired
-// trials of the serial path (PlanFilesStream() and FileScanTaskReader) and the
-// parallel path (PlanTasksStream() and ParallelScanReader) with the same projection,
-// filter, and batch size, alternating which runs first. It reports the bootstrapped
-// median and 95% confidence interval of the paired elapsed-time speedup, end to end
-// and for the read phase. Timings are not stable enough for CI assertions.
+// trials of whole-file serial, split/grouped serial, and split/grouped parallel
+// scans with the same projection, filter, and batch size, alternating their order.
+// End-to-end paired speedups compare the whole pipeline and isolate parallelism
+// against the grouped serial baseline. Timings are not stable enough for CI assertions.
+// Each invocation owns a unique subdirectory under --dir and removes it on exit.
 //
 // Usage: parallel_scan_benchmark [--dir=PATH] [--trials=N] [--workers=N]
 //                                [--workload=large|small|all] [--sweep]
@@ -78,6 +78,7 @@
 #include "iceberg/update/fast_append.h"
 #include "iceberg/util/executor.h"
 #include "iceberg/util/macros.h"
+#include "iceberg/util/uuid.h"
 
 namespace iceberg {
 namespace {
@@ -101,6 +102,30 @@ struct Config {
   bool sweep = false;
   // Whether scans carry an always-true residual filter that is evaluated per row.
   bool filter = true;
+};
+
+// Atomically claim a new directory; never clean up caller-owned workload paths.
+class RunDirectory {
+ public:
+  explicit RunDirectory(const std::filesystem::path& parent) {
+    std::filesystem::create_directories(parent);
+    do {
+      path_ = parent / ("run-" + Uuid::GenerateV4().ToString());
+    } while (!std::filesystem::create_directory(path_));
+  }
+
+  ~RunDirectory() {
+    std::error_code error;
+    std::filesystem::remove_all(path_, error);
+  }
+
+  RunDirectory(const RunDirectory&) = delete;
+  RunDirectory& operator=(const RunDirectory&) = delete;
+
+  const std::filesystem::path& path() const { return path_; }
+
+ private:
+  std::filesystem::path path_;
 };
 
 // One timed scan.
@@ -141,7 +166,6 @@ Counters ReadCounters() {
 struct Run {
   Counters counters;
   double total_seconds = 0;
-  double read_seconds = 0;
   int64_t rows = 0;
   int64_t batches = 0;
   std::optional<internal::ParallelScanMetricsSnapshot> metrics;
@@ -219,7 +243,6 @@ Result<std::shared_ptr<Table>> CreateTable(const Config& config,
                                            const std::shared_ptr<FileIO>& io,
                                            const Workload& workload) {
   const auto table_dir = config.dir / workload.name;
-  std::filesystem::remove_all(table_dir);
   std::filesystem::create_directories(table_dir / "data");
   std::filesystem::create_directories(table_dir / "metadata");
 
@@ -292,35 +315,48 @@ double Seconds(Clock::duration duration) {
   return std::chrono::duration<double>(duration).count();
 }
 
+// Both serial baselines use the same reader; only their planning streams differ.
 Result<Run> RunSerial(const Table& table, const std::shared_ptr<FileIO>& io,
-                      const std::shared_ptr<Schema>& schema, bool filter) {
+                      const std::shared_ptr<Schema>& schema, bool filter,
+                      bool grouped = false) {
   Run run;
   const auto before = ReadCounters();
   const auto start = Clock::now();
   ICEBERG_ASSIGN_OR_RAISE(auto scan, BuildScan(table, filter));
-  ICEBERG_ASSIGN_OR_RAISE(auto tasks, scan->PlanFilesStream());
   ICEBERG_ASSIGN_OR_RAISE(auto reader,
                           FileScanTaskReader::Make(ReaderOptions(io, schema)));
-  std::optional<Clock::time_point> read_start;
-  while (true) {
-    ICEBERG_ASSIGN_OR_RAISE(auto task, tasks->Next());
-    if (!task.has_value()) {
-      break;
-    }
-    if (!read_start.has_value()) {
-      read_start = Clock::now();
-    }
-    ICEBERG_ASSIGN_OR_RAISE(auto stream, reader->Open(**task));
+  auto read_task = [&](const FileScanTask& task) -> Status {
+    ICEBERG_ASSIGN_OR_RAISE(auto stream, reader->Open(task));
     auto rows = Drain(&stream, &run.batches);
     stream.release(&stream);
     ICEBERG_ASSIGN_OR_RAISE(auto count, std::move(rows));
     run.rows += count;
+    return {};
+  };
+  if (grouped) {
+    ICEBERG_ASSIGN_OR_RAISE(auto groups, scan->PlanTasksStream());
+    while (true) {
+      ICEBERG_ASSIGN_OR_RAISE(auto group, groups->Next());
+      if (!group.has_value()) {
+        break;
+      }
+      for (const auto& task : (*group)->tasks()) {
+        ICEBERG_RETURN_UNEXPECTED(read_task(*task));
+      }
+    }
+  } else {
+    ICEBERG_ASSIGN_OR_RAISE(auto tasks, scan->PlanFilesStream());
+    while (true) {
+      ICEBERG_ASSIGN_OR_RAISE(auto task, tasks->Next());
+      if (!task.has_value()) {
+        break;
+      }
+      ICEBERG_RETURN_UNEXPECTED(read_task(**task));
+    }
   }
-  tasks.reset();
   const auto end = Clock::now();
   run.counters = ReadCounters() - before;
   run.total_seconds = Seconds(end - start);
-  run.read_seconds = Seconds(end - read_start.value_or(end));
   return run;
 }
 
@@ -354,15 +390,12 @@ Result<Run> RunParallel(const Table& table, const std::shared_ptr<FileIO>& io,
                                             .max_queued_batches = 2 * workers,
                                             .max_queued_bytes = int64_t{64} << 20},
                                            metrics));
-  // Workers claim the first group as soon as the stream opens.
-  const auto read_start = Clock::now();
   auto rows = Drain(&stream, &run.batches);
   stream.release(&stream);
   const auto end = Clock::now();
   run.counters = ReadCounters() - before;
   ICEBERG_ASSIGN_OR_RAISE(run.rows, std::move(rows));
   run.total_seconds = Seconds(end - start);
-  run.read_seconds = Seconds(end - read_start);
   run.metrics = metrics->Snapshot();
   return run;
 }
@@ -418,7 +451,11 @@ double CoefficientOfVariation(const std::vector<double>& values) {
 int64_t PeakRssKiB() {
   rusage usage{};
   getrusage(RUSAGE_SELF, &usage);
+#ifdef __APPLE__
+  return usage.ru_maxrss / 1024;
+#else
   return usage.ru_maxrss;
+#endif
 }
 
 Status RunWorkload(const Config& config, const Workload& workload) {
@@ -455,7 +492,7 @@ Status RunWorkload(const Config& config, const Workload& workload) {
 
   if (config.sweep) {
     ICEBERG_ASSIGN_OR_RAISE(auto serial, RunSerial(*table, io, schema, config.filter));
-    std::cout << std::format("sweep serial: {:.3f}s, {:.2f} Mrows/s\n",
+    std::cout << std::format("sweep whole-file serial: {:.3f}s, {:.2f} Mrows/s\n",
                              serial.total_seconds,
                              serial.rows / serial.total_seconds / 1e6);
     for (int workers : {1, 2, 4, 8}) {
@@ -470,43 +507,39 @@ Status RunWorkload(const Config& config, const Workload& workload) {
     }
   }
 
-  std::vector<double> serial_total;
-  std::vector<double> parallel_total;
-  std::vector<double> total_ratios;
-  std::vector<double> read_ratios;
-  // Indexed by path: 0 = serial, 1 = parallel.
-  std::array<std::vector<double>, 2> bytes_read;
-  std::array<std::vector<double>, 2> allocations;
-  std::array<std::vector<double>, 2> allocated_bytes;
+  // Indexed by path: 0 = whole-file serial, 1 = grouped serial, 2 = parallel.
+  std::array<std::vector<double>, 3> elapsed;
+  std::array<std::vector<double>, 3> bytes_read;
+  std::array<std::vector<double>, 3> allocations;
+  std::array<std::vector<double>, 3> allocated_bytes;
+  std::vector<double> pipeline_ratios;
+  std::vector<double> parallelism_ratios;
   internal::ParallelScanMetricsSnapshot peak;
   for (int trial = 0; trial < config.trials; ++trial) {
-    Run serial;
-    Run parallel;
-    if (trial % 2 == 0) {
-      ICEBERG_ASSIGN_OR_RAISE(serial, RunSerial(*table, io, schema, config.filter));
-      ICEBERG_ASSIGN_OR_RAISE(
-          parallel,
-          RunParallel(*table, io, schema, config.primary_workers, config.filter));
-    } else {
-      ICEBERG_ASSIGN_OR_RAISE(
-          parallel,
-          RunParallel(*table, io, schema, config.primary_workers, config.filter));
-      ICEBERG_ASSIGN_OR_RAISE(serial, RunSerial(*table, io, schema, config.filter));
+    std::array<Run, 3> runs;
+    for (int step = 0; step < 3; ++step) {
+      const int path = trial % 2 == 0 ? step : 2 - step;
+      if (path == 2) {
+        ICEBERG_ASSIGN_OR_RAISE(
+            runs[path],
+            RunParallel(*table, io, schema, config.primary_workers, config.filter));
+      } else {
+        ICEBERG_ASSIGN_OR_RAISE(runs[path],
+                                RunSerial(*table, io, schema, config.filter, path == 1));
+      }
+      const auto& run = runs[path];
+      if (run.rows != expected_rows) {
+        return Invalid("Path {} read {} rows, expected {}", path, run.rows,
+                       expected_rows);
+      }
+      elapsed[path].push_back(run.total_seconds);
+      bytes_read[path].push_back(static_cast<double>(run.counters.bytes_read));
+      allocations[path].push_back(static_cast<double>(run.counters.allocations));
+      allocated_bytes[path].push_back(static_cast<double>(run.counters.allocated_bytes));
     }
-    if (serial.rows != expected_rows || parallel.rows != expected_rows) {
-      return Invalid("Row count mismatch: serial {}, parallel {}, expected {}",
-                     serial.rows, parallel.rows, expected_rows);
-    }
-    serial_total.push_back(serial.total_seconds);
-    parallel_total.push_back(parallel.total_seconds);
-    total_ratios.push_back(serial.total_seconds / parallel.total_seconds);
-    read_ratios.push_back(serial.read_seconds / parallel.read_seconds);
-    for (const auto& [path, run] : {std::pair{0, &serial}, std::pair{1, &parallel}}) {
-      bytes_read[path].push_back(static_cast<double>(run->counters.bytes_read));
-      allocations[path].push_back(static_cast<double>(run->counters.allocations));
-      allocated_bytes[path].push_back(static_cast<double>(run->counters.allocated_bytes));
-    }
-    const auto& metrics = *parallel.metrics;
+    pipeline_ratios.push_back(runs[0].total_seconds / runs[2].total_seconds);
+    parallelism_ratios.push_back(runs[1].total_seconds / runs[2].total_seconds);
+    const auto& metrics = *runs[2].metrics;
     peak.peak_queued_bytes = std::max(peak.peak_queued_bytes, metrics.peak_queued_bytes);
     peak.peak_queued_batches =
         std::max(peak.peak_queued_batches, metrics.peak_queued_batches);
@@ -516,30 +549,34 @@ Status RunWorkload(const Config& config, const Workload& workload) {
     peak.tasks_opened = metrics.tasks_opened;
   }
 
-  const auto total = BootstrapMedian(total_ratios);
-  const auto read = BootstrapMedian(read_ratios);
+  const auto pipeline = BootstrapMedian(pipeline_ratios);
+  const auto parallelism = BootstrapMedian(parallelism_ratios);
   std::cout << std::format(
-      "paired trials: {} (serial vs {} workers, alternating order)\n"
-      "serial   median {:.3f}s (CV {:.1f}%), {:.2f} Mrows/s\n"
-      "parallel median {:.3f}s (CV {:.1f}%), {:.2f} Mrows/s\n"
-      "end-to-end speedup: median {:.2f}x, 95% CI [{:.2f}, {:.2f}]\n"
-      "read-phase speedup: median {:.2f}x, 95% CI [{:.2f}, {:.2f}]\n"
+      "paired trials: {} ({} workers, alternating order, end to end)\n", config.trials,
+      config.primary_workers);
+  constexpr std::array<std::string_view, 3> kPaths = {
+      "whole-file serial", "grouped serial", "grouped parallel"};
+  for (size_t path = 0; path < kPaths.size(); ++path) {
+    const double seconds = Median(elapsed[path]);
+    std::cout << std::format(
+        "{}: median {:.3f}s (CV {:.1f}%), {:.2f} Mrows/s; "
+        "per scan: bytes read {:.1f} MiB, Arrow pool allocations {:.0f} ({:.1f} MiB)\n",
+        kPaths[path], seconds, 100 * CoefficientOfVariation(elapsed[path]),
+        expected_rows / seconds / 1e6, Median(bytes_read[path]) / (1 << 20),
+        Median(allocations[path]), Median(allocated_bytes[path]) / (1 << 20));
+  }
+  std::cout << std::format(
+      "pipeline speedup (whole-file serial / grouped parallel): "
+      "median {:.2f}x, 95% CI [{:.2f}, {:.2f}]\n"
+      "parallelism speedup (grouped serial / grouped parallel): "
+      "median {:.2f}x, 95% CI [{:.2f}, {:.2f}]\n"
       "parallel queue: peak {} bytes / {} batches, peak held {} bytes, "
       "{} oversized admissions, producer wait {:.3f}s total, {} task opens per scan\n"
-      "per scan (median, serial / parallel): bytes read {:.1f} / {:.1f} MiB, "
-      "Arrow pool allocations {:.0f} / {:.0f} ({:.1f} / {:.1f} MiB)\n"
       "peak process RSS so far: {} MiB\n",
-      config.trials, config.primary_workers, Median(serial_total),
-      100 * CoefficientOfVariation(serial_total),
-      expected_rows / Median(serial_total) / 1e6, Median(parallel_total),
-      100 * CoefficientOfVariation(parallel_total),
-      expected_rows / Median(parallel_total) / 1e6, total.median, total.low, total.high,
-      read.median, read.low, read.high, peak.peak_queued_bytes, peak.peak_queued_batches,
+      pipeline.median, pipeline.low, pipeline.high, parallelism.median, parallelism.low,
+      parallelism.high, peak.peak_queued_bytes, peak.peak_queued_batches,
       peak.peak_held_bytes, peak.oversized_admissions,
       std::chrono::duration<double>(peak.producer_wait).count(), peak.tasks_opened,
-      Median(bytes_read[0]) / (1 << 20), Median(bytes_read[1]) / (1 << 20),
-      Median(allocations[0]), Median(allocations[1]),
-      Median(allocated_bytes[0]) / (1 << 20), Median(allocated_bytes[1]) / (1 << 20),
       PeakRssKiB() / 1024);
   return {};
 }
@@ -588,7 +625,9 @@ Config ParseArgs(int argc, char** argv) {
 int RunBenchmark(int argc, char** argv) {
   parquet::RegisterAll();
   avro::RegisterAll();
-  const Config config = ParseArgs(argc, argv);
+  Config config = ParseArgs(argc, argv);
+  const RunDirectory run_dir(config.dir);
+  config.dir = run_dir.path();
   std::cout << std::format(
       "hardware threads: {}, primary workers: {}, residual filter: {}, dir: {}\n",
       std::thread::hardware_concurrency(), config.primary_workers,
