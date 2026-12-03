@@ -674,6 +674,19 @@ TEST_F(RestCatalogLoadTableTest, RejectsInvalidLoadedMetadata) {
   EXPECT_THAT(result, HasErrorMessage("last-sequence-number"));
 }
 
+TEST_F(RestCatalogLoadTableTest, TableExistsFallbackRejectsInvalidMetadata) {
+  auto invalid_metadata =
+      ResponseWithSnapshotAheadOfLastSequence(kLoadTableDefaultResponse);
+  EXPECT_CALL(*mock_client_, Get(::testing::EndsWith("/tables/my_table"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, invalid_metadata)));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, MakeCatalog(all_plan_endpoints_));
+  ICEBERG_UNWRAP_OR_FAIL(auto as_catalog, catalog->AsCatalog());
+  auto result = as_catalog->TableExists(identifier_);
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("last-sequence-number"));
+}
+
 TEST_F(RestCatalogLoadTableTest, SuccessfulCommitWithInvalidMetadataIsUnknown) {
   auto invalid_metadata = ResponseWithSnapshotAheadOfLastSequence(kCommitTableResponse);
   EXPECT_CALL(*mock_client_, Get(::testing::EndsWith("/tables/my_table"), _, _, _, _))

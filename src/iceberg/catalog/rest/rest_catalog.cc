@@ -916,7 +916,6 @@ Result<std::shared_ptr<Transaction>> RestCatalog::StageCreateTable(
       auto result,
       CreateTableInternal(identifier, schema, spec, order, location, properties,
                           /*stage_create=*/true, *contextual_session));
-  ICEBERG_RETURN_UNEXPECTED(result.metadata->Validate());
   auto table_config = std::move(result.config);
   auto storage_credentials = std::move(result.storage_credentials);
   // Before the FileIO: refreshing its credentials reuses the table session.
@@ -1036,7 +1035,6 @@ Result<std::shared_ptr<Table>> RestCatalog::MakeTableFromLoadResult(
     const TableIdentifier& identifier, LoadTableResult result,
     const SessionContext& context,
     std::shared_ptr<auth::AuthSession> contextual_session) {
-  ICEBERG_RETURN_UNEXPECTED(result.metadata->Validate());
   auto table_config = std::move(result.config);
   auto storage_credentials = std::move(result.storage_credentials);
   // Labels are usually absent; keep the table free of an empty Labels allocation.

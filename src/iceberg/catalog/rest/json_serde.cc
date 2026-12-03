@@ -39,6 +39,7 @@
 #include "iceberg/schema.h"
 #include "iceberg/sort_order.h"
 #include "iceberg/table_identifier.h"
+#include "iceberg/table_metadata.h"
 #include "iceberg/table_requirement.h"
 #include "iceberg/table_scan.h"
 #include "iceberg/table_update.h"
@@ -604,6 +605,7 @@ Result<LoadTableResult> LoadTableResultFromJson(const nlohmann::json& json) {
     ICEBERG_ASSIGN_OR_RAISE(result.labels, LabelsFromJson(*it));
   }
   ICEBERG_RETURN_UNEXPECTED(result.Validate());
+  ICEBERG_RETURN_UNEXPECTED(result.metadata->Validate());
   return result;
 }
 
