@@ -140,13 +140,14 @@ struct ICEBERG_EXPORT ContentStatsUtil {
   ///
   /// `null_value_count` is included only for optional fields, as the spec says.
   ///
+  /// The stats IDs are derived from `field.field_id()` (see BaseId).
+  ///
   /// \param field a primitive or variant table field
-  /// \param base_id the base ID of the field's stats struct
   /// \param mode the metrics mode of the field
-  /// \return the stats struct, or nullptr if the field has no stats (mode `none`, or a
-  /// nested type)
+  /// \return the stats struct, or nullptr if the field has no stats (mode `none`, a
+  /// nested type, or a field ID that has no stats ID range)
   static std::shared_ptr<StructType> FieldStatsType(const SchemaField& field,
-                                                    int32_t base_id, MetricsMode mode);
+                                                    MetricsMode mode);
 
   /// \brief Build the `content_stats` struct a writer puts in manifests for a table.
   ///

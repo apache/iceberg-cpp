@@ -297,11 +297,14 @@ Result<int32_t> ContentStatsUtil::StatOffset(int32_t stats_id) {
 }
 
 std::shared_ptr<StructType> ContentStatsUtil::FieldStatsType(const SchemaField& field,
-                                                             int32_t base_id,
                                                              MetricsMode mode) {
+  auto base_id = BaseId(field.field_id());
+  if (!base_id.has_value()) {
+    return nullptr;
+  }
   // the spec includes null_value_count for optional fields only
-  return MakeFieldStatsType(field.type(), /*with_null_count=*/field.optional(), base_id,
-                            mode);
+  return MakeFieldStatsType(field.type(), /*with_null_count=*/field.optional(),
+                            base_id.value(), mode);
 }
 
 std::shared_ptr<StructType> ContentStatsUtil::StatsWriteType(

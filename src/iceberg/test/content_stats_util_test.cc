@@ -234,12 +234,12 @@ TEST(ContentStatsUtilTest, GeoBounds) {
         TotalBytes(10'800),
     });
 
-    auto stats = Util::FieldStatsType(field, 10'800, MetricsMode::Full());
+    auto stats = Util::FieldStatsType(field, MetricsMode::Full());
     ASSERT_NE(stats, nullptr);
     EXPECT_EQ(*stats, *expected) << stats->ToString();
 
     // counts mode has no bounds
-    auto counts = Util::FieldStatsType(field, 10'800, MetricsMode::Counts());
+    auto counts = Util::FieldStatsType(field, MetricsMode::Counts());
     ASSERT_NE(counts, nullptr);
     EXPECT_EQ(FieldIds(*counts), (std::vector<int32_t>{10'803, 10'804, 10'806}));
   }
@@ -274,7 +274,6 @@ TEST(ContentStatsUtilTest, PrimitiveTypes) {
       {.type = geography(), .has_nan_count = false, .has_total_bytes = true},
   };
 
-  constexpr int32_t kBaseId = 10'200;
   for (const auto& c : cases) {
     SCOPED_TRACE(c.type->ToString());
     bool is_geo =
@@ -282,7 +281,7 @@ TEST(ContentStatsUtilTest, PrimitiveTypes) {
 
     for (bool optional : {false, true}) {
       SchemaField field(1, "col", c.type, optional);
-      auto stats = Util::FieldStatsType(field, kBaseId, MetricsMode::Full());
+      auto stats = Util::FieldStatsType(field, MetricsMode::Full());
       ASSERT_NE(stats, nullptr);
 
       std::vector<int32_t> expected_ids = {10'201, 10'202, 10'203};
@@ -322,28 +321,56 @@ TEST(ContentStatsUtilTest, PrimitiveTypes) {
 
 TEST(ContentStatsUtilTest, MetricsModes) {
   SchemaField field = SchemaField::MakeOptional(1, "f", float64());
-  constexpr int32_t kBaseId = 10'200;
 
-  EXPECT_EQ(Util::FieldStatsType(field, kBaseId, MetricsMode::None()), nullptr);
+  EXPECT_EQ(Util::FieldStatsType(field, MetricsMode::None()), nullptr);
 
-  auto counts = Util::FieldStatsType(field, kBaseId, MetricsMode::Counts());
+  auto counts = Util::FieldStatsType(field, MetricsMode::Counts());
   ASSERT_NE(counts, nullptr);
   EXPECT_EQ(FieldIds(*counts), (std::vector<int32_t>{10'203, 10'204, 10'205}));
 
   auto truncate = Util::FieldStatsType(
-      field, kBaseId, MetricsMode{.kind = MetricsMode::Kind::kTruncate, .length = 4});
+      field, MetricsMode{.kind = MetricsMode::Kind::kTruncate, .length = 4});
   ASSERT_NE(truncate, nullptr);
   EXPECT_EQ(FieldIds(*truncate),
             (std::vector<int32_t>{10'201, 10'202, 10'203, 10'204, 10'205}));
 
-  auto full = Util::FieldStatsType(field, kBaseId, MetricsMode::Full());
+  auto full = Util::FieldStatsType(field, MetricsMode::Full());
   ASSERT_NE(full, nullptr);
   EXPECT_EQ(*full, *truncate);
 
   // nested types have no field stats
   SchemaField nested = SchemaField::MakeOptional(
       1, "s", struct_({SchemaField::MakeOptional(2, "x", int32())}));
-  EXPECT_EQ(Util::FieldStatsType(nested, kBaseId, MetricsMode::Full()), nullptr);
+  EXPECT_EQ(Util::FieldStatsType(nested, MetricsMode::Full()), nullptr);
+}
+
+TEST(ContentStatsUtilTest, FieldStatsTypeUsesFieldId) {
+  // stats IDs come from the field's own ID
+  for (int32_t field_id : {0, 7, 999'949}) {
+    auto stats = Util::FieldStatsType(SchemaField::MakeOptional(field_id, "f", int32()),
+                                      MetricsMode::Counts());
+    ASSERT_NE(stats, nullptr);
+    int32_t base_id = Util::BaseId(field_id).value();
+    EXPECT_EQ(FieldIds(*stats), (std::vector<int32_t>{base_id + 3, base_id + 4}));
+  }
+
+  // reserved metadata fields use their fixed base-ids
+  auto row_id = Util::FieldStatsType(MetadataColumns::kRowId, MetricsMode::Full());
+  ASSERT_NE(row_id, nullptr);
+  EXPECT_EQ(FieldIds(*row_id), (std::vector<int32_t>{9'201, 9'202, 9'203, 9'204}));
+  auto seq = Util::FieldStatsType(MetadataColumns::kLastUpdatedSequenceNumber,
+                                  MetricsMode::Full());
+  ASSERT_NE(seq, nullptr);
+  EXPECT_EQ(FieldIds(*seq), (std::vector<int32_t>{9'001, 9'002, 9'003, 9'004}));
+
+  // fields without a stats ID range have no stats
+  for (int32_t field_id : {-1, 999'950}) {
+    EXPECT_EQ(Util::FieldStatsType(SchemaField::MakeOptional(field_id, "f", int32()),
+                                   MetricsMode::Full()),
+              nullptr);
+  }
+  EXPECT_EQ(Util::FieldStatsType(MetadataColumns::kFilePath, MetricsMode::Full()),
+            nullptr);
 }
 
 TEST(ContentStatsUtilTest, WriteTypeMetricsConfig) {
