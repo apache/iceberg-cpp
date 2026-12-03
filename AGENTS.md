@@ -33,3 +33,11 @@ trust assumptions, and non-boundaries.
 
 - Use Conventional Commits for commit messages.
 - Run `pre-commit` for every PR and fix any reported issues.
+- Check open issues and PRs for duplicates. Keep each PR focused on one concern.
+- Get explicit approval from the human contributor before opening an agent-generated PR.
+- In the description, lead with the problem and why it matters. Explain the approach
+  where it helps review, link the relevant issue if there is one, and report what was
+  verified and what could not be verified. Avoid repeating the diff.
+- For code changes, build the affected C++ targets and run the relevant tests.
+- Follow the [Iceberg AI-assisted contribution guidelines](https://iceberg.apache.org/contribute/#guidelines-for-ai-assisted-contributions).
+  Disclose what AI helped produce, and let the human contributor state what they reviewed.
