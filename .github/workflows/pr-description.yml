@@ -45,7 +45,7 @@ jobs:
           body = re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.DOTALL)
 
           filled = set()
-          review_section = "Reviewed before submission by"
+          review_section = "Who reviewed this PR before submission (including self-review)?"
           reviewed_by = set()
           section = None
           fence = ""
@@ -64,7 +64,12 @@ jobs:
               elif section and line.strip():
                   filled.add(section)
 
-          required = ["Problem", "Changes", "Testing", "AI disclosure"]
+          required = [
+              "What problem does this PR solve, and who is affected?",
+              "What changed, including any breaking API changes or critical fixes?",
+              "How did you test this change?",
+              "Was AI used for this PR? If so, how?",
+          ]
           missing = [section for section in required if section not in filled]
           if not reviewed_by:
               missing.append(f"{review_section} (check at least one option)")

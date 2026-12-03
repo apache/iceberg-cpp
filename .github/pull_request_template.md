@@ -1,25 +1,12 @@
-## Problem
+## What problem does this PR solve, and who is affected?
 
-<!-- What problem does this solve, and who is affected? Link the issue if there is one. -->
+## What changed, including any breaking API changes or critical fixes?
 
-## Changes
+## How did you test this change?
 
-<!-- Describe the change. Call out any breaking public API change or any fix
-     for incorrect results, data corruption, or crashes. -->
+## Was AI used for this PR? If so, how?
 
-## Testing
-
-<!-- How did you verify the change? For a bug fix, say how you reproduced it.
-     If you didn't run tests, explain why. -->
-
-## AI disclosure
-
-<!-- If you used AI for the code, tests, or PR description, explain how.
-     If you didn't use AI, write "None". -->
-
-## Reviewed before submission by
-
-<!-- Include your own review. Select Human, AI, or both. Select Not reviewed if neither applies. -->
+## Who reviewed this PR before submission (including self-review)?
 
 - [ ] Human
 - [ ] AI
