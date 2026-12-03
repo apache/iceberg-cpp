@@ -90,7 +90,8 @@ jobs:
             -DICEBERG_SQL_SQLITE=ON \
             -DICEBERG_SQL_POSTGRESQL=ON \
             -DICEBERG_SQL_MYSQL=ON \
-            -DICEBERG_BUILD_HIVE=ON
+            -DICEBERG_BUILD_HIVE=ON \
+            -DICEBERG_ENCRYPTION=ON
           cmake --build .
       - name: Save sccache
         if: always()

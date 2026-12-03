@@ -34,6 +34,7 @@ set(ICEBERG_SOURCES
     deletes/position_delete_range_consumer.cc
     deletes/roaring_position_bitmap.cc
     encryption/encrypted_files.cc
+    encryption/encrypting_file_io.cc
     encryption/encryption_manager.cc
     encryption/key_management_client.cc
     encryption/standard_key_metadata.cc
