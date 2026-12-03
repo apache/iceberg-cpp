@@ -1539,6 +1539,27 @@ TEST(TableMetadataBuilderTest, RemoveSnapshotNotExist) {
   ASSERT_EQ(metadata->snapshots.size(), 0);
 }
 
+TEST(TableMetadataBuilderTest, RemoveSnapshotsWithMoreIdsThanSnapshots) {
+  auto base = CreateBaseMetadata();
+  auto builder = TableMetadataBuilder::BuildFrom(base.get());
+  builder->AddSnapshot(std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1}));
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata, builder->Build());
+  ASSERT_EQ(metadata->snapshots.size(), 1);
+
+  // Unknown IDs outnumber the snapshots: nothing is removed.
+  builder = TableMetadataBuilder::BuildFrom(metadata.get());
+  builder->RemoveSnapshots(std::vector<int64_t>{2, 3});
+  ICEBERG_UNWRAP_OR_FAIL(auto unchanged, builder->Build());
+  ASSERT_EQ(unchanged->snapshots.size(), 1);
+  EXPECT_EQ(unchanged->snapshots[0]->snapshot_id, 1);
+
+  // Duplicate IDs outnumber the snapshots: the snapshot is removed once.
+  builder = TableMetadataBuilder::BuildFrom(metadata.get());
+  builder->RemoveSnapshots(std::vector<int64_t>{1, 1});
+  ICEBERG_UNWRAP_OR_FAIL(auto removed, builder->Build());
+  EXPECT_EQ(removed->snapshots.size(), 0);
+}
+
 TEST(TableMetadataBuilderTest, RemovePartitionSpec) {
   // Add multiple specs
   PartitionField field1(2, 4, "field1", Transform::Identity());
