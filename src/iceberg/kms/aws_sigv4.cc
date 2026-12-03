@@ -34,7 +34,7 @@ namespace iceberg::kms {
 namespace {
 
 std::string ToHex(const unsigned char* data, size_t length) {
-  static constexpr char kDigits[] = "0123456789abcdef";
+  static constexpr std::string_view kDigits = "0123456789abcdef";
   std::string out;
   out.reserve(length * 2);
   for (size_t i = 0; i < length; ++i) {
