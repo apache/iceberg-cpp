@@ -861,6 +861,7 @@ Result<CommitTableResponse> CommitTableResponseFromJson(const nlohmann::json& js
                           GetJsonValue<nlohmann::json>(json, kMetadata));
   ICEBERG_ASSIGN_OR_RAISE(response.metadata, TableMetadataFromJson(metadata_json));
   ICEBERG_RETURN_UNEXPECTED(response.Validate());
+  ICEBERG_RETURN_UNEXPECTED(response.metadata->Validate());
   return response;
 }
 
