@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -31,6 +32,7 @@
 #include "iceberg/schema_field.h"
 #include "iceberg/type.h"
 #include "iceberg/util/checked_cast.h"
+#include "iceberg/util/string_util.h"
 
 namespace iceberg {
 
@@ -148,16 +150,32 @@ std::shared_ptr<StructType> MakeFieldStatsType(const std::shared_ptr<Type>& type
   return struct_(std::move(fields));
 }
 
+/// \brief A field stats struct before its name is made unique.
+struct FieldStats {
+  int32_t field_id;
+  int32_t base_id;
+  std::string name;
+  std::shared_ptr<StructType> type;
+};
+
+/// \brief The stats struct name for one path component: '.' becomes '_', so that
+/// stats names never contain the separator of nested names.
+std::string StatsNameComponent(std::string_view name) {
+  std::string result(name);
+  std::ranges::replace(result, '.', '_');
+  return result;
+}
+
 /// \brief Add stats structs for the fields of a struct that are not in a list or map.
 ///
 /// \param dotted_prefix prefix of the canonical name, used to look up metrics modes
 /// \param stats_prefix prefix of the stats struct name; names are joined with '_'
 void CollectFieldStats(const StructType& struct_type, const std::string& dotted_prefix,
                        const std::string& stats_prefix, const ModeFn& mode_fn,
-                       bool for_read, std::vector<SchemaField>& stats_fields) {
+                       bool for_read, std::vector<FieldStats>& stats_fields) {
   for (const auto& field : struct_type.fields()) {
     std::string dotted_name = dotted_prefix + std::string(field.name());
-    std::string stats_name = stats_prefix + std::string(field.name());
+    std::string stats_name = stats_prefix + StatsNameComponent(field.name());
     const auto& type = *field.type();
 
     if (type.type_id() == TypeId::kStruct) {
@@ -188,19 +206,54 @@ void CollectFieldStats(const StructType& struct_type, const std::string& dotted_
     bool with_null_count = for_read || field.optional();
     if (auto field_stats = MakeFieldStatsType(field.type(), with_null_count,
                                               base_id.value(), mode.value())) {
-      stats_fields.push_back(
-          SchemaField::MakeOptional(base_id.value(), stats_name, std::move(field_stats)));
+      stats_fields.push_back({.field_id = field.field_id(),
+                              .base_id = base_id.value(),
+                              .name = std::move(stats_name),
+                              .type = std::move(field_stats)});
+    }
+  }
+}
+
+/// \brief Make the stats struct names unique, ignoring case.
+///
+/// Joining names with '_' can map different fields to one name, e.g. a top-level
+/// `a_b` and a nested `a.b`. Names are informational (stats are resolved by ID), but
+/// duplicates break name lookups, so every name that collides gets the table field ID
+/// appended (`a_b_3`, `a_b_5`) until no names collide.
+void MakeNamesUnique(std::vector<FieldStats>& stats_fields) {
+  while (true) {
+    std::unordered_map<std::string, int32_t> counts;
+    for (const auto& stats : stats_fields) {
+      ++counts[StringUtils::ToLower(stats.name)];
+    }
+    bool renamed = false;
+    for (auto& stats : stats_fields) {
+      if (counts[StringUtils::ToLower(stats.name)] > 1) {
+        stats.name += "_" + std::to_string(stats.field_id);
+        renamed = true;
+      }
+    }
+    if (!renamed) {
+      return;
     }
   }
 }
 
 std::shared_ptr<StructType> BuildStatsType(const Schema& schema, const ModeFn& mode_fn,
                                            bool for_read) {
-  std::vector<SchemaField> stats_fields;
+  std::vector<FieldStats> stats_fields;
   CollectFieldStats(schema, /*dotted_prefix=*/"", /*stats_prefix=*/"", mode_fn, for_read,
                     stats_fields);
-  std::ranges::sort(stats_fields, std::less<>{}, &SchemaField::field_id);
-  return struct_(std::move(stats_fields));
+  std::ranges::sort(stats_fields, std::less<>{}, &FieldStats::base_id);
+  MakeNamesUnique(stats_fields);
+
+  std::vector<SchemaField> fields;
+  fields.reserve(stats_fields.size());
+  for (auto& stats : stats_fields) {
+    fields.push_back(
+        SchemaField::MakeOptional(stats.base_id, stats.name, std::move(stats.type)));
+  }
+  return struct_(std::move(fields));
 }
 
 }  // namespace

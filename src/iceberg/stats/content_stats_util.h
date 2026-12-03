@@ -55,6 +55,10 @@ namespace iceberg {
 ///
 /// For example, stats for table field 2 use stats IDs [10_400, 10_599]: its stats
 /// struct has ID 10_400, and its `lower_bound` (offset 1) has ID 10_401.
+///
+/// Stats structs are named after their field's path joined with `_` (`a.b` becomes
+/// `a_b`). Names are informational, since stats are resolved by ID, but they are kept
+/// unique (ignoring case): when names collide, each gets `_<field-id>` appended.
 struct ICEBERG_EXPORT ContentStatsUtil {
   /// \brief Number of stats IDs reserved for each table field.
   static constexpr int32_t kNumReservedFieldStatsIds = 200;

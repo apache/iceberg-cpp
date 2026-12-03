@@ -552,4 +552,53 @@ TEST(ContentStatsUtilTest, ReadTypeProjectsJavaAndSpecFiles) {
   }
 }
 
+// `a_b` and `a.b` both join to `a_b`; names must stay unique so that name lookups
+// work, and both stats structs must stay reachable by ID.
+TEST(ContentStatsUtilTest, CollidingNames) {
+  Schema schema({
+      SchemaField::MakeOptional(1, "a_b", int32()),
+      SchemaField::MakeOptional(2, "a",
+                                struct_({SchemaField::MakeOptional(3, "b", int64())})),
+      SchemaField::MakeOptional(4, "A_B", string()),
+      SchemaField::MakeOptional(5, "c.d", int32()),
+      SchemaField::MakeOptional(6, "c",
+                                struct_({SchemaField::MakeOptional(7, "d", int64())})),
+      SchemaField::MakeOptional(8, "e", int32()),
+      // a literal name that matches a disambiguated name below
+      SchemaField::MakeOptional(9, "c_d_5", int32()),
+  });
+
+  auto write_type = Util::StatsWriteType(schema, *ConfigWithDefault("full"));
+  std::vector<int32_t> ids = {1, 3, 4, 5, 7, 8, 9};
+  auto read_type = Util::StatsReadType(schema, ids);
+
+  for (const auto& stats : {write_type, read_type}) {
+    EXPECT_EQ(FieldIds(*stats), (std::vector<int32_t>{10'200, 10'600, 10'800, 11'000,
+                                                      11'400, 11'600, 11'800}));
+    EXPECT_EQ(FieldNames(*stats),
+              (std::vector<std::string>{"a_b_1", "a_b_3", "A_B_4", "c_d_5_5", "c_d_7",
+                                        "e", "c_d_5_9"}));
+
+    // the name index builds, and every stats ID resolves to its own name
+    auto stats_schema = stats->ToSchema();
+    for (const auto& field : stats->fields()) {
+      auto name = stats_schema->FindColumnNameById(field.field_id());
+      ASSERT_THAT(name, IsOk());
+      ASSERT_TRUE(name.value().has_value()) << field.field_id();
+      EXPECT_EQ(name.value().value(), field.name());
+
+      auto lower_bound = stats_schema->FindColumnNameById(field.field_id() + 1);
+      ASSERT_THAT(lower_bound, IsOk());
+      ASSERT_TRUE(lower_bound.value().has_value());
+      EXPECT_EQ(lower_bound.value().value(), std::string(field.name()) + ".lower_bound");
+
+      auto by_name =
+          stats_schema->FindFieldByName(field.name(), /*case_sensitive=*/false);
+      ASSERT_THAT(by_name, IsOk());
+      ASSERT_TRUE(by_name.value().has_value());
+      EXPECT_EQ(by_name.value()->get().field_id(), field.field_id());
+    }
+  }
+}
+
 }  // namespace iceberg
