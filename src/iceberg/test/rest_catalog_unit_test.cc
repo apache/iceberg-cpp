@@ -652,28 +652,38 @@ TEST_P(RestCatalogScanLifetimeTest, ScanKeepsCredentialRefreshAlive) {
 
 INSTANTIATE_TEST_SUITE_P(ScanModes, RestCatalogScanLifetimeTest, ::testing::Bool());
 
+static std::string ResponseWithSnapshotAheadOfLastSequence(std::string_view response) {
+  auto json = nlohmann::json::parse(response);
+  json["metadata"]["snapshots"] = nlohmann::json::parse(R"([
+    {"snapshot-id":1,"sequence-number":1,"timestamp-ms":0,
+     "manifest-list":"s3://bucket/metadata/snap-1.avro"}
+  ])");
+  return json.dump();
+}
+
 TEST_F(RestCatalogLoadTableTest, RejectsInvalidLoadedMetadata) {
-  auto invalid_metadata = nlohmann::json::parse(kLoadTableDefaultResponse);
-  invalid_metadata["metadata"]["last-sequence-number"] = -1;
+  auto invalid_metadata =
+      ResponseWithSnapshotAheadOfLastSequence(kLoadTableDefaultResponse);
   EXPECT_CALL(*mock_client_, Get(::testing::EndsWith("/tables/my_table"), _, _, _, _))
-      .WillOnce(Return(HttpResponse(200, invalid_metadata.dump())));
+      .WillOnce(Return(HttpResponse(200, invalid_metadata)));
 
   ICEBERG_UNWRAP_OR_FAIL(auto catalog, MakeCatalog(all_plan_endpoints_));
-  auto result = catalog->LoadTable(identifier_);
+  ICEBERG_UNWRAP_OR_FAIL(auto as_catalog, catalog->AsCatalog());
+  auto result = as_catalog->LoadTable(identifier_);
   EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
   EXPECT_THAT(result, HasErrorMessage("last-sequence-number"));
 }
 
 TEST_F(RestCatalogLoadTableTest, SuccessfulCommitWithInvalidMetadataIsUnknown) {
-  auto invalid_metadata = nlohmann::json::parse(kCommitTableResponse);
-  invalid_metadata["metadata"]["last-sequence-number"] = -1;
+  auto invalid_metadata = ResponseWithSnapshotAheadOfLastSequence(kCommitTableResponse);
   EXPECT_CALL(*mock_client_, Get(::testing::EndsWith("/tables/my_table"), _, _, _, _))
       .WillOnce(Return(HttpResponse(200, kLoadTableDefaultResponse)));
   EXPECT_CALL(*mock_client_, Post(::testing::EndsWith("/tables/my_table"), _, _, _, _))
-      .WillOnce(Return(HttpResponse(200, invalid_metadata.dump())));
+      .WillOnce(Return(HttpResponse(200, invalid_metadata)));
 
   ICEBERG_UNWRAP_OR_FAIL(auto catalog, MakeCatalog(all_plan_endpoints_));
-  ICEBERG_UNWRAP_OR_FAIL(auto table, catalog->LoadTable(identifier_));
+  ICEBERG_UNWRAP_OR_FAIL(auto as_catalog, catalog->AsCatalog());
+  ICEBERG_UNWRAP_OR_FAIL(auto table, as_catalog->LoadTable(identifier_));
   auto result = table->catalog()->UpdateTable(identifier_, {}, {});
   EXPECT_THAT(result, IsError(ErrorKind::kCommitStateUnknown));
   EXPECT_THAT(result, HasErrorMessage("last-sequence-number"));
