@@ -46,10 +46,16 @@ namespace iceberg {
 ///
 /// - **stats ID**: the field ID of any field inside `content_stats`, either a field
 ///   stats struct or one of its stats. Stats IDs are a separate ID space from table
-///   field IDs, reserved in [9_000, 200_000_000).
+///   field IDs. The spec assigns them as follows (start inclusive, end exclusive):
+///   - [9_000, 9_200): `_last_updated_sequence_number`;
+///   - [9_200, 9_400): `_row_id`;
+///   - [10_000, 200_000_000): table fields.
+///
+///   [9_400, 10_000) is not assigned: FieldId returns NotSupported for it, as Java does.
 /// - **base-id**: the first stats ID of a table field's range of 200 stats IDs,
-///   `10_000 + 200 * field-id`. The field stats struct itself uses the base-id.
-///   Reserved metadata fields use fixed base-ids (9000, 9200).
+///   `10_000 + 200 * field-id`. The field stats struct itself uses the base-id. The
+///   two reserved metadata fields have fixed base-ids instead: 9_000 for
+///   `_last_updated_sequence_number` and 9_200 for `_row_id`.
 /// - **offset**: identifies a stat within the range, stats ID = base-id + offset
 ///   (1 `lower_bound`, 2 `upper_bound`, 3 `value_count`, ...).
 ///
@@ -62,11 +68,12 @@ namespace iceberg {
 struct ICEBERG_EXPORT ContentStatsUtil {
   /// \brief Number of stats IDs reserved for each table field.
   static constexpr int32_t kNumReservedFieldStatsIds = 200;
-  /// \brief First stats ID used by metadata fields (inclusive).
+  /// \brief First stats ID of the metadata range [9_000, 10_000) (inclusive).
   static constexpr int32_t kMetadataStatsRangeStart = 9'000;
-  /// \brief First stats ID used by data fields (inclusive).
+  /// \brief First stats ID used by table fields (inclusive); also the end of the
+  /// metadata range.
   static constexpr int32_t kContentStatsRangeStart = 10'000;
-  /// \brief End of the stats ID range (exclusive).
+  /// \brief End of the stats ID range, for table fields (exclusive).
   static constexpr int32_t kContentStatsRangeEnd = 200'000'000;
   /// \brief End of the data field IDs that can have stats (exclusive).
   static constexpr int32_t kDataFieldIdEnd = 999'950;
