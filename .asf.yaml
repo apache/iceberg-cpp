@@ -41,6 +41,14 @@ github:
   pull_requests:
     # auto-delete head branches after being merged
     del_branch_on_merge: true
+    # Limit the number of concurrently open pull requests a contributor
+    # without write access can have. Pull requests over the cap can't be
+    # opened; draft pull requests count towards the cap. See
+    # https://arrow.apache.org/docs/dev/developers/bug_reports.html#pr-limit
+    creation_cap:
+      enabled: true
+      max_open_pull_requests: 3
+      include_drafts: true
   features:
     wiki: true
     issues: true
