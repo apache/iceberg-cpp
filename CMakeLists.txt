@@ -54,6 +54,9 @@ option(ICEBERG_BUILD_BUNDLE "Build the battery included library" ON)
 option(ICEBERG_ENCRYPTION
        "Build table encryption support (Parquet modular encryption, AES GCM streams)" OFF)
 option(ICEBERG_BUILD_REST "Build rest catalog client" ON)
+option(ICEBERG_BUILD_KMS
+       "Build the AWS KMS, Google Cloud KMS and Azure Key Vault clients (iceberg_kms)"
+       OFF)
 option(ICEBERG_BUILD_REST_INTEGRATION_TESTS "Build rest catalog integration tests" OFF)
 option(ICEBERG_BUILD_VERIFICATION_TESTS
        "Build conformance tests over the apache/iceberg-verification fixtures" OFF)

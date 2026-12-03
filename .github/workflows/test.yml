@@ -58,7 +58,7 @@ jobs:
       matrix:
         include:
           - cmake_build_type: Debug
-            extra_cmake_args: "-DICEBERG_CXX20_COMPAT=ON -DICEBERG_ENCRYPTION=ON"
+            extra_cmake_args: "-DICEBERG_CXX20_COMPAT=ON -DICEBERG_ENCRYPTION=ON -DICEBERG_BUILD_KMS=ON"
             api_mode: C++20 Compat
           - cmake_build_type: RelWithDebInfo
             extra_cmake_args: "-DICEBERG_ENCRYPTION=ON"
