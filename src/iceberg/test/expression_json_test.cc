@@ -546,12 +546,13 @@ TEST(LiteralFromJsonTest, FloatAndDoubleValues) {
     Literal expected;
   };
   const std::vector<Case> float_cases = {
-      {"0", Literal::Float(0.0f)},
-      {"-1", Literal::Float(-1.0f)},
-      {"2147483648", Literal::Float(2147483648.0f)},
-      {"9223372036854775808", Literal::Float(9223372036854775808.0f)},
-      {"16777217", Literal::Float(16777216.0f)},
-      {"3.4028235e38", Literal::Float(std::numeric_limits<float>::max())},
+      {.json = "0", .expected = Literal::Float(0.0f)},
+      {.json = "-1", .expected = Literal::Float(-1.0f)},
+      {.json = "2147483648", .expected = Literal::Float(2147483648.0f)},
+      {.json = "9223372036854775808", .expected = Literal::Float(9223372036854775808.0f)},
+      {.json = "16777217", .expected = Literal::Float(16777216.0f)},
+      {.json = "3.4028235e38",
+       .expected = Literal::Float(std::numeric_limits<float>::max())},
   };
   for (const auto& c : float_cases) {
     SCOPED_TRACE(c.json);
@@ -562,12 +563,12 @@ TEST(LiteralFromJsonTest, FloatAndDoubleValues) {
   }
 
   const std::vector<Case> double_cases = {
-      {"0", Literal::Double(0.0)},
-      {"-1", Literal::Double(-1.0)},
-      {"2147483648", Literal::Double(2147483648.0)},
-      {"9223372036854775808", Literal::Double(9223372036854775808.0)},
-      {"9007199254740993", Literal::Double(9007199254740992.0)},
-      {"1" + std::string(39, '0'), Literal::Double(1e39)},
+      {.json = "0", .expected = Literal::Double(0.0)},
+      {.json = "-1", .expected = Literal::Double(-1.0)},
+      {.json = "2147483648", .expected = Literal::Double(2147483648.0)},
+      {.json = "9223372036854775808", .expected = Literal::Double(9223372036854775808.0)},
+      {.json = "9007199254740993", .expected = Literal::Double(9007199254740992.0)},
+      {.json = "1" + std::string(39, '0'), .expected = Literal::Double(1e39)},
   };
   for (const auto& c : double_cases) {
     SCOPED_TRACE(c.json);
