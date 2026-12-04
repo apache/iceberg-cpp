@@ -17,6 +17,7 @@
  * under the License.
  */
 
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -368,17 +369,29 @@ Result<Literal> LiteralFromJson(const nlohmann::json& json, const Type* type) {
       return Literal::Long(val);
     }
 
-    case TypeId::kFloat:
-      if (!json.is_number_float()) [[unlikely]] {
+    case TypeId::kFloat: {
+      if (!json.is_number()) [[unlikely]] {
         return JsonParseError("Cannot parse {} as a float value", SafeDumpJson(json));
       }
-      return Literal::Float(json.get<float>());
+      auto val = json.get<float>();
+      if (!std::isfinite(val)) [[unlikely]] {
+        return JsonParseError("Cannot parse {} as a float value: out of range",
+                              SafeDumpJson(json));
+      }
+      return Literal::Float(val);
+    }
 
-    case TypeId::kDouble:
-      if (!json.is_number_float()) [[unlikely]] {
+    case TypeId::kDouble: {
+      if (!json.is_number()) [[unlikely]] {
         return JsonParseError("Cannot parse {} as a double value", SafeDumpJson(json));
       }
-      return Literal::Double(json.get<double>());
+      auto val = json.get<double>();
+      if (!std::isfinite(val)) [[unlikely]] {
+        return JsonParseError("Cannot parse {} as a double value: out of range",
+                              SafeDumpJson(json));
+      }
+      return Literal::Double(val);
+    }
 
     case TypeId::kString:
       if (!json.is_string()) [[unlikely]] {

@@ -540,6 +540,73 @@ TEST(LiteralFromJsonTest, AcceptsNegativeIntegerUntyped) {
   EXPECT_EQ(lit.ToString(), "-123");
 }
 
+TEST(LiteralFromJsonTest, FloatAndDoubleValues) {
+  struct Case {
+    std::string json;
+    Literal expected;
+  };
+  const std::vector<Case> float_cases = {
+      {"0", Literal::Float(0.0f)},
+      {"-1", Literal::Float(-1.0f)},
+      {"2147483648", Literal::Float(2147483648.0f)},
+      {"9223372036854775808", Literal::Float(9223372036854775808.0f)},
+      {"16777217", Literal::Float(16777216.0f)},
+      {"3.4028235e38", Literal::Float(std::numeric_limits<float>::max())},
+  };
+  for (const auto& c : float_cases) {
+    SCOPED_TRACE(c.json);
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto lit, LiteralFromJson(nlohmann::json::parse(c.json), float32().get()));
+    EXPECT_EQ(lit.type()->type_id(), TypeId::kFloat);
+    EXPECT_EQ(lit, c.expected);
+  }
+
+  const std::vector<Case> double_cases = {
+      {"0", Literal::Double(0.0)},
+      {"-1", Literal::Double(-1.0)},
+      {"2147483648", Literal::Double(2147483648.0)},
+      {"9223372036854775808", Literal::Double(9223372036854775808.0)},
+      {"9007199254740993", Literal::Double(9007199254740992.0)},
+      {"1" + std::string(39, '0'), Literal::Double(1e39)},
+  };
+  for (const auto& c : double_cases) {
+    SCOPED_TRACE(c.json);
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto lit, LiteralFromJson(nlohmann::json::parse(c.json), float64().get()));
+    EXPECT_EQ(lit.type()->type_id(), TypeId::kDouble);
+    EXPECT_EQ(lit, c.expected);
+  }
+
+  ICEBERG_UNWRAP_OR_FAIL(auto one, LiteralFromJson(nlohmann::json(1), float64().get()));
+  ICEBERG_UNWRAP_OR_FAIL(auto one_json, ToJson(one));
+  EXPECT_EQ(one_json.dump(), "1.0");
+}
+
+TEST(LiteralFromJsonTest, RejectsInvalidFloatAndDouble) {
+  for (const auto& json : {nlohmann::json::parse("1e39"), nlohmann::json::parse("-1e39"),
+                           nlohmann::json::parse("1" + std::string(39, '0')),
+                           nlohmann::json(std::numeric_limits<double>::infinity())}) {
+    SCOPED_TRACE(json.dump());
+    EXPECT_THAT(LiteralFromJson(json, float32().get()), HasErrorMessage("out of range"));
+  }
+  for (const auto& json : {nlohmann::json(std::numeric_limits<double>::infinity()),
+                           nlohmann::json(-std::numeric_limits<double>::infinity())}) {
+    SCOPED_TRACE(json.dump());
+    EXPECT_THAT(LiteralFromJson(json, float64().get()), HasErrorMessage("out of range"));
+  }
+  for (const std::shared_ptr<PrimitiveType>& type :
+       {std::shared_ptr<PrimitiveType>(float32()),
+        std::shared_ptr<PrimitiveType>(float64())}) {
+    for (const auto& json :
+         {nlohmann::json("1.5"), nlohmann::json("1"), nlohmann::json(true)}) {
+      SCOPED_TRACE(type->ToString() + " " + json.dump());
+      EXPECT_THAT(LiteralFromJson(json, type.get()),
+                  HasErrorMessage("Cannot parse " + json.dump() + " as a " +
+                                  type->ToString() + " value"));
+    }
+  }
+}
+
 struct SchemaAwarePredicateParam {
   std::string name;
   std::string field_name;
