@@ -133,13 +133,7 @@ std::vector<std::string> CheckCase(const nlohmann::json& c) {
 
 class SchemaVerificationTest : public ::testing::TestWithParam<VerificationCase> {};
 
-TEST_P(SchemaVerificationTest, Parse) {
-  const auto& c = GetParam();
-  if (!c.load_error.empty()) {
-    FAIL() << c.load_error;
-  }
-  ReportOutcome(c, CheckCase(c.json));
-}
+TEST_P(SchemaVerificationTest, Parse) { RunCase(GetParam(), CheckCase); }
 
 INSTANTIATE_TEST_SUITE_P(Schema, SchemaVerificationTest,
                          ::testing::ValuesIn(LoadCases("schema", kSubdirs)), CaseName);

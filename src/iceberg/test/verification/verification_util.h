@@ -27,6 +27,7 @@
 /// reports differences labeled `<subdir>/<case-id> <path>`, as the surface READMEs
 /// require.
 
+#include <functional>
 #include <ostream>
 #include <span>
 #include <string>
@@ -95,11 +96,14 @@ std::string CaseName(const ::testing::TestParamInfo<VerificationCase>& info);
 void DiffJson(const nlohmann::json& expected, const nlohmann::json& actual,
               const std::string& path, std::vector<std::string>* diffs);
 
-/// \brief Turn the differences found for a case into a test outcome.
+/// \brief Checks a case object and returns the differences found.
+using CaseChecker = std::function<std::vector<std::string>(const nlohmann::json&)>;
+
+/// \brief Run `check` on a case and turn the differences into a test outcome.
 ///
-/// No differences pass. Differences fail the test, unless the case is advisory
-/// (`normative_level: should`), in which case the test is skipped with the
-/// differences in the message.
-void ReportOutcome(const VerificationCase& c, const std::vector<std::string>& diffs);
+/// A case carrying a load error fails with it. No differences pass. Differences fail
+/// the test, unless the case is advisory (`normative_level: should`), in which case
+/// the test is skipped with the differences in the message.
+void RunCase(const VerificationCase& c, const CaseChecker& check);
 
 }  // namespace iceberg::verification

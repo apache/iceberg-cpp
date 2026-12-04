@@ -27,6 +27,7 @@
 #include <exception>
 #include <format>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -85,12 +86,65 @@ std::string Describe(const Literal& literal) {
   return json.has_value() ? json->dump() : literal.ToString();
 }
 
+/// \brief Give a `day` result its declared `date` type.
+Literal NormalizeResult(const Literal& literal,
+                        const std::shared_ptr<PrimitiveType>& result_type) {
+  if (result_type->type_id() != TypeId::kDate ||
+      literal.type()->type_id() != TypeId::kInt) {
+    return literal;
+  }
+  if (literal.IsNull()) {
+    return Literal::Null(result_type);
+  }
+  return Literal::Date(std::get<int32_t>(literal.value()));
+}
+
 Result<std::shared_ptr<PrimitiveType>> ParsePrimitiveType(const nlohmann::json& json) {
   ICEBERG_ASSIGN_OR_RAISE(std::shared_ptr<Type> type, TypeFromJson(json));
   if (!type->is_primitive()) {
     return InvalidArgument("{} is not a primitive type", json.dump());
   }
   return std::static_pointer_cast<PrimitiveType>(type);
+}
+
+/// \brief Apply `transform` to `input` and compare the result with `expected`.
+std::optional<std::string> CheckValue(TransformFunction& transform,
+                                      const std::shared_ptr<PrimitiveType>& source_type,
+                                      const std::shared_ptr<PrimitiveType>& result_type,
+                                      const nlohmann::json& input,
+                                      const nlohmann::json& expected_json) {
+  auto value = DecodeValue(input, source_type);
+  if (!value.has_value()) {
+    return std::format("cannot decode input {}: {}", input.dump(), value.error().message);
+  }
+  Result<Literal> transformed = [&]() -> Result<Literal> {
+    try {
+      return transform.Transform(*value);
+    } catch (const std::exception& e) {
+      return Invalid("transform threw: {}", e.what());
+    }
+  }();
+  if (!transformed.has_value()) {
+    return std::format("transform failed: {}", transformed.error().message);
+  }
+  Literal actual = NormalizeResult(*transformed, result_type);
+  if (expected_json.is_null()) {
+    if (!actual.IsNull()) {
+      return std::format("expected null, got {}", Describe(actual));
+    }
+    return std::nullopt;
+  }
+  auto expected = DecodeValue(expected_json, result_type);
+  if (!expected.has_value()) {
+    return std::format("cannot decode expected {} as {}: {}", expected_json.dump(),
+                       result_type->ToString(), expected.error().message);
+  }
+  if (actual.IsNull() || *actual.type() != *expected->type() || actual != *expected) {
+    return std::format("expected {} of type {}, got {} of type {}", expected_json.dump(),
+                       expected->type()->ToString(), Describe(actual),
+                       actual.type()->ToString());
+  }
+  return std::nullopt;
 }
 
 std::vector<std::string> CheckCase(const nlohmann::json& c) {
@@ -136,42 +190,10 @@ std::vector<std::string> CheckCase(const nlohmann::json& c) {
     return diffs;
   }
   for (size_t i = 0; i < inputs.size(); ++i) {
-    auto label = std::format("values[{}]", i);
-    auto value = DecodeValue(inputs[i], *source_type);
-    if (!value.has_value()) {
-      diffs.push_back(std::format("{}: cannot decode input {}: {}", label,
-                                  inputs[i].dump(), value.error().message));
-      continue;
-    }
-    Result<Literal> actual = Literal::Null(result_primitive);
-    try {
-      actual = (*bound)->Transform(*value);
-    } catch (const std::exception& e) {
-      diffs.push_back(std::format("{}: transform threw: {}", label, e.what()));
-      continue;
-    }
-    if (!actual.has_value()) {
-      diffs.push_back(
-          std::format("{}: transform failed: {}", label, actual.error().message));
-      continue;
-    }
-    if (expected_values[i].is_null()) {
-      if (!actual->IsNull()) {
-        diffs.push_back(
-            std::format("{}: expected null, got {}", label, Describe(*actual)));
-      }
-      continue;
-    }
-    auto expected = DecodeValue(expected_values[i], result_primitive);
-    if (!expected.has_value()) {
-      diffs.push_back(std::format("{}: cannot decode expected {} as {}: {}", label,
-                                  expected_values[i].dump(), result_type->ToString(),
-                                  expected.error().message));
-      continue;
-    }
-    if (actual->IsNull() || *actual != *expected) {
-      diffs.push_back(std::format("{}: expected {}, got {}", label,
-                                  expected_values[i].dump(), Describe(*actual)));
+    auto diff = CheckValue(**bound, *source_type, result_primitive, inputs[i],
+                           expected_values[i]);
+    if (diff.has_value()) {
+      diffs.push_back(std::format("values[{}]: {}", i, *diff));
     }
   }
   return diffs;
@@ -180,13 +202,7 @@ std::vector<std::string> CheckCase(const nlohmann::json& c) {
 class PartitionTransformsVerificationTest
     : public ::testing::TestWithParam<VerificationCase> {};
 
-TEST_P(PartitionTransformsVerificationTest, Apply) {
-  const auto& c = GetParam();
-  if (!c.load_error.empty()) {
-    FAIL() << c.load_error;
-  }
-  ReportOutcome(c, CheckCase(c.json));
-}
+TEST_P(PartitionTransformsVerificationTest, Apply) { RunCase(GetParam(), CheckCase); }
 
 INSTANTIATE_TEST_SUITE_P(PartitionTransforms, PartitionTransformsVerificationTest,
                          ::testing::ValuesIn(LoadCases("partition-transforms", kSubdirs)),
