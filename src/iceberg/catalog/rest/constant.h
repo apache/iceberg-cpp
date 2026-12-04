@@ -39,6 +39,6 @@ inline const std::string kUserAgentPrefix = "iceberg-cpp/";
 inline const std::string kUserAgent = "iceberg-cpp/" ICEBERG_VERSION_STRING;
 
 inline const std::string kQueryParamParent = "parent";
-inline const std::string kQueryParamPageToken = "page_token";
+inline const std::string kQueryParamPageToken = "pageToken";
 
 }  // namespace iceberg::rest
