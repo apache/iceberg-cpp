@@ -17,6 +17,7 @@
  * under the License.
  */
 
+#include <algorithm>
 #include <array>
 #include <format>
 #include <initializer_list>
@@ -442,11 +443,273 @@ TEST_F(AvroReaderTest, ReadMissingFieldsWithDefaults) {
 TEST_F(AvroReaderTest, RoundTripWithGenericFileIO) {
   file_io_ = std::make_shared<iceberg::test::StdFileIO>();
   temp_avro_file_ = CreateNewTempFilePathWithSuffix(".avro");
+  // The size of a missing file is reported as kNotFound, as InputFile requires.
+  ICEBERG_UNWRAP_OR_FAIL(auto missing, file_io_->NewInputFile(temp_avro_file_));
+  EXPECT_THAT(missing->Size(), IsError(ErrorKind::kNotFound));
   auto schema = std::make_shared<Schema>(std::vector<SchemaField>{
       SchemaField::MakeRequired(1, "id", std::make_shared<IntType>()),
       SchemaField::MakeOptional(2, "name", std::make_shared<StringType>())});
 
   ASSERT_NO_FATAL_FAILURE(WriteAndVerify(schema, R"([[1, "Foo"], [2, "Bar"]])"));
+}
+
+TEST_F(AvroReaderTest, ReadErrorIsNotEndOfFile) {
+  // Input streams that fail at a given position, as a storage error would.
+  class FailingStream final : public SeekableInputStream {
+   public:
+    FailingStream(std::unique_ptr<SeekableInputStream> stream, int64_t fail_from,
+                  int64_t fail_to)
+        : stream_(std::move(stream)), fail_from_(fail_from), fail_to_(fail_to) {}
+    Result<int64_t> Position() const override { return stream_->Position(); }
+    Status Seek(int64_t position) override { return stream_->Seek(position); }
+    Result<int64_t> Read(std::span<std::byte> out) override {
+      ICEBERG_ASSIGN_OR_RAISE(auto position, stream_->Position());
+      if (position >= fail_from_ && position < fail_to_) {
+        return IOError("injected read failure");
+      }
+      if (position < fail_from_) {
+        out = out.first(std::min(out.size(), static_cast<size_t>(fail_from_ - position)));
+      }
+      return stream_->Read(out);
+    }
+    Status ReadFully(int64_t position, std::span<std::byte> out) override {
+      return stream_->ReadFully(position, out);
+    }
+    Status Close() override { return stream_->Close(); }
+
+   private:
+    std::unique_ptr<SeekableInputStream> stream_;
+    int64_t fail_from_;
+    int64_t fail_to_;
+  };
+  class FailingFile final : public InputFile {
+   public:
+    FailingFile(std::unique_ptr<InputFile> file, int64_t fail_from, int64_t fail_to)
+        : file_(std::move(file)), fail_from_(fail_from), fail_to_(fail_to) {}
+    std::string_view location() const override { return file_->location(); }
+    Result<int64_t> Size() const override { return file_->Size(); }
+    Result<std::unique_ptr<SeekableInputStream>> Open() override {
+      ICEBERG_ASSIGN_OR_RAISE(auto stream, file_->Open());
+      return std::make_unique<FailingStream>(std::move(stream), fail_from_, fail_to_);
+    }
+
+   private:
+    std::unique_ptr<InputFile> file_;
+    int64_t fail_from_;
+    int64_t fail_to_;
+  };
+  class FailingFileIO final : public test::StdFileIO {
+   public:
+    FailingFileIO(int64_t fail_from, int64_t fail_to)
+        : fail_from_(fail_from), fail_to_(fail_to) {}
+    Result<std::unique_ptr<InputFile>> NewInputFile(std::string location) override {
+      ICEBERG_ASSIGN_OR_RAISE(auto file, StdFileIO::NewInputFile(std::move(location)));
+      return std::make_unique<FailingFile>(std::move(file), fail_from_, fail_to_);
+    }
+
+   private:
+    int64_t fail_from_;
+    int64_t fail_to_;
+  };
+
+  // Write one block per record, then find where the blocks start: after each sync
+  // marker, which also ends the file.
+  file_io_ = std::make_shared<test::StdFileIO>();
+  temp_avro_file_ = CreateNewTempFilePathWithSuffix(".avro");
+  auto schema = std::make_shared<Schema>(std::vector<SchemaField>{
+      SchemaField::MakeRequired(1, "id", std::make_shared<IntType>()),
+      SchemaField::MakeRequired(2, "pad", std::make_shared<StringType>())});
+  ArrowSchema arrow_c_schema;
+  ASSERT_THAT(ToArrowSchema(*schema, &arrow_c_schema), IsOk());
+  auto arrow_schema = ::arrow::ImportType(&arrow_c_schema).ValueOrDie();
+  const std::string pad(64, 'x');
+  auto array =
+      ::arrow::json::ArrayFromJSONString(::arrow::struct_(arrow_schema->fields()),
+                                         std::format(R"([[1, "{0}"], [2, "{0}"]])", pad))
+          .ValueOrDie();
+  ArrowArray arrow_array;
+  ASSERT_TRUE(::arrow::ExportArray(*array, &arrow_array).ok());
+  WriterOptions writer_options{.path = temp_avro_file_, .schema = schema, .io = file_io_};
+  writer_options.properties.Set(WriterProperties::kAvroSyncInterval, int64_t{32});
+  // Uncompressed, so that a failure lands at a known place in a block.
+  writer_options.properties.Set(WriterProperties::kAvroCompression,
+                                std::string("uncompressed"));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto writer, WriterFactoryRegistry::Open(FileFormatType::kAvro, writer_options));
+  ASSERT_THAT(writer->Write(&arrow_array), IsOk());
+  ASSERT_THAT(writer->Close(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto content, file_io_->ReadFile(temp_avro_file_, std::nullopt));
+  const auto sync = content.substr(content.size() - ::avro::SyncSize);
+  std::vector<int64_t> block_starts;
+  for (auto pos = content.find(sync); pos + ::avro::SyncSize < content.size();
+       pos = content.find(sync, pos + 1)) {
+    block_starts.push_back(static_cast<int64_t>(pos + ::avro::SyncSize));
+  }
+  ASSERT_EQ(block_starts.size(), 2U);
+
+  for (bool skip_datum : {true, false}) {
+    auto open = [&](int64_t fail_from, int64_t fail_to, std::optional<Split> split) {
+      ReaderOptions options{
+          .path = temp_avro_file_,
+          .split = split,
+          .io = std::make_shared<FailingFileIO>(fail_from, fail_to),
+          .projection = std::make_shared<Schema>(std::vector<SchemaField>{
+              SchemaField::MakeRequired(1, "id", std::make_shared<IntType>())})};
+      options.properties.Set(ReaderProperties::kAvroSkipDatum, skip_datum);
+      return ReaderFactoryRegistry::Open(FileFormatType::kAvro, options);
+    };
+
+    const auto end = static_cast<int64_t>(content.size());
+    const auto second_sync = block_starts[1] - ::avro::SyncSize;
+
+    // A failure while reading the header is a read error, not a malformed file.
+    EXPECT_THAT(open(0, end, std::nullopt), IsError(ErrorKind::kIOError)) << skip_datum;
+
+    // So is a failure while reading the count of the first block.
+    EXPECT_THAT(open(block_starts[0] + 1, end, std::nullopt),
+                IsError(ErrorKind::kIOError))
+        << skip_datum;
+
+    // And a failure inside the second block, where Avro throws.
+    ICEBERG_UNWRAP_OR_FAIL(auto mid_block, open(block_starts[1] + 8, end, std::nullopt));
+    EXPECT_THAT(mid_block->Next(), IsError(ErrorKind::kIOError)) << skip_datum;
+
+    // A failure before the second block is an error, not the end of the file.
+    ICEBERG_UNWRAP_OR_FAIL(auto reader, open(block_starts[1], end, std::nullopt));
+    EXPECT_THAT(reader->Next(), IsError(ErrorKind::kIOError)) << skip_datum;
+
+    // A split that ends before the second block does not need to read it.
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto first_split,
+        open(block_starts[1], end,
+             Split{.offset = 0, .length = static_cast<size_t>(block_starts[0])}));
+    ASSERT_NO_FATAL_FAILURE(VerifyNextBatch(*first_split, "[[1]]"));
+    VerifyExhausted(*first_split);
+
+    // It still needs the sync marker that ends its block, which extends past the
+    // point where a block would belong to the next split.
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto first_split_sync,
+        open(block_starts[1] - 1, end,
+             Split{.offset = 0, .length = static_cast<size_t>(block_starts[0])}));
+    EXPECT_THAT(first_split_sync->Next(), IsError(ErrorKind::kIOError)) << skip_datum;
+
+    // A failure inside a block of the split is an error, even past the point where a
+    // block would belong to the next split.
+    const auto payload_failure = block_starts[0] + ::avro::SyncSize + 4;
+    ASSERT_LT(payload_failure, second_sync);
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto first_split_payload,
+        open(payload_failure, end,
+             Split{.offset = 0, .length = static_cast<size_t>(block_starts[0])}));
+    EXPECT_THAT(first_split_payload->Next(), IsError(ErrorKind::kIOError)) << skip_datum;
+
+    // Nor the start of the next block, which Avro reads to find the end of the split.
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto first_split_lookahead,
+        open(block_starts[1] + 1, end,
+             Split{.offset = 0, .length = static_cast<size_t>(block_starts[0])}));
+    ASSERT_NO_FATAL_FAILURE(VerifyNextBatch(*first_split_lookahead, "[[1]]"));
+    VerifyExhausted(*first_split_lookahead);
+
+    // A split that holds no block start can fail while Avro searches for one, inside
+    // the next sync marker and past the bytes that could complete a marker in the
+    // split.
+    for (int64_t fail_at :
+         {block_starts[0] + 1 + 4 + ::avro::SyncSize - 1, block_starts[1] - 3}) {
+      ICEBERG_UNWRAP_OR_FAIL(
+          auto empty_split,
+          open(fail_at, end,
+               Split{.offset = static_cast<size_t>(block_starts[0] + 1), .length = 4}));
+      VerifyExhausted(*empty_split);
+    }
+
+    // A split of no bytes needs none of them, even where Avro reads the first block
+    // when opening the file.
+    for (int64_t fail_at : {block_starts[0], block_starts[1]}) {
+      ICEBERG_UNWRAP_OR_FAIL(
+          auto zero_split,
+          open(fail_at, end,
+               Split{.offset = static_cast<size_t>(block_starts[1]), .length = 0}));
+      VerifyExhausted(*zero_split);
+    }
+
+    // The same holds for a split that starts inside the sync marker ending the
+    // header, which Avro then misses while searching.
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto header_split,
+        open(block_starts[1] - 3, end,
+             Split{.offset = static_cast<size_t>(block_starts[0] - 4), .length = 8}));
+    VerifyExhausted(*header_split);
+
+    // Nor the first block, which Avro reads before seeking to a later split.
+    ICEBERG_UNWRAP_OR_FAIL(auto second_split_only,
+                           open(block_starts[0] + 1, block_starts[0] + 2,
+                                Split{.offset = static_cast<size_t>(second_sync),
+                                      .length = static_cast<size_t>(end - second_sync)}));
+    ASSERT_NO_FATAL_FAILURE(VerifyNextBatch(*second_split_only, "[[2]]"));
+    VerifyExhausted(*second_split_only);
+
+    // Nor a block that the search for the split's first block finds past its end.
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto split_before_block,
+        open(block_starts[1] + 1, end,
+             Split{.offset = static_cast<size_t>(block_starts[0] + 1), .length = 4}));
+    VerifyExhausted(*split_before_block);
+
+    // Neither does a split that starts after the first block, which Avro reads
+    // before seeking to the split.
+    ICEBERG_UNWRAP_OR_FAIL(auto second_split,
+                           open(block_starts[0], second_sync,
+                                Split{.offset = static_cast<size_t>(second_sync),
+                                      .length = static_cast<size_t>(end - second_sync)}));
+    ASSERT_NO_FATAL_FAILURE(VerifyNextBatch(*second_split, "[[2]]"));
+    VerifyExhausted(*second_split);
+  }
+
+  // A compressed block of the split that extends past the point where a block would
+  // belong to the next split: inflating stops at the failed read without an error,
+  // and Avro decodes the records it got. The read error is still reported.
+  temp_avro_file_ = CreateNewTempFilePathWithSuffix(".avro");
+  std::string rows = "[";
+  for (int i = 0; i < 64; ++i) {
+    rows += std::format(R"({}[{}, "{}"])", i == 0 ? "" : ",", i,
+                        std::string(64, 'a' + i % 26));
+  }
+  rows += "]";
+  auto big =
+      ::arrow::json::ArrayFromJSONString(::arrow::struct_(arrow_schema->fields()), rows)
+          .ValueOrDie();
+  ASSERT_TRUE(::arrow::ExportArray(*big, &arrow_array).ok());
+  WriterOptions deflate_options{
+      .path = temp_avro_file_, .schema = schema, .io = file_io_};
+  deflate_options.properties.Set(WriterProperties::kAvroCompression, std::string("gzip"));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto deflate_writer,
+      WriterFactoryRegistry::Open(FileFormatType::kAvro, deflate_options));
+  ASSERT_THAT(deflate_writer->Write(&arrow_array), IsOk());
+  ASSERT_THAT(deflate_writer->Close(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto deflated,
+                         file_io_->ReadFile(temp_avro_file_, std::nullopt));
+  const auto deflate_sync = deflated.substr(deflated.size() - ::avro::SyncSize);
+  const auto data_start =
+      static_cast<int64_t>(deflated.find(deflate_sync) + ::avro::SyncSize);
+  const auto data_end = static_cast<int64_t>(deflated.size()) - ::avro::SyncSize;
+  ASSERT_GT(data_end - data_start, 4 * ::avro::SyncSize);
+  for (bool skip_datum : {true, false}) {
+    ReaderOptions options{
+        .path = temp_avro_file_,
+        .split = Split{.offset = 0, .length = static_cast<size_t>(data_start)},
+        .io = std::make_shared<FailingFileIO>((data_start + data_end) / 2, data_end),
+        .projection = std::make_shared<Schema>(std::vector<SchemaField>{
+            SchemaField::MakeRequired(1, "id", std::make_shared<IntType>())})};
+    options.properties.Set(ReaderProperties::kAvroSkipDatum, skip_datum);
+    // A batch that fills before the failed read is not returned as complete.
+    options.properties.Set(ReaderProperties::kBatchSize, int64_t{1});
+    ICEBERG_UNWRAP_OR_FAIL(auto reader,
+                           ReaderFactoryRegistry::Open(FileFormatType::kAvro, options));
+    EXPECT_THAT(reader->Next(), IsError(ErrorKind::kIOError)) << skip_datum;
+  }
 }
 
 TEST_F(AvroReaderTest, ReadReorderedFieldsWithNulls) {

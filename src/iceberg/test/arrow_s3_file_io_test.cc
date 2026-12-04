@@ -1299,7 +1299,7 @@ TEST_F(ArrowS3FileIOTest, DeleteFilesAttemptsEveryFile) {
                 [](const LogMessage& record) { return record.level == LogLevel::kWarn; }),
             2);
   EXPECT_THAT(io->ReadFile(allowed, std::nullopt),
-              ::testing::AllOf(IsError(ErrorKind::kIOError),
+              ::testing::AllOf(IsError(ErrorKind::kNotFound),
                                HasErrorMessage("Path does not exist")));
 
   // The denied files remain: Arrow fails to delete a missing object.

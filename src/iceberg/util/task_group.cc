@@ -19,6 +19,7 @@
 
 #include "iceberg/util/task_group.h"
 
+#include <exception>
 #include <format>
 #include <future>
 #include <string>
@@ -47,17 +48,32 @@ Status AggregateTaskErrors(std::vector<Error> errors) {
 }
 
 Result<std::future<Status>> SubmitTask(Executor& executor, FnOnce<Status()> task) {
-  std::promise<Status> promise;
-  auto future = promise.get_future();
+  // Submitting may throw, for example when allocating the promise or inside
+  // Executor::Submit. Report it as an error so that the caller still waits for tasks
+  // that were accepted earlier, which may reference its state.
+  try {
+    std::promise<Status> promise;
+    auto future = promise.get_future();
 
-  ExecutorTask executor_task(
-      [promise = std::move(promise), task = std::move(task)]() mutable {
-        promise.set_value(std::move(task)());
-      });
+    ExecutorTask executor_task(
+        [promise = std::move(promise), task = std::move(task)]() mutable {
+          // An executor may run the task inline, so an exception from the task itself
+          // must not escape either. It is converted to an error on the waiting thread,
+          // where reporting it may allocate.
+          try {
+            promise.set_value(std::move(task)());
+          } catch (...) {
+            promise.set_exception(std::current_exception());
+          }
+        });
 
-  ICEBERG_RETURN_UNEXPECTED(executor.Submit(std::move(executor_task)));
-
-  return future;
+    ICEBERG_RETURN_UNEXPECTED(executor.Submit(std::move(executor_task)));
+    return future;
+  } catch (const std::exception& e) {
+    return UnknownError("Failed to submit task: {}", e.what());
+  } catch (...) {
+    return UnknownError("Failed to submit task: unknown exception");
+  }
 }
 
 }  // namespace
@@ -77,6 +93,19 @@ Status RunTasksParallel(Executor& executor, std::vector<FnOnce<Status()>> tasks)
   std::vector<std::future<Status>> futures;
   futures.reserve(tasks.size());
 
+  // Accepted tasks may reference the caller's state, so wait for all of them before
+  // returning, also when collecting errors below throws.
+  struct WaitForAll {
+    std::vector<std::future<Status>>& futures;
+    ~WaitForAll() {
+      for (auto& future : futures) {
+        if (future.valid()) {
+          future.wait();
+        }
+      }
+    }
+  } wait_for_all{futures};
+
   std::vector<Error> errors;
   for (auto& task : tasks) {
     auto future = SubmitTask(executor, std::move(task));
@@ -88,7 +117,25 @@ Status RunTasksParallel(Executor& executor, std::vector<FnOnce<Status()>> tasks)
   }
 
   for (auto& future : futures) {
-    auto status = future.get();
+    // An executor may drop an accepted task, for example on shutdown, which breaks
+    // its promise. Report that as an error and keep waiting for the other tasks.
+    Status status;
+    try {
+      status = future.get();
+    } catch (const std::future_error& e) {
+      // A task dropped by its executor breaks its promise. A task can also rethrow a
+      // broken promise of another future, so the failure is not attributed to the
+      // executor.
+      if (e.code() == std::make_error_code(std::future_errc::broken_promise)) {
+        status = UnknownError("Task did not complete: {}", e.what());
+      } else {
+        status = UnknownError("Task threw: {}", e.what());
+      }
+    } catch (const std::exception& e) {
+      status = UnknownError("Task threw: {}", e.what());
+    } catch (...) {
+      status = UnknownError("Task threw an unknown exception");
+    }
     if (!status.has_value()) {
       errors.push_back(std::move(status.error()));
     }

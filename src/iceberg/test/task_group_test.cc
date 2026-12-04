@@ -20,9 +20,12 @@
 #include "iceberg/util/task_group.h"
 
 #include <atomic>
+#include <chrono>
 #include <concepts>
 #include <functional>
 #include <memory>
+#include <stdexcept>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -257,6 +260,103 @@ TEST(TaskGroupTest, ParallelSubmitErrors) {
   EXPECT_THAT(status, HasErrorMessage("executor busy"));
   EXPECT_EQ(call_count.load(std::memory_order_relaxed), 0);
   EXPECT_EQ(executor.submit_count(), 2);
+}
+
+TEST(TaskGroupTest, ParallelSubmitThrowWaitsForAcceptedTasks) {
+  // Accepts the first task on a thread and throws on later submissions.
+  class ThrowingExecutor final : public Executor {
+   public:
+    ~ThrowingExecutor() override {
+      if (thread_.joinable()) {
+        thread_.join();
+      }
+    }
+
+    Status Submit(ExecutorTask task) override {
+      if (thread_.joinable()) {
+        throw std::runtime_error("executor shut down");
+      }
+      thread_ = std::thread(std::move(task));
+      return {};
+    }
+
+   private:
+    std::thread thread_;
+  };
+
+  // Declared before the executor so that it outlives the worker thread.
+  std::atomic<bool> finished = false;
+  ThrowingExecutor executor;
+  TaskGroup group;
+
+  group.SetExecutor(std::ref(executor));
+  group.Submit([&]() -> Status {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    finished.store(true, std::memory_order_relaxed);
+    return {};
+  });
+  group.Submit([]() -> Status { return {}; });
+
+  auto status = std::move(group).Run();
+  EXPECT_THAT(status, IsError(ErrorKind::kUnknownError));
+  EXPECT_THAT(status, HasErrorMessage("executor shut down"));
+  EXPECT_TRUE(finished.load(std::memory_order_relaxed));
+}
+
+TEST(TaskGroupTest, TaskExceptionBecomesError) {
+  // An exception thrown by a task on a worker thread must not escape. It is reported
+  // as an error on the waiting thread.
+  test::ThreadExecutor executor;
+  TaskGroup group;
+
+  group.SetExecutor(std::ref(executor));
+  group.Submit([]() -> Status { throw std::runtime_error("task exploded"); });
+
+  auto status = std::move(group).Run();
+  EXPECT_THAT(status, IsError(ErrorKind::kUnknownError));
+  EXPECT_THAT(status, HasErrorMessage("task exploded"));
+}
+
+TEST(TaskGroupTest, ParallelDroppedTaskWaitsForOtherTasks) {
+  // Drops the first task after accepting it and runs later tasks on a thread.
+  class DroppingExecutor final : public Executor {
+   public:
+    ~DroppingExecutor() override {
+      if (thread_.joinable()) {
+        thread_.join();
+      }
+    }
+
+    Status Submit(ExecutorTask task) override {
+      if (dropped_) {
+        thread_ = std::thread(std::move(task));
+      }
+      dropped_ = true;
+      return {};
+    }
+
+   private:
+    bool dropped_ = false;
+    std::thread thread_;
+  };
+
+  // Declared before the executor so that it outlives the worker thread.
+  std::atomic<bool> finished = false;
+  DroppingExecutor executor;
+  TaskGroup group;
+
+  group.SetExecutor(std::ref(executor));
+  group.Submit([]() -> Status { return {}; });
+  group.Submit([&]() -> Status {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    finished.store(true, std::memory_order_relaxed);
+    return {};
+  });
+
+  auto status = std::move(group).Run();
+  EXPECT_THAT(status, IsError(ErrorKind::kUnknownError));
+  EXPECT_THAT(status, HasErrorMessage("Task did not complete"));
+  EXPECT_TRUE(finished.load(std::memory_order_relaxed));
 }
 
 TEST(TaskGroupTest, RetriesTasks) {
