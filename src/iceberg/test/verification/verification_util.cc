@@ -150,8 +150,12 @@ void DiffJson(const nlohmann::json& expected, const nlohmann::json& actual,
   }
 }
 
-void ReportOutcome(const VerificationCase& c, const std::vector<std::string>& diffs) {
+void RunCase(const VerificationCase& c, const CaseChecker& check) {
   const auto label = c.Label();
+  if (!c.load_error.empty()) {
+    FAIL() << c.load_error;
+  }
+  const auto diffs = check(c.json);
   if (diffs.empty()) {
     return;
   }
