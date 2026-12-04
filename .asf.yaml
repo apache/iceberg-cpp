@@ -41,6 +41,11 @@ github:
   pull_requests:
     # auto-delete head branches after being merged
     del_branch_on_merge: true
+    # See https://cpp.iceberg.apache.org/contributing/#open-pull-request-limit
+    creation_cap:
+      enabled: true
+      max_open_pull_requests: 3
+      include_drafts: false
   features:
     wiki: true
     issues: true

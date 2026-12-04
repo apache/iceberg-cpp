@@ -107,6 +107,13 @@ Then select `Dev Containers: Reopen in Container` from the Command Palette.
 5. Ensure all tests pass and `pre-commit run -a` is clean
 6. Push to your fork and open a Pull Request
 
+### Open Pull Request Limit
+
+To keep the review queue manageable, contributors without write access to
+`apache/iceberg-cpp` can have up to three open, non-draft pull requests at a
+time. If you reach the limit, wait for a PR to merge, close one you no longer
+plan to pursue, or move one back to draft if it is not ready for review.
+
 ### Running module tests
 
 On pull requests, the AWS, Hive, and SQL Catalog suites run automatically
