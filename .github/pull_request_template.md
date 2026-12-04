@@ -1,13 +1,26 @@
-## What problem does this PR solve, and who is affected?
+<!--
+Thanks for opening a pull request!
 
-## What changed, including any breaking API changes or critical fixes?
+If this is your first pull request you can find detailed information on how to contribute here: [Contributing Overview](https://cpp.iceberg.apache.org/contributing/)
+-->
 
-## How did you test this change?
+### Rationale for this change
 
-## Was AI used for this PR? If so, how?
+### What changes are included in this PR?
 
-## Who reviewed this PR before submission (including self-review)?
+### Are these changes tested?
+
+### Are there any user-facing changes?
+
+### Was AI used for this PR?
+
+<!--
+In accordance to the [Guidelines for AI-assisted Contributions](https://iceberg.apache.org/contribute/#guidelines-for-ai-assisted-contributions), please disclose below whether and how AI was used in this PR.
+-->
+
+**Reviewed by:**
 
 - [ ] Human
 - [ ] AI
 - [ ] Not reviewed
+
