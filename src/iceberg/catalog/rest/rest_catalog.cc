@@ -683,18 +683,16 @@ Result<std::vector<Namespace>> RestCatalog::ListNamespaces(
     const Namespace& ns, auth::AuthSession& session) const {
   ICEBERG_ENDPOINT_CHECK(supported_endpoints_, Endpoint::ListNamespaces());
   ICEBERG_ASSIGN_OR_RAISE(auto path, paths_->Namespaces());
+  // An empty pageToken asks the server for the first page.
+  std::unordered_map<std::string, std::string> params{{kQueryParamPageToken, ""}};
+  if (!ns.levels.empty()) {
+    ICEBERG_ASSIGN_OR_RAISE(
+        params[kQueryParamParent],
+        EncodeNamespace(ns, config_.Get(RestCatalogProperties::kNamespaceSeparator)));
+  }
   std::vector<Namespace> result;
-  std::string next_token;
+  std::unordered_set<std::string> seen_tokens;
   while (true) {
-    std::unordered_map<std::string, std::string> params;
-    if (!ns.levels.empty()) {
-      ICEBERG_ASSIGN_OR_RAISE(
-          params[kQueryParamParent],
-          EncodeNamespace(ns, config_.Get(RestCatalogProperties::kNamespaceSeparator)));
-    }
-    if (!next_token.empty()) {
-      params[kQueryParamPageToken] = next_token;
-    }
     ICEBERG_ASSIGN_OR_RAISE(const auto response,
                             client_->Get(path, params, /*headers=*/{},
                                          *NamespaceErrorHandler::Instance(), session));
@@ -705,9 +703,11 @@ Result<std::vector<Namespace>> RestCatalog::ListNamespaces(
     if (list_response.next_page_token.empty()) {
       return result;
     }
-    next_token = std::move(list_response.next_page_token);
+    if (!seen_tokens.insert(list_response.next_page_token).second) {
+      return IOError("ListNamespaces response repeated a pagination token");
+    }
+    params[kQueryParamPageToken] = std::move(list_response.next_page_token);
   }
-  return result;
 }
 
 Status RestCatalog::CreateNamespace(
@@ -781,13 +781,11 @@ Result<std::vector<TableIdentifier>> RestCatalog::ListTables(
     const Namespace& ns, auth::AuthSession& session) const {
   ICEBERG_ENDPOINT_CHECK(supported_endpoints_, Endpoint::ListTables());
   ICEBERG_ASSIGN_OR_RAISE(auto path, paths_->Tables(ns));
+  // An empty pageToken asks the server for the first page.
+  std::unordered_map<std::string, std::string> params{{kQueryParamPageToken, ""}};
   std::vector<TableIdentifier> result;
-  std::string next_token;
+  std::unordered_set<std::string> seen_tokens;
   while (true) {
-    std::unordered_map<std::string, std::string> params;
-    if (!next_token.empty()) {
-      params[kQueryParamPageToken] = next_token;
-    }
     ICEBERG_ASSIGN_OR_RAISE(const auto response,
                             client_->Get(path, params, /*headers=*/{},
                                          *TableErrorHandler::Instance(), session));
@@ -798,9 +796,11 @@ Result<std::vector<TableIdentifier>> RestCatalog::ListTables(
     if (list_response.next_page_token.empty()) {
       return result;
     }
-    next_token = std::move(list_response.next_page_token);
+    if (!seen_tokens.insert(list_response.next_page_token).second) {
+      return IOError("ListTables response repeated a pagination token");
+    }
+    params[kQueryParamPageToken] = std::move(list_response.next_page_token);
   }
-  return result;
 }
 
 Result<LoadTableResult> RestCatalog::CreateTableInternal(
