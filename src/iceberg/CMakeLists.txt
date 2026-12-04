@@ -166,6 +166,7 @@ set(ICEBERG_SOURCES
     util/mumbling_bitmap.cc
     util/murmurhash3_internal.cc
     util/property_util.cc
+    util/reachable_file_util.cc
     util/retry_util.cc
     util/scheduled_executor.cc
     util/snapshot_util.cc

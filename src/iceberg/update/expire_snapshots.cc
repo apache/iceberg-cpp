@@ -44,6 +44,7 @@
 #include "iceberg/util/error_collector.h"
 #include "iceberg/util/executor_util_internal.h"
 #include "iceberg/util/macros.h"
+#include "iceberg/util/reachable_file_util.h"
 #include "iceberg/util/retry_util.h"
 #include "iceberg/util/snapshot_util.h"
 #include "iceberg/util/string_util.h"
@@ -57,9 +58,9 @@ Result<std::unique_ptr<ManifestReader>> MakeManifestReader(
     const ManifestFile& manifest, const std::shared_ptr<FileIO>& file_io,
     const TableMetadata& metadata) {
   ICEBERG_ASSIGN_OR_RAISE(auto schema, metadata.Schema());
-  TableMetadataCache metadata_cache(&metadata);
-  ICEBERG_ASSIGN_OR_RAISE(auto specs_by_id, metadata_cache.GetPartitionSpecsById());
-  return ManifestReader::Make(manifest, file_io, std::move(schema), specs_by_id.get());
+  ICEBERG_ASSIGN_OR_RAISE(auto spec,
+                          metadata.PartitionSpecById(manifest.partition_spec_id));
+  return ManifestReader::Make(manifest, file_io, std::move(schema), std::move(spec));
 }
 
 /// \brief Abstract strategy for cleaning up files after snapshot expiration.
@@ -230,7 +231,8 @@ class ReachableFileCleanup : public FileCleanupStrategy {
 
     ICEBERG_ASSIGN_OR_RAISE(
         auto deletion_candidates,
-        ReadManifests(metadata_before_expiration, expired_snapshot_ids));
+        ReachableFileUtil::ManifestsForSnapshots(
+            metadata_before_expiration, expired_snapshot_ids, file_io_, plan_executor_));
 
     if (!deletion_candidates.empty()) {
       std::unordered_set<ManifestFile> current_manifests;
@@ -265,35 +267,16 @@ class ReachableFileCleanup : public FileCleanupStrategy {
   }
 
  private:
-  /// \brief Collect manifests for a snapshot into manifests.
-  Result<std::unordered_set<ManifestFile>> ReadManifestsForSnapshot(
-      const TableMetadata& metadata, int64_t snapshot_id) {
-    ICEBERG_ASSIGN_OR_RAISE(auto snapshot, metadata.SnapshotById(snapshot_id));
-
-    SnapshotReader snapshot_reader(snapshot.get());
-    ICEBERG_ASSIGN_OR_RAISE(auto snapshot_manifests, snapshot_reader.Manifests(file_io_));
-
-    return snapshot_manifests | std::views::as_rvalue |
-           std::ranges::to<std::unordered_set<ManifestFile>>();
-  }
-
-  /// \brief Collect manifests for a set of snapshots.
-  Result<std::unordered_set<ManifestFile>> ReadManifests(
-      const TableMetadata& metadata, const std::unordered_set<int64_t>& snapshot_ids) {
-    return ParallelCollect(plan_executor_, snapshot_ids,
-                           [this, &metadata](int64_t snapshot_id) {
-                             return ReadManifestsForSnapshot(metadata, snapshot_id);
-                           });
-  }
-
   /// \brief Remove manifests still referenced by retained snapshots.
   Result<std::unordered_set<ManifestFile>> PruneReferencedManifests(
       const TableMetadata& metadata,
       const std::unordered_set<int64_t>& retained_snapshot_ids,
       std::unordered_set<ManifestFile> manifests_to_delete,
       std::unordered_set<ManifestFile>& current_manifests) {
-    ICEBERG_ASSIGN_OR_RAISE(auto retained_manifests,
-                            ReadManifests(metadata, retained_snapshot_ids));
+    ICEBERG_ASSIGN_OR_RAISE(
+        auto retained_manifests,
+        ReachableFileUtil::ManifestsForSnapshots(metadata, retained_snapshot_ids,
+                                                 file_io_, plan_executor_));
     for (auto it = retained_manifests.begin(); it != retained_manifests.end();) {
       auto current = it++;
       manifests_to_delete.erase(*current);
@@ -303,24 +286,6 @@ class ReachableFileCleanup : public FileCleanupStrategy {
       current_manifests.insert(retained_manifests.extract(current));
     }
     return manifests_to_delete;
-  }
-
-  Result<std::unordered_set<std::string>> ReadLiveFilePaths(
-      const TableMetadata& metadata, const ManifestFile& manifest) {
-    // TODO(shangxinli): optimize by only reading file paths
-    ICEBERG_ASSIGN_OR_RAISE(auto reader,
-                            MakeManifestReader(manifest, file_io_, metadata));
-    reader->Select({"file_path"});
-    ICEBERG_ASSIGN_OR_RAISE(auto entries, reader->LiveEntries());
-
-    std::unordered_set<std::string> file_paths;
-    for (const auto& entry : entries) {
-      if (entry.data_file) {
-        file_paths.insert(entry.data_file->file_path);
-      }
-    }
-
-    return file_paths;
   }
 
   /// \brief Project manifests to manifest paths for deletion.
@@ -344,7 +309,8 @@ class ReachableFileCleanup : public FileCleanupStrategy {
         plan_executor_, manifests_to_delete,
         [this, &metadata](
             const ManifestFile& manifest) -> Result<std::unordered_set<std::string>> {
-          auto result = ReadLiveFilePaths(metadata, manifest);
+          auto result =
+              ReachableFileUtil::LiveFileLocations(manifest, metadata, file_io_);
           // Ignore expired-manifest read failures and keep scanning candidates.
           if (!result.has_value()) {
             return std::unordered_set<std::string>{};
@@ -360,11 +326,8 @@ class ReachableFileCleanup : public FileCleanupStrategy {
     }
 
     // Remove files still referenced by current manifests.
-    auto current_live_results =
-        ParallelCollect(plan_executor_, current_manifests,
-                        [this, &metadata](const ManifestFile& manifest) {
-                          return ReadLiveFilePaths(metadata, manifest);
-                        });
+    auto current_live_results = ReachableFileUtil::LiveFileLocationsForManifests(
+        current_manifests, metadata, file_io_, plan_executor_);
     // Fail closed if any retained manifest cannot be read safely.
     if (!current_live_results.has_value()) {
       return std::unordered_set<std::string>{};
