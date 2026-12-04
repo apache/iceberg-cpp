@@ -23,4 +23,3 @@ In accordance to the [Guidelines for AI-assisted Contributions](https://iceberg.
 - [ ] Human
 - [ ] AI
 - [ ] Not reviewed
-
