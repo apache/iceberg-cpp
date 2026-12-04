@@ -19,7 +19,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
+#include <limits>
+#include <utility>
 
 #include "iceberg/util/endian.h"
 #include "iceberg/util/macros.h"
@@ -247,6 +250,147 @@ Result<size_t> DecodePforChunk(std::span<const uint8_t> data, std::span<uint8_t>
   return chunk_size;
 }
 
+// Packs groups of 8 `Width`-bit values into `Width` bytes each, most
+// significant bit first (the inverse of UnpackGroups).
+template <int Width>
+void PackGroups(const uint8_t* in, uint8_t* out, size_t groups) {
+  constexpr uint64_t kMask = (uint64_t{1} << Width) - 1;
+  for (size_t group = 0; group < groups; ++group, in += 8, out += Width) {
+    uint64_t word = 0;
+    for (int i = 0; i < 8; ++i) {
+      word = (word << Width) | (in[i] & kMask);
+    }
+    for (int i = 0; i < Width; ++i) {
+      out[i] = static_cast<uint8_t>(word >> (8 * (Width - 1 - i)));
+    }
+  }
+}
+
+// Appends `values`, each packed into `width` (0-8) bits, most significant bit
+// first, padded with 0s to a whole byte.
+void PackBits(std::span<const uint8_t> values, int width, std::vector<uint8_t>& out) {
+  if (width == 0) {
+    return;
+  }
+  const size_t start = out.size();
+  out.resize(start + BytesForBits(values.size() * width), 0);
+  uint8_t* dest = out.data() + start;
+  const size_t groups = values.size() / 8;
+  switch (width) {
+    case 1:
+      PackGroups<1>(values.data(), dest, groups);
+      break;
+    case 2:
+      PackGroups<2>(values.data(), dest, groups);
+      break;
+    case 3:
+      PackGroups<3>(values.data(), dest, groups);
+      break;
+    case 4:
+      PackGroups<4>(values.data(), dest, groups);
+      break;
+    case 5:
+      PackGroups<5>(values.data(), dest, groups);
+      break;
+    case 6:
+      PackGroups<6>(values.data(), dest, groups);
+      break;
+    case 7:
+      PackGroups<7>(values.data(), dest, groups);
+      break;
+    default:
+      PackGroups<8>(values.data(), dest, groups);
+      break;
+  }
+  // The last partial group, one bit at a time into the zeroed tail.
+  size_t bit_pos = groups * 8 * width;
+  for (size_t i = groups * 8; i < values.size(); ++i) {
+    for (int bit = width - 1; bit >= 0; --bit, ++bit_pos) {
+      if (((values[i] >> bit) & 1) != 0) {
+        dest[bit_pos / 8] |= static_cast<uint8_t>(0x80 >> (bit_pos % 8));
+      }
+    }
+  }
+}
+
+// Appends one encoded PFOR chunk of 1-256 values to `out`.
+void EncodePforChunk(std::span<const uint8_t> values, std::vector<uint8_t>& out) {
+  const size_t count = values.size();
+  // These loops have no dependencies between values, so they vectorize.
+  uint8_t base = 0xFF;
+  for (uint8_t value : values) {
+    base = std::min(base, value);
+  }
+  std::array<uint8_t, kPforChunkSize> normalized;
+  uint8_t all_bits = 0;
+  for (size_t i = 0; i < count; ++i) {
+    normalized[i] = static_cast<uint8_t>(values[i] - base);
+    all_bits |= normalized[i];
+  }
+  const int max_width = std::bit_width(all_bits);
+
+  // Choose the primary width with the smallest size; ties go to the larger
+  // width, as in the Java encoder. Values that don't fit in `width` bits are
+  // exceptions.
+  int b1 = 0;
+  size_t exception_count = 0;
+  size_t best_size = std::numeric_limits<size_t>::max();
+  for (int width = 0; width <= max_width; ++width) {
+    // A byte compare with a 32-bit count vectorizes; 8-bit values never
+    // have exceptions.
+    uint32_t exceptions = 0;
+    if (width < 8) {
+      const auto largest = static_cast<uint8_t>((1U << width) - 1);
+      for (size_t i = 0; i < count; ++i) {
+        exceptions += static_cast<uint32_t>(normalized[i] > largest);
+      }
+    }
+    const size_t size = BytesForBits(count * width) + exceptions +
+                        BytesForBits(exceptions * static_cast<size_t>(max_width - width));
+    if (size <= best_size) {
+      best_size = size;
+      b1 = width;
+      exception_count = exceptions;
+    }
+  }
+
+  // With 8-bit primary values, store the original values (b2 = e = m = 0).
+  if (b1 == 8) {
+    const size_t start = out.size();
+    out.resize(start + kPforHeaderSize + count);
+    out[start] = 0x08;
+    out[start + 1] = 0x00;
+    out[start + 2] = 0x00;
+    std::ranges::copy(values, out.begin() + static_cast<ptrdiff_t>(start + 3));
+    return;
+  }
+
+  const int b2 = max_width - b1;
+  const size_t start = out.size();
+  out.resize(start + kPforHeaderSize);
+  out[start] = static_cast<uint8_t>((b2 << 4) | b1);
+  out[start + 1] = static_cast<uint8_t>(exception_count);  // < count <= 256
+  out[start + 2] = base;
+  PackBits(std::span(normalized).first(count), b1, out);
+  if (exception_count == 0) {
+    return;
+  }
+
+  // Collect the exceptions without branching on each value.
+  std::array<uint8_t, kPforChunkSize> exception_offsets;
+  std::array<uint8_t, kPforChunkSize> exception_values;
+  size_t exceptions = 0;
+  for (size_t i = 0; i < count; ++i) {
+    const auto high = static_cast<uint8_t>(normalized[i] >> b1);
+    exception_offsets[exceptions] = static_cast<uint8_t>(i);
+    exception_values[exceptions] = high;
+    exceptions += high != 0 ? 1 : 0;
+  }
+  out.insert(out.end(), exception_offsets.begin(),
+             exception_offsets.begin() + static_cast<ptrdiff_t>(exceptions));
+  PackBits(std::span(exception_values).first(exceptions), b2, out);
+}
+
 }  // namespace
 
 Result<size_t> DecodePforBytes(std::span<const uint8_t> data, std::span<uint8_t> out) {
@@ -345,6 +489,135 @@ bool MumblingBitmapView::SparseContains(uint32_t ref, uint8_t pos_in_container) 
 #endif
   }
   return ContainsByte(container, length, pos_in_container);
+}
+
+std::vector<uint8_t> EncodePforBytes(std::span<const uint8_t> values) {
+  std::vector<uint8_t> out;
+  out.reserve(values.size() +
+              kPforHeaderSize * ((values.size() + kPforChunkSize - 1) / kPforChunkSize));
+  for (size_t start = 0; start < values.size(); start += kPforChunkSize) {
+    EncodePforChunk(
+        values.subspan(start, std::min(kPforChunkSize, values.size() - start)), out);
+  }
+  return out;
+}
+
+bool MutableMumblingBitmap::SetInContainer(Container& container,
+                                           uint8_t pos_in_container) {
+  uint8_t& byte = container.bits[pos_in_container / 8];
+  const auto bit = static_cast<uint8_t>(0x80 >> (pos_in_container % 8));
+  if ((byte & bit) != 0) {
+    return false;
+  }
+  byte |= bit;
+  ++container.cardinality;
+  ++cardinality_;
+  return true;
+}
+
+MutableMumblingBitmap::Container& MutableMumblingBitmap::GetOrAddContainer(
+    int32_t index) {
+  if (std::cmp_greater_equal(index, slots_.size())) {
+    slots_.resize(index + 1, -1);
+  }
+  int32_t& slot = slots_[index];
+  if (slot < 0) {
+    slot = static_cast<int32_t>(containers_.size());
+    containers_.emplace_back();
+  }
+  return containers_[slot];
+}
+
+Result<bool> MutableMumblingBitmap::Set(int64_t pos) {
+  ICEBERG_PRECHECK(pos >= 0 && pos < MumblingBitmapView::kMaxCardinality,
+                   "Invalid Mumbling bitmap position: {} (must be in [0, {}))", pos,
+                   MumblingBitmapView::kMaxCardinality);
+  return SetInContainer(
+      GetOrAddContainer(static_cast<int32_t>(pos / MumblingBitmapView::kContainerSize)),
+      static_cast<uint8_t>(pos % MumblingBitmapView::kContainerSize));
+}
+
+void MutableMumblingBitmap::Merge(const MumblingBitmapView& bitmap) {
+  for (size_t index = 0; index < bitmap.containers_.size(); ++index) {
+    const uint32_t ref = bitmap.containers_[index];
+    const auto length = static_cast<uint8_t>(ref & MumblingBitmapView::kLengthMask);
+    if (length == 0) {
+      continue;
+    }
+    const uint8_t* data =
+        bitmap.containers_data_.data() + (ref >> MumblingBitmapView::kOffsetShift);
+    if (length == MumblingBitmapView::kDenseLength) {
+      // A dense container with no positions set breaks the spec; skip it so
+      // that no empty container is added.
+      if (std::all_of(data, data + MumblingBitmapView::kDenseLength,
+                      [](uint8_t b) { return b == 0; })) {
+        continue;
+      }
+      Container& container = GetOrAddContainer(static_cast<int32_t>(index));
+      int32_t merged = 0;
+      for (size_t i = 0; i < container.bits.size(); ++i) {
+        container.bits[i] |= data[i];
+        merged += std::popcount(container.bits[i]);
+      }
+      cardinality_ += merged - container.cardinality;
+      container.cardinality = merged;
+    } else {
+      Container& container = GetOrAddContainer(static_cast<int32_t>(index));
+      for (uint8_t i = 0; i < length; ++i) {
+        SetInContainer(container, data[i]);
+      }
+    }
+  }
+}
+
+std::vector<uint8_t> MutableMumblingBitmap::Serialize() const {
+  const auto container_count = static_cast<int32_t>(slots_.size());
+
+  // Sparse containers store their positions; dense ones are 32 bytes.
+  std::vector<uint8_t> descriptors(container_count, 0);
+  size_t containers_size = 0;
+  for (int32_t index = 0; index < container_count; ++index) {
+    if (slots_[index] >= 0) {
+      descriptors[index] = static_cast<uint8_t>(std::min<int32_t>(
+          containers_[slots_[index]].cardinality, MumblingBitmapView::kDenseLength));
+      containers_size += descriptors[index];
+    }
+  }
+  const std::vector<uint8_t> encoded_descriptors = EncodePforBytes(descriptors);
+
+  // The size is known up front, so write into a sized buffer.
+  std::vector<uint8_t> out(kHeaderSize + encoded_descriptors.size() + containers_size);
+  uint8_t* next = out.data();
+  *next++ = MumblingBitmapView::kVersion;
+  for (int shift : {0, 8, 16}) {
+    *next++ = static_cast<uint8_t>(cardinality_ >> shift);
+  }
+  *next++ = static_cast<uint8_t>(container_count);
+  *next++ = static_cast<uint8_t>(container_count >> 8);
+  next = std::ranges::copy(encoded_descriptors, next).out;
+
+  for (int32_t index = 0; index < container_count; ++index) {
+    if (slots_[index] < 0) {
+      continue;
+    }
+    const Container& container = containers_[slots_[index]];
+    if (std::cmp_greater_equal(container.cardinality, MumblingBitmapView::kDenseLength)) {
+      next = std::ranges::copy(container.bits, next).out;
+      continue;
+    }
+    // Write the positions in order, scanning 64 bits at a time (the most
+    // significant bit of the big-endian word is the lowest position).
+    for (int word_index = 0; word_index < 4; ++word_index) {
+      auto word = ReadBigEndian<uint64_t>(container.bits.data() + word_index * 8);
+      while (word != 0) {
+        const int bit = std::countl_zero(word);
+        *next++ = static_cast<uint8_t>(word_index * 64 + bit);
+        word &= ~(uint64_t{1} << (63 - bit));
+      }
+    }
+  }
+  ICEBERG_DCHECK(next == out.data() + out.size(), "Serialize size mismatch");
+  return out;
 }
 
 }  // namespace iceberg
