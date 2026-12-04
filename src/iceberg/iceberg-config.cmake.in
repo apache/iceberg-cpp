@@ -80,6 +80,14 @@ iceberg_find_dependencies("${ICEBERG_SYSTEM_DEPENDENCIES}")
 
 include("${CMAKE_CURRENT_LIST_DIR}/iceberg-targets.cmake")
 
+# Vendored Arrow and Avro link zstd by the target name that zstd's package config
+# defines.
+if(TARGET iceberg::libzstd_static
+   AND NOT TARGET zstd::libzstd_static
+   AND (TARGET iceberg::arrow_static OR TARGET iceberg::avrocpp_s))
+  add_library(zstd::libzstd_static ALIAS iceberg::libzstd_static)
+endif()
+
 if(TARGET iceberg::arrow_static)
   add_library(Arrow::arrow_static ALIAS iceberg::arrow_static)
 

@@ -219,6 +219,13 @@ function(resolve_arrow_dependency)
     set(AWSSDK_SOURCE "SYSTEM")
   endif()
   set(ZLIB_SOURCE "SYSTEM")
+  # Link Arrow to the zstd that core uses instead of building another copy.
+  set(zstd_SOURCE "SYSTEM")
+  if(ICEBERG_ZSTD_TARGET STREQUAL "zstd::libzstd_shared")
+    set(ARROW_ZSTD_USE_SHARED ON)
+  else()
+    set(ARROW_ZSTD_USE_SHARED OFF)
+  endif()
   set(ARROW_VERBOSE_THIRDPARTY_BUILD OFF)
   set(CMAKE_CXX_STANDARD 20)
 
@@ -908,6 +915,14 @@ function(resolve_zstd_dependency)
   set(ZSTD_BUILD_SHARED OFF)
   set(ZSTD_BUILD_STATIC ON)
   set(ZSTD_MULTITHREAD_SUPPORT OFF)
+  # zstd creates an "uninstall" target unless one exists, and the Thrift that vendored
+  # Arrow builds later creates one unconditionally. Define a placeholder that only
+  # zstd's directories can see, so that zstd skips its own.
+  set(ICEBERG_ZSTD_PROJECT_INCLUDE
+      "${CMAKE_CURRENT_BINARY_DIR}/iceberg_zstd_project.cmake")
+  file(WRITE "${ICEBERG_ZSTD_PROJECT_INCLUDE}"
+       "if(NOT TARGET uninstall)\n  add_library(uninstall INTERFACE IMPORTED)\nendif()\n")
+  set(CMAKE_PROJECT_zstd_INCLUDE "${ICEBERG_ZSTD_PROJECT_INCLUDE}")
 
   set(ICEBERG_ZSTD_BUILD_VERSION "1.5.7")
   set(ICEBERG_ZSTD_BUILD_SHA256_CHECKSUM
@@ -950,17 +965,37 @@ function(resolve_zstd_dependency)
     install(FILES "${zstd_SOURCE_DIR}/LICENSE"
             DESTINATION "${ICEBERG_INSTALL_DOCDIR}"
             RENAME "LICENSE.zstd")
-    set(ICEBERG_ZSTD_TARGET libzstd_static)
+    # Arrow and Avro link zstd::libzstd_static. Unlike an ALIAS, an imported target
+    # is exported by name, so Arrow's exports do not depend on libzstd_static, which
+    # zstd also adds to its own export set.
+    if(NOT TARGET zstd::libzstd_static)
+      add_library(zstd::libzstd_static INTERFACE IMPORTED)
+      target_link_libraries(zstd::libzstd_static INTERFACE libzstd_static)
+    endif()
+    # Let find_package(zstd) in Arrow and Avro find this build. FetchContent does not
+    # write this redirect with FETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER.
+    if(NOT EXISTS "${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/zstd-config.cmake"
+       AND NOT EXISTS "${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/zstdConfig.cmake")
+      file(WRITE "${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/zstd-config.cmake" "")
+    endif()
+    include(CMakePackageConfigHelpers)
+    write_basic_package_version_file(
+      "${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/zstd-config-version.cmake"
+      VERSION ${ICEBERG_ZSTD_BUILD_VERSION}
+      COMPATIBILITY AnyNewerVersion)
+    set(ICEBERG_ZSTD_TARGET zstd::libzstd_static)
   else()
     set(ZSTD_VENDORED FALSE)
     list(APPEND ICEBERG_SYSTEM_DEPENDENCIES zstd)
     message(STATUS "Found zstd, version: ${zstd_VERSION}")
-    if(TARGET zstd::libzstd)
-      set(ICEBERG_ZSTD_TARGET zstd::libzstd)
-    elseif(TARGET zstd::libzstd_shared)
+    # Prefer the shared library so that all of them link
+    # the same one. zstd::libzstd is only defined by zstd 1.5.6 and later.
+    if(TARGET zstd::libzstd_shared)
       set(ICEBERG_ZSTD_TARGET zstd::libzstd_shared)
-    else()
+    elseif(TARGET zstd::libzstd_static)
       set(ICEBERG_ZSTD_TARGET zstd::libzstd_static)
+    else()
+      set(ICEBERG_ZSTD_TARGET zstd::libzstd)
     endif()
   endif()
 
@@ -1031,6 +1066,8 @@ resolve_nanoarrow_dependency()
 resolve_croaring_dependency()
 resolve_utf8proc_dependency()
 resolve_nlohmann_json_dependency()
+# Resolve zstd before Arrow and Avro, which reuse it.
+resolve_zstd_dependency()
 
 # Scan scheduling needs threading primitives even when spdlog is disabled.
 find_package(Threads REQUIRED)
@@ -1059,8 +1096,6 @@ if(ICEBERG_BUILD_BUNDLE)
   endif()
   resolve_avro_dependency()
 endif()
-
-resolve_zstd_dependency()
 
 if(ICEBERG_BUILD_REST)
   resolve_cpr_dependency()
