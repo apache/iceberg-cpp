@@ -211,7 +211,7 @@ list(APPEND
      "$<IF:$<BOOL:${NLOHMANN_JSON_VENDORED}>,iceberg::nlohmann_json,$<IF:$<TARGET_EXISTS:nlohmann_json::nlohmann_json>,nlohmann_json::nlohmann_json,nlohmann_json::nlohmann_json>>"
      "$<IF:$<BOOL:${UTF8PROC_VENDORED}>,iceberg::utf8proc,utf8proc::utf8proc>"
      "$<IF:$<BOOL:${CROARING_VENDORED}>,iceberg::roaring,roaring::roaring>"
-     "$<IF:$<BOOL:${ZSTD_VENDORED}>,iceberg::libzstd_static,$<IF:$<TARGET_EXISTS:zstd::libzstd_shared>,zstd::libzstd_shared,$<IF:$<TARGET_EXISTS:zstd::libzstd_static>,zstd::libzstd_static,zstd::libzstd>>>"
+     "$<IF:$<BOOL:${ZSTD_VENDORED}>,iceberg::libzstd_static,$<IF:$<TARGET_EXISTS:${ICEBERG_ZSTD_TARGET}>,${ICEBERG_ZSTD_TARGET},$<IF:$<TARGET_EXISTS:zstd::libzstd_shared>,zstd::libzstd_shared,$<IF:$<TARGET_EXISTS:zstd::libzstd_static>,zstd::libzstd_static,zstd::libzstd>>>>"
 )
 list(APPEND
      ICEBERG_SHARED_INSTALL_INTERFACE_LIBS
@@ -219,7 +219,7 @@ list(APPEND
      "$<IF:$<BOOL:${NLOHMANN_JSON_VENDORED}>,iceberg::nlohmann_json,$<IF:$<TARGET_EXISTS:nlohmann_json::nlohmann_json>,nlohmann_json::nlohmann_json,nlohmann_json::nlohmann_json>>"
      "$<IF:$<BOOL:${UTF8PROC_VENDORED}>,iceberg::utf8proc,utf8proc::utf8proc>"
      "$<IF:$<BOOL:${CROARING_VENDORED}>,iceberg::roaring,roaring::roaring>"
-     "$<IF:$<BOOL:${ZSTD_VENDORED}>,iceberg::libzstd_static,$<IF:$<TARGET_EXISTS:zstd::libzstd_shared>,zstd::libzstd_shared,$<IF:$<TARGET_EXISTS:zstd::libzstd_static>,zstd::libzstd_static,zstd::libzstd>>>"
+     "$<IF:$<BOOL:${ZSTD_VENDORED}>,iceberg::libzstd_static,$<IF:$<TARGET_EXISTS:${ICEBERG_ZSTD_TARGET}>,${ICEBERG_ZSTD_TARGET},$<IF:$<TARGET_EXISTS:zstd::libzstd_shared>,zstd::libzstd_shared,$<IF:$<TARGET_EXISTS:zstd::libzstd_static>,zstd::libzstd_static,zstd::libzstd>>>>"
 )
 
 if(ICEBERG_SPDLOG)
