@@ -135,6 +135,27 @@ nlohmann::json HistoricalSortOrderWithDroppedFieldMetadataJson(
   return metadata_json;
 }
 
+void AssertTableCounterJsonIntegers(const TableMetadata& metadata, const char* field,
+                                    int64_t TableMetadata::* member) {
+  SCOPED_TRACE(field);
+  ASSERT_TRUE(metadata.snapshots.empty());
+  ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(metadata));
+  for (const auto& invalid : std::vector<nlohmann::json>{
+           10.5, 10.0, -0.5, true, "10", std::numeric_limits<uint64_t>::max(),
+           nlohmann::json::parse("-9223372036854775809")}) {
+    SCOPED_TRACE(invalid.dump());
+    json[field] = invalid;
+    auto result = TableMetadataFromJson(json);
+    EXPECT_THAT(result, IsError(ErrorKind::kJsonParseError));
+    EXPECT_THAT(result, HasErrorMessage(field));
+  }
+  for (int64_t value : {int64_t{-1}, int64_t{0}, std::numeric_limits<int64_t>::max()}) {
+    json[field] = value;
+    ICEBERG_UNWRAP_OR_FAIL(auto parsed, TableMetadataFromJson(json));
+    EXPECT_EQ((*parsed).*member, value);
+  }
+}
+
 }  // namespace
 
 TEST(MetadataSerdeTest, DeserializeV1Valid) {
@@ -497,6 +518,45 @@ TEST(MetadataSerdeTest, V3DefaultValuesRoundTrip) {
   ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(*metadata));
   ICEBERG_UNWRAP_OR_FAIL(auto reparsed, TableMetadataFromJson(json));
   EXPECT_EQ(*reparsed, *metadata);
+}
+
+TEST(MetadataSerdeTest, V2SequenceBoundRejectsInvalidJsonIntegers) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto metadata, ReadTableMetadataFromResource("TableMetadataV2ValidMinimal.json"));
+  AssertTableCounterJsonIntegers(*metadata, "last-sequence-number",
+                                 &TableMetadata::last_sequence_number);
+}
+
+TEST(MetadataSerdeTest, V3SequenceAndRowIdBoundsRejectInvalidJsonIntegers) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto metadata, ReadTableMetadataFromResource("TableMetadataV3ValidMinimal.json"));
+  AssertTableCounterJsonIntegers(*metadata, "last-sequence-number",
+                                 &TableMetadata::last_sequence_number);
+  AssertTableCounterJsonIntegers(*metadata, "next-row-id", &TableMetadata::next_row_id);
+}
+
+TEST(MetadataSerdeTest, RejectsInvalidTableMetadataIntegers) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto metadata, ReadTableMetadataFromResource("TableMetadataV2ValidMinimal.json"));
+  ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(*metadata));
+  auto check_field = [&](const char* field, uint64_t overflow) {
+    SCOPED_TRACE(field);
+    for (const auto& value : std::vector<nlohmann::json>{0.5, true, overflow}) {
+      SCOPED_TRACE(value.dump());
+      auto invalid = json;
+      invalid[field] = value;
+      auto result = TableMetadataFromJson(invalid);
+      EXPECT_THAT(result, IsError(ErrorKind::kJsonParseError));
+      EXPECT_THAT(result, HasErrorMessage(field));
+    }
+  };
+  for (const auto* field :
+       {"last-column-id", "last-partition-id", "default-sort-order-id"}) {
+    check_field(field, uint64_t{1} << 31);
+  }
+  for (const auto* field : {"current-snapshot-id", "last-updated-ms"}) {
+    check_field(field, uint64_t{1} << 63);
+  }
 }
 
 TEST(MetadataSerdeTest, DeserializeUnsupportedVersion) {

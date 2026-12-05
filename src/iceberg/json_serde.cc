@@ -1128,16 +1128,16 @@ Result<std::unique_ptr<SnapshotRef>> SnapshotRefFromJson(const nlohmann::json& j
 }
 
 Result<std::unique_ptr<Snapshot>> SnapshotFromJson(const nlohmann::json& json) {
-  ICEBERG_ASSIGN_OR_RAISE(auto snapshot_id, GetJsonValue<int64_t>(json, kSnapshotId));
+  ICEBERG_ASSIGN_OR_RAISE(auto snapshot_id, GetJsonInteger<int64_t>(json, kSnapshotId));
   ICEBERG_ASSIGN_OR_RAISE(auto sequence_number,
-                          GetJsonValueOptional<int64_t>(json, kSequenceNumber));
-  ICEBERG_ASSIGN_OR_RAISE(auto unix_ms, GetJsonValue<int64_t>(json, kTimestampMs));
+                          GetJsonIntegerOptional<int64_t>(json, kSequenceNumber));
+  ICEBERG_ASSIGN_OR_RAISE(auto unix_ms, GetJsonInteger<int64_t>(json, kTimestampMs));
   auto timestamp_ms = TimePointMsFromUnixMs(unix_ms);
   ICEBERG_ASSIGN_OR_RAISE(auto manifest_list,
                           GetJsonValue<std::string>(json, kManifestList));
 
   ICEBERG_ASSIGN_OR_RAISE(auto parent_snapshot_id,
-                          GetJsonValueOptional<int64_t>(json, kParentSnapshotId));
+                          GetJsonIntegerOptional<int64_t>(json, kParentSnapshotId));
 
   ICEBERG_ASSIGN_OR_RAISE(auto summary_json,
                           GetJsonValueOptional<nlohmann::json>(json, kSummary));
@@ -1165,9 +1165,9 @@ Result<std::unique_ptr<Snapshot>> SnapshotFromJson(const nlohmann::json& json) {
   }
 
   ICEBERG_ASSIGN_OR_RAISE(auto first_row_id,
-                          GetJsonValueOptional<int64_t>(json, kFirstRowId));
+                          GetJsonIntegerOptional<int64_t>(json, kFirstRowId));
   ICEBERG_ASSIGN_OR_RAISE(auto added_rows,
-                          GetJsonValueOptional<int64_t>(json, kAddedRows));
+                          GetJsonIntegerOptional<int64_t>(json, kAddedRows));
 
   if (first_row_id.has_value() && first_row_id.value() < 0) {
     return JsonParseError("Invalid first-row-id (cannot be negative): {}",
@@ -1184,7 +1184,8 @@ Result<std::unique_ptr<Snapshot>> SnapshotFromJson(const nlohmann::json& json) {
     added_rows = std::nullopt;
   }
 
-  ICEBERG_ASSIGN_OR_RAISE(auto schema_id, GetJsonValueOptional<int32_t>(json, kSchemaId));
+  ICEBERG_ASSIGN_OR_RAISE(auto schema_id,
+                          GetJsonIntegerOptional<int32_t>(json, kSchemaId));
   ICEBERG_ASSIGN_OR_RAISE(auto key_id, GetJsonValueOptional<std::string>(json, kKeyId));
 
   return std::make_unique<Snapshot>(
@@ -1567,7 +1568,7 @@ Status ParseSortOrders(const nlohmann::json& json, int8_t format_version,
                        std::vector<std::shared_ptr<SortOrder>>& sort_orders) {
   if (json.contains(kSortOrders)) {
     ICEBERG_ASSIGN_OR_RAISE(default_sort_order_id,
-                            GetJsonValue<int32_t>(json, kDefaultSortOrderId));
+                            GetJsonInteger<int32_t>(json, kDefaultSortOrderId));
     ICEBERG_ASSIGN_OR_RAISE(auto sort_order_array,
                             GetJsonValue<nlohmann::json>(json, kSortOrders));
     for (const auto& sort_order_json : sort_order_array) {
@@ -1612,12 +1613,12 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataFromJson(const nlohmann::jso
 
   if (table_metadata->format_version > 1) {
     ICEBERG_ASSIGN_OR_RAISE(table_metadata->last_sequence_number,
-                            GetJsonValue<int64_t>(json, kLastSequenceNumber));
+                            GetJsonInteger<int64_t>(json, kLastSequenceNumber));
   } else {
     table_metadata->last_sequence_number = TableMetadata::kInitialSequenceNumber;
   }
   ICEBERG_ASSIGN_OR_RAISE(table_metadata->last_column_id,
-                          GetJsonValue<int32_t>(json, kLastColumnId));
+                          GetJsonInteger<int32_t>(json, kLastColumnId));
 
   ICEBERG_ASSIGN_OR_RAISE(
       auto current_schema,
@@ -1630,7 +1631,7 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataFromJson(const nlohmann::jso
 
   if (json.contains(kLastPartitionId)) {
     ICEBERG_ASSIGN_OR_RAISE(table_metadata->last_partition_id,
-                            GetJsonValue<int32_t>(json, kLastPartitionId));
+                            GetJsonInteger<int32_t>(json, kLastPartitionId));
   } else {
     if (table_metadata->format_version > 1) {
       return JsonParseError("{} must exist in format v{}", kLastPartitionId,
@@ -1660,17 +1661,17 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataFromJson(const nlohmann::jso
   // This field is optional, but internally we set this to -1 when not set
   ICEBERG_ASSIGN_OR_RAISE(
       table_metadata->current_snapshot_id,
-      GetJsonValueOrDefault<int64_t>(json, kCurrentSnapshotId, kInvalidSnapshotId));
+      GetJsonIntegerOrDefault(json, kCurrentSnapshotId, kInvalidSnapshotId));
 
   if (table_metadata->format_version >= 3) {
     ICEBERG_ASSIGN_OR_RAISE(table_metadata->next_row_id,
-                            GetJsonValue<int64_t>(json, kNextRowId));
+                            GetJsonInteger<int64_t>(json, kNextRowId));
   } else {
     table_metadata->next_row_id = TableMetadata::kInitialRowId;
   }
 
   ICEBERG_ASSIGN_OR_RAISE(auto last_updated_ms,
-                          GetJsonValue<int64_t>(json, kLastUpdatedMs));
+                          GetJsonInteger<int64_t>(json, kLastUpdatedMs));
   table_metadata->last_updated_ms =
       TimePointMs{std::chrono::milliseconds(last_updated_ms)};
 

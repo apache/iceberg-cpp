@@ -57,6 +57,8 @@
 #include "iceberg/test/executor.h"
 #include "iceberg/test/matchers.h"
 #include "iceberg/test/retry.h"
+#include "iceberg/transaction.h"
+#include "iceberg/update/update_properties.h"
 
 namespace iceberg::rest {
 
@@ -530,6 +532,34 @@ TEST_F(RestCatalogLoadTableTest, ConcurrentAsCatalogCallsShareDefaultCatalog) {
   }
   for (auto& thread : threads) {
     thread.join();
+  }
+}
+
+TEST_F(RestCatalogLoadTableTest, UnreadableSuccessfulCommitResponseIsNotRetried) {
+  auto invalid_metadata = nlohmann::json::parse(kCommitTableResponse);
+  invalid_metadata["metadata"]["last-updated-ms"] = 1000.0;
+  for (const auto& body : {std::string("{"), invalid_metadata.dump()}) {
+    SCOPED_TRACE(body);
+    EXPECT_CALL(*mock_client_, Get(::testing::EndsWith("/tables/my_table"), _, _, _, _))
+        .WillOnce(Return(HttpResponse(200, kLoadTableDefaultResponse)));
+    EXPECT_CALL(*mock_client_, Post(::testing::EndsWith("/tables/my_table"), _, _, _, _))
+        .Times(1)
+        .WillOnce(Return(HttpResponse(200, body)));
+
+    ICEBERG_UNWRAP_OR_FAIL(auto catalog, MakeCatalog(all_plan_endpoints_));
+    ICEBERG_UNWRAP_OR_FAIL(auto as_catalog, catalog->AsCatalog());
+    ICEBERG_UNWRAP_OR_FAIL(auto table, as_catalog->LoadTable(identifier_));
+    ICEBERG_UNWRAP_OR_FAIL(auto txn, table->NewTransaction());
+    ICEBERG_UNWRAP_OR_FAIL(auto update, txn->NewUpdateProperties());
+    update->Set("test-key", "test-value");
+    ASSERT_THAT(update->Commit(), IsOk());
+
+    const auto result = txn->Commit();
+    EXPECT_THAT(result, IsError(ErrorKind::kCommitStateUnknown));
+    EXPECT_THAT(result, HasErrorMessage(body == "{" ? "Failed to parse JSON string"
+                                                    : "last-updated-ms"));
+    EXPECT_EQ(txn->state(), TransactionState::kCommitStateUnknown);
+    EXPECT_THAT(txn->Abort(), IsError(ErrorKind::kValidationFailed));
   }
 }
 
