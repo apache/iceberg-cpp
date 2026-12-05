@@ -257,6 +257,7 @@ if(MSVC_TOOLCHAIN)
 endif()
 
 set(ICEBERG_DATA_SOURCES
+    action/delete_rows.cc
     action/position_delete_action.cc
     data/arrow_batch_sizer.cc
     data/data_writer.cc

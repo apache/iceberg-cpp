@@ -28,12 +28,14 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include "iceberg/action/delete_rows.h"
 #include "iceberg/action/position_delete_action_internal.h"
 #include "iceberg/arrow/arrow_io_internal.h"
 #include "iceberg/avro/avro_register.h"
 #include "iceberg/data/data_writer.h"
 #include "iceberg/data/file_scan_task_reader.h"
 #include "iceberg/data_table_scan.h"
+#include "iceberg/expression/expressions.h"
 #include "iceberg/file_reader.h"
 #include "iceberg/metadata_columns.h"
 #include "iceberg/parquet/parquet_register.h"
@@ -51,6 +53,7 @@
 #include "iceberg/update/row_delta.h"
 #include "iceberg/update/update_partition_spec.h"
 #include "iceberg/update/update_properties.h"
+#include "iceberg/update/update_schema.h"
 
 namespace iceberg {
 namespace {
@@ -189,7 +192,10 @@ TEST_F(PositionDeleteUpdateTest, WritesSortedParquetDeletes) {
 }
 
 TEST_F(PositionDeleteUpdateTest, UpgradeMergesPreviousParquetDeletes) {
-  ASSERT_THAT(DeletePositions({3, 1}), IsOk());
+  ASSERT_THAT(MergeOnReadDelete(
+                  *table_, Expressions::Or(Expressions::Equal("y", Literal::Long(3)),
+                                           Expressions::Equal("y", Literal::Long(1)))),
+              IsOk());
   ICEBERG_UNWRAP_OR_FAIL(auto properties, table_->NewUpdateProperties());
   properties->Set(TableProperties::kFormatVersion.key(), "3");
   ASSERT_THAT(properties->Commit(), IsOk());
@@ -233,6 +239,40 @@ class UnpartitionedPositionDeleteV3Test : public PositionDeleteV3Test {
 TEST_F(UnpartitionedPositionDeleteV3Test, ReloadsCommittedDeletes) {
   ASSERT_THAT(DeletePositions({1, 2}), IsOk());
   EXPECT_THAT(ReadRows(), ::testing::ElementsAre(0, 3, 4));
+}
+
+TEST_F(PositionDeleteV3Test, FilterDeleteUsesCurrentSchemaAndAbsolutePositions) {
+  ASSERT_THAT(DeletePositions({1}), IsOk());
+  ASSERT_THAT(table_->Refresh(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto rename, table_->NewUpdateSchema());
+  rename->RenameColumn("y", "value");
+  ASSERT_THAT(rename->Commit(), IsOk());
+  ASSERT_THAT(table_->Refresh(), IsOk());
+
+  auto predicate = Expressions::Equal("value", Literal::Long(3));
+  ASSERT_THAT(MergeOnReadDelete(*table_, predicate), IsOk());
+  EXPECT_THAT(ReadRows(), ::testing::ElementsAre(0, 2, 4));
+  auto snapshot = table_->metadata()->current_snapshot_id;
+  ASSERT_THAT(MergeOnReadDelete(*table_, predicate), IsOk());
+  ASSERT_THAT(table_->Refresh(), IsOk());
+  EXPECT_EQ(table_->metadata()->current_snapshot_id, snapshot);
+}
+
+TEST_F(PositionDeleteV3Test, FilterDeletePreservesOutputWhenCommitOutcomeIsUnknown) {
+  auto mock = std::make_shared<::testing::NiceMock<MockCatalog>>();
+  EXPECT_CALL(*mock, UpdateTable(::testing::_, ::testing::_, ::testing::_))
+      .WillOnce([this](const auto& name, const auto& requirements,
+                       const auto& updates) -> Result<std::shared_ptr<Table>> {
+        ICEBERG_RETURN_UNEXPECTED(catalog_->UpdateTable(name, requirements, updates));
+        return CommitStateUnknown("lost commit response");
+      });
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto uncertain,
+      Table::Make(table_->name(), table_->metadata(),
+                  std::string(table_->metadata_file_location()), file_io_, mock));
+  EXPECT_THAT(MergeOnReadDelete(*uncertain, Expressions::Equal("y", Literal::Long(2))),
+              IsError(ErrorKind::kCommitStateUnknown));
+  EXPECT_THAT(ReadRows(), ::testing::ElementsAre(0, 1, 3, 4));
 }
 
 TEST_F(PositionDeleteV3Test, RejectsPositionPastEndOfFile) {
