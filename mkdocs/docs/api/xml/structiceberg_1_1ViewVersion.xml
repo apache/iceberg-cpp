@@ -1,0 +1,227 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="structiceberg_1_1ViewVersion" kind="struct" language="C++" prot="public">
+    <compoundname>iceberg::ViewVersion</compoundname>
+    <includes refid="view__version_8h" local="no">view_version.h</includes>
+    <sectiondef kind="public-attrib">
+      <memberdef kind="variable" id="structiceberg_1_1ViewVersion_1aeb21ea81c1828717039b56b8b3d9e9e6" prot="public" static="no" mutable="no">
+        <type>int32_t</type>
+        <definition>int32_t iceberg::ViewVersion::version_id</definition>
+        <argsstring></argsstring>
+        <name>version_id</name>
+        <qualifiedname>iceberg::ViewVersion::version_id</qualifiedname>
+        <initializer>= 0</initializer>
+        <briefdescription>
+<para>ID of the view version. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_version.h" line="96" column="11" bodyfile="iceberg/view/view_version.h" bodystart="96" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ViewVersion_1a76f55c2022dc7634f6d2510caf60123b" prot="public" static="no" mutable="no">
+        <type>int32_t</type>
+        <definition>int32_t iceberg::ViewVersion::schema_id</definition>
+        <argsstring></argsstring>
+        <name>schema_id</name>
+        <qualifiedname>iceberg::ViewVersion::schema_id</qualifiedname>
+        <initializer>= 0</initializer>
+        <briefdescription>
+<para>ID of the schema for this view version. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_version.h" line="98" column="11" bodyfile="iceberg/view/view_version.h" bodystart="98" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ViewVersion_1aea0b22d7a9d7067d3b5bfaa6890adff0" prot="public" static="no" mutable="no">
+        <type><ref refid="namespaceiceberg_1a26b5236cc1bac2db397a235e5159efbc" kindref="member">TimePointMs</ref></type>
+        <definition>TimePointMs iceberg::ViewVersion::timestamp_ms</definition>
+        <argsstring></argsstring>
+        <name>timestamp_ms</name>
+        <qualifiedname>iceberg::ViewVersion::timestamp_ms</qualifiedname>
+        <initializer>{}</initializer>
+        <briefdescription>
+<para>Timestamp in milliseconds from the unix epoch when the version was created. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_version.h" line="100" column="15" bodyfile="iceberg/view/view_version.h" bodystart="100" bodyend="100"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ViewVersion_1ac4ed27c09635360d1430846ff10a37f6" prot="public" static="no" mutable="no">
+        <type>std::unordered_map&lt; std::string, std::string &gt;</type>
+        <definition>std::unordered_map&lt;std::string, std::string&gt; iceberg::ViewVersion::summary</definition>
+        <argsstring></argsstring>
+        <name>summary</name>
+        <qualifiedname>iceberg::ViewVersion::summary</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+<para>Summary metadata about the version, such as &quot;engine-name&quot; and &quot;engine-version&quot;. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_version.h" line="103" column="22" bodyfile="iceberg/view/view_version.h" bodystart="103" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ViewVersion_1a9dbbb46e81df27d891762f8300eb4d78" prot="public" static="no" mutable="no">
+        <type>std::vector&lt; <ref refid="namespaceiceberg_1a6c1a2f40077abe607437ce50d0d75234" kindref="member">ViewRepresentation</ref> &gt;</type>
+        <definition>std::vector&lt;ViewRepresentation&gt; iceberg::ViewVersion::representations</definition>
+        <argsstring></argsstring>
+        <name>representations</name>
+        <qualifiedname>iceberg::ViewVersion::representations</qualifiedname>
+        <briefdescription>
+<para>A list of representations for the view definition. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_version.h" line="105" column="15" bodyfile="iceberg/view/view_version.h" bodystart="105" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ViewVersion_1a4bfd3db6714d3f8d27d10b213ea328c4" prot="public" static="no" mutable="no">
+        <type>std::optional&lt; std::string &gt;</type>
+        <definition>std::optional&lt;std::string&gt; iceberg::ViewVersion::default_catalog</definition>
+        <argsstring></argsstring>
+        <name>default_catalog</name>
+        <qualifiedname>iceberg::ViewVersion::default_catalog</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+<para><ref refid="classiceberg_1_1Catalog" kindref="compound">Catalog</ref> name to use when a reference in the SELECT does not contain a catalog. When unset, the catalog in which the view is stored is used. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_version.h" line="108" column="17" bodyfile="iceberg/view/view_version.h" bodystart="108" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ViewVersion_1a749140708eca460b8a2563947f446752" prot="public" static="no" mutable="no">
+        <type><ref refid="structiceberg_1_1Namespace" kindref="compound">Namespace</ref></type>
+        <definition>Namespace iceberg::ViewVersion::default_namespace</definition>
+        <argsstring></argsstring>
+        <name>default_namespace</name>
+        <qualifiedname>iceberg::ViewVersion::default_namespace</qualifiedname>
+        <briefdescription>
+<para><ref refid="structiceberg_1_1Namespace" kindref="compound">Namespace</ref> to use when a reference in the SELECT is a single identifier. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_version.h" line="110" column="13" bodyfile="iceberg/view/view_version.h" bodystart="110" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="friend">
+      <memberdef kind="friend" id="structiceberg_1_1ViewVersion_1a3b3f4a1f1a5f80e2d47c225c0b8ee961" prot="public" static="no" const="no" explicit="no" inline="yes" virt="non-virtual">
+        <type>bool</type>
+        <definition>bool operator==</definition>
+        <argsstring>(const ViewVersion &amp;lhs, const ViewVersion &amp;rhs)</argsstring>
+        <name>operator==</name>
+        <qualifiedname>iceberg::ViewVersion::operator==</qualifiedname>
+        <param>
+          <type>const <ref refid="structiceberg_1_1ViewVersion" kindref="compound">ViewVersion</ref> &amp;</type>
+          <declname>lhs</declname>
+        </param>
+        <param>
+          <type>const <ref refid="structiceberg_1_1ViewVersion" kindref="compound">ViewVersion</ref> &amp;</type>
+          <declname>rhs</declname>
+        </param>
+        <briefdescription>
+<para>Compare two view versions for equality. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_version.h" line="113" column="15" bodyfile="iceberg/view/view_version.h" bodystart="113" bodyend="115"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-func">
+      <memberdef kind="function" id="structiceberg_1_1ViewVersion_1a3ced38e1628381230bbf58396c7d9d1b" prot="private" static="no" const="yes" explicit="no" inline="no" virt="non-virtual">
+        <type>bool</type>
+        <definition>bool iceberg::ViewVersion::Equals</definition>
+        <argsstring>(const ViewVersion &amp;other) const</argsstring>
+        <name>Equals</name>
+        <qualifiedname>iceberg::ViewVersion::Equals</qualifiedname>
+        <param>
+          <type>const <ref refid="structiceberg_1_1ViewVersion" kindref="compound">ViewVersion</ref> &amp;</type>
+          <declname>other</declname>
+        </param>
+        <briefdescription>
+<para>Compare two view versions for equality. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_version.h" line="119" column="8"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>A view version, the state of a view&apos;s definition at a point in time. </para>
+    </briefdescription>
+    <detaileddescription>
+<para>View versions are immutable: a definition change creates a new version. A version can carry more than one representation, but at most one SQL representation per dialect. </para>
+    </detaileddescription>
+    <collaborationgraph>
+      <node id="6">
+        <label>iceberg::Namespace</label>
+        <link refid="structiceberg_1_1Namespace"/>
+        <childnode refid="7" relation="usage">
+          <edgelabel>levels</edgelabel>
+        </childnode>
+      </node>
+      <node id="1">
+        <label>iceberg::ViewVersion</label>
+        <link refid="structiceberg_1_1ViewVersion"/>
+        <childnode refid="2" relation="usage">
+          <edgelabel>summary</edgelabel>
+        </childnode>
+        <childnode refid="5" relation="usage">
+          <edgelabel>representations</edgelabel>
+        </childnode>
+        <childnode refid="6" relation="usage">
+          <edgelabel>default_namespace</edgelabel>
+        </childnode>
+      </node>
+      <node id="4">
+        <label>std::basic_string&lt; Char &gt;</label>
+      </node>
+      <node id="3">
+        <label>std::string</label>
+        <childnode refid="4" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="2">
+        <label>std::unordered_map&lt; std::string, std::string &gt;</label>
+        <childnode refid="3" relation="usage">
+          <edgelabel>elements</edgelabel>
+          <edgelabel>keys</edgelabel>
+        </childnode>
+      </node>
+      <node id="5">
+        <label>std::vector&lt; ViewRepresentation &gt;</label>
+      </node>
+      <node id="7">
+        <label>std::vector&lt; std::string &gt;</label>
+        <childnode refid="3" relation="usage">
+          <edgelabel>elements</edgelabel>
+        </childnode>
+      </node>
+    </collaborationgraph>
+    <location file="iceberg/view/view_version.h" line="94" column="1" bodyfile="iceberg/view/view_version.h" bodystart="94" bodyend="120"/>
+    <listofallmembers>
+      <member refid="structiceberg_1_1ViewVersion_1a4bfd3db6714d3f8d27d10b213ea328c4" prot="public" virt="non-virtual"><scope>iceberg::ViewVersion</scope><name>default_catalog</name></member>
+      <member refid="structiceberg_1_1ViewVersion_1a749140708eca460b8a2563947f446752" prot="public" virt="non-virtual"><scope>iceberg::ViewVersion</scope><name>default_namespace</name></member>
+      <member refid="structiceberg_1_1ViewVersion_1a3ced38e1628381230bbf58396c7d9d1b" prot="private" virt="non-virtual"><scope>iceberg::ViewVersion</scope><name>Equals</name></member>
+      <member refid="structiceberg_1_1ViewVersion_1a3b3f4a1f1a5f80e2d47c225c0b8ee961" prot="public" virt="non-virtual"><scope>iceberg::ViewVersion</scope><name>operator==</name></member>
+      <member refid="structiceberg_1_1ViewVersion_1a9dbbb46e81df27d891762f8300eb4d78" prot="public" virt="non-virtual"><scope>iceberg::ViewVersion</scope><name>representations</name></member>
+      <member refid="structiceberg_1_1ViewVersion_1a76f55c2022dc7634f6d2510caf60123b" prot="public" virt="non-virtual"><scope>iceberg::ViewVersion</scope><name>schema_id</name></member>
+      <member refid="structiceberg_1_1ViewVersion_1ac4ed27c09635360d1430846ff10a37f6" prot="public" virt="non-virtual"><scope>iceberg::ViewVersion</scope><name>summary</name></member>
+      <member refid="structiceberg_1_1ViewVersion_1aea0b22d7a9d7067d3b5bfaa6890adff0" prot="public" virt="non-virtual"><scope>iceberg::ViewVersion</scope><name>timestamp_ms</name></member>
+      <member refid="structiceberg_1_1ViewVersion_1aeb21ea81c1828717039b56b8b3d9e9e6" prot="public" virt="non-virtual"><scope>iceberg::ViewVersion</scope><name>version_id</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

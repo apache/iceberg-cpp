@@ -1,0 +1,605 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1StandardEncryptionManager" kind="class" language="C++" prot="public">
+    <compoundname>iceberg::StandardEncryptionManager</compoundname>
+    <basecompoundref refid="classiceberg_1_1EncryptionManager" prot="public" virt="non-virtual">iceberg::EncryptionManager</basecompoundref>
+    <includes refid="standard__encryption__manager_8h" local="no">standard_encryption_manager.h</includes>
+    <innerclass refid="structiceberg_1_1StandardEncryptionManager_1_1CachedKek" prot="private">iceberg::StandardEncryptionManager::CachedKek</innerclass>
+    <sectiondef kind="public-static-attrib">
+      <memberdef kind="variable" id="classiceberg_1_1StandardEncryptionManager_1ad6c4bae6ff59d219356bb76513e2ccdf" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr std::string_view</type>
+        <definition>constexpr std::string_view iceberg::StandardEncryptionManager::kKeyTimestamp</definition>
+        <argsstring></argsstring>
+        <name>kKeyTimestamp</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::kKeyTimestamp</qualifiedname>
+        <initializer>= &quot;KEY_TIMESTAMP&quot;</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="62" column="37" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="62" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1StandardEncryptionManager_1a80bc0756b316cece80dc475b8bcb9c72" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::StandardEncryptionManager::kAadPrefixLength</definition>
+        <argsstring></argsstring>
+        <name>kAadPrefixLength</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::kAadPrefixLength</qualifiedname>
+        <initializer>= 16</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="63" column="28" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="63" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1StandardEncryptionManager_1aab088784fff214adb36203b723be930a" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr std::chrono::milliseconds</type>
+        <definition>constexpr std::chrono::milliseconds iceberg::StandardEncryptionManager::kKekLifespan</definition>
+        <argsstring></argsstring>
+        <name>kKekLifespan</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::kKekLifespan</qualifiedname>
+        <initializer>{730LL * 24 * 3600 * 1000}</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="64" column="46" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="64" bodyend="64"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1StandardEncryptionManager_1a37a10ec04173fb4ce7b2107b52e0c21f" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr std::chrono::milliseconds</type>
+        <definition>constexpr std::chrono::milliseconds iceberg::StandardEncryptionManager::kUnwrappedKekCacheExpiry</definition>
+        <argsstring></argsstring>
+        <name>kUnwrappedKekCacheExpiry</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::kUnwrappedKekCacheExpiry</qualifiedname>
+        <initializer>{3600LL * 1000}</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="65" column="46" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="65" bodyend="65"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="friend">
+      <memberdef kind="friend" id="classiceberg_1_1StandardEncryptionManager_1a1d06fe180eccced1f5d0cc2fff044b7e" prot="private" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>struct</type>
+        <definition>friend struct StandardEncryptionManagerTestAccess</definition>
+        <argsstring></argsstring>
+        <name>StandardEncryptionManagerTestAccess</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::StandardEncryptionManagerTestAccess</qualifiedname>
+        <param>
+          <type>StandardEncryptionManagerTestAccess</type>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="96" column="17" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="96" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-attrib">
+      <memberdef kind="variable" id="classiceberg_1_1StandardEncryptionManager_1a4aec1dfc61e83a7a5c32562b19a9f749" prot="private" static="no" mutable="no">
+        <type>const std::string</type>
+        <definition>const std::string iceberg::StandardEncryptionManager::table_key_id_</definition>
+        <argsstring></argsstring>
+        <name>table_key_id_</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::table_key_id_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="116" column="21" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="116" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1StandardEncryptionManager_1a1e73038739758f30be5dc21e15dbeccf" prot="private" static="no" mutable="no">
+        <type>const int32_t</type>
+        <definition>const int32_t iceberg::StandardEncryptionManager::data_key_length_</definition>
+        <argsstring></argsstring>
+        <name>data_key_length_</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::data_key_length_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="117" column="17" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="117" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1StandardEncryptionManager_1a0442a7d751516f7d628549d5168c12f7" prot="private" static="no" mutable="no">
+        <type>const std::shared_ptr&lt; <ref refid="classiceberg_1_1KeyManagementClient" kindref="compound">KeyManagementClient</ref> &gt;</type>
+        <definition>const std::shared_ptr&lt;KeyManagementClient&gt; iceberg::StandardEncryptionManager::kms_client_</definition>
+        <argsstring></argsstring>
+        <name>kms_client_</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::kms_client_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="118" column="25" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="118" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1StandardEncryptionManager_1ae0842fd6959bd445b2a1e895247de252" prot="private" static="no" mutable="yes">
+        <type>std::mutex</type>
+        <definition>std::mutex iceberg::StandardEncryptionManager::mutex_</definition>
+        <argsstring></argsstring>
+        <name>mutex_</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::mutex_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="120" column="22" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="120" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1StandardEncryptionManager_1a05157ad89a0bc42d28cd4842a87c074d" prot="private" static="no" mutable="no">
+        <type>std::chrono::milliseconds</type>
+        <definition>std::chrono::milliseconds iceberg::StandardEncryptionManager::test_time_shift_</definition>
+        <argsstring></argsstring>
+        <name>test_time_shift_</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::test_time_shift_</qualifiedname>
+        <initializer>{0}</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="121" column="29" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="121" bodyend="121"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1StandardEncryptionManager_1abb3d0eaf7a98f9090a4dab0ec6d46e54" prot="private" static="no" mutable="no">
+        <type>std::vector&lt; std::string &gt;</type>
+        <definition>std::vector&lt;std::string&gt; iceberg::StandardEncryptionManager::encryption_key_order_</definition>
+        <argsstring></argsstring>
+        <name>encryption_key_order_</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::encryption_key_order_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="122" column="15" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="122" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1StandardEncryptionManager_1a158bc36ab6ccfd9d92fc204c6f4b5107" prot="private" static="no" mutable="no">
+        <type>std::unordered_map&lt; std::string, <ref refid="structiceberg_1_1EncryptedKey" kindref="compound">EncryptedKey</ref> &gt;</type>
+        <definition>std::unordered_map&lt;std::string, EncryptedKey&gt; iceberg::StandardEncryptionManager::encryption_keys_</definition>
+        <argsstring></argsstring>
+        <name>encryption_keys_</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::encryption_keys_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="123" column="22" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="123" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1StandardEncryptionManager_1a3fb0560e8669bcef5eea39adc0ffa2f5" prot="private" static="no" mutable="no">
+        <type>std::unordered_map&lt; std::string, CachedKek &gt;</type>
+        <definition>std::unordered_map&lt;std::string, CachedKek&gt; iceberg::StandardEncryptionManager::unwrapped_key_cache_</definition>
+        <argsstring></argsstring>
+        <name>unwrapped_key_cache_</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::unwrapped_key_cache_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="124" column="22" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="124" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-static-func">
+      <memberdef kind="function" id="classiceberg_1_1StandardEncryptionManager_1a12220906d61a9664599449f9f7e08954" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::shared_ptr&lt; <ref refid="classiceberg_1_1StandardEncryptionManager" kindref="compound">StandardEncryptionManager</ref> &gt; &gt;</type>
+        <definition>static Result&lt; std::shared_ptr&lt; StandardEncryptionManager &gt; &gt; iceberg::StandardEncryptionManager::Make</definition>
+        <argsstring>(std::vector&lt; EncryptedKey &gt; keys, std::string table_key_id, int32_t data_key_length, std::shared_ptr&lt; KeyManagementClient &gt; kms_client)</argsstring>
+        <name>Make</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::Make</qualifiedname>
+        <param>
+          <type>std::vector&lt; <ref refid="structiceberg_1_1EncryptedKey" kindref="compound">EncryptedKey</ref> &gt;</type>
+          <declname>keys</declname>
+        </param>
+        <param>
+          <type>std::string</type>
+          <declname>table_key_id</declname>
+        </param>
+        <param>
+          <type>int32_t</type>
+          <declname>data_key_length</declname>
+        </param>
+        <param>
+          <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1KeyManagementClient" kindref="compound">KeyManagementClient</ref> &gt;</type>
+          <declname>kms_client</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="67" column="17"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-func">
+      <memberdef kind="function" id="classiceberg_1_1StandardEncryptionManager_1a04b6b9d2839e49274264441d8d9dac1d" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1InputFile" kindref="compound">InputFile</ref> &gt; &gt;</type>
+        <definition>Result&lt; std::unique_ptr&lt; InputFile &gt; &gt; iceberg::StandardEncryptionManager::Decrypt</definition>
+        <argsstring>(std::unique_ptr&lt; EncryptedInputFile &gt; encrypted) override</argsstring>
+        <name>Decrypt</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::Decrypt</qualifiedname>
+        <reimplements refid="classiceberg_1_1EncryptionManager_1a63e03badec8f2ea08236c9d79f535d05">Decrypt</reimplements>
+        <param>
+          <type>std::unique_ptr&lt; <ref refid="classiceberg_1_1EncryptedInputFile" kindref="compound">EncryptedInputFile</ref> &gt;</type>
+          <declname>encrypted</declname>
+        </param>
+        <briefdescription>
+<para>Return a <ref refid="classiceberg_1_1NativeEncryptionInputFile" kindref="compound">NativeEncryptionInputFile</ref>, preserving an existing native wrapper. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>AGS1 Size() and Open() require the encrypted file length in the key metadata. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="77" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardEncryptionManager_1a6d2e2ac44a1bac3b34da6f5fd2f340a4" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1EncryptedOutputFile" kindref="compound">EncryptedOutputFile</ref> &gt; &gt;</type>
+        <definition>Result&lt; std::unique_ptr&lt; EncryptedOutputFile &gt; &gt; iceberg::StandardEncryptionManager::Encrypt</definition>
+        <argsstring>(std::unique_ptr&lt; OutputFile &gt; plain) override</argsstring>
+        <name>Encrypt</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::Encrypt</qualifiedname>
+        <reimplements refid="classiceberg_1_1EncryptionManager_1a566f883c8deefd7807b9e2d706c0dc1c">Encrypt</reimplements>
+        <param>
+          <type>std::unique_ptr&lt; <ref refid="classiceberg_1_1OutputFile" kindref="compound">OutputFile</ref> &gt;</type>
+          <declname>plain</declname>
+        </param>
+        <briefdescription>
+<para>Return a <ref refid="classiceberg_1_1NativeEncryptionOutputFile" kindref="compound">NativeEncryptionOutputFile</ref> for native encryption or AGS1 streaming. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>Both paths use the same key and AAD prefix. The wrapper is not thread-safe. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="83" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardEncryptionManager_1aea85218990dd11825710508a8033e92a" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::vector&lt; uint8_t &gt; &gt;</type>
+        <definition>Result&lt; std::vector&lt; uint8_t &gt; &gt; iceberg::StandardEncryptionManager::DecryptManifestListKeyMetadata</definition>
+        <argsstring>(std::string_view manifest_list_key_id)</argsstring>
+        <name>DecryptManifestListKeyMetadata</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::DecryptManifestListKeyMetadata</qualifiedname>
+        <param>
+          <type>std::string_view</type>
+          <declname>manifest_list_key_id</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="86" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardEncryptionManager_1a6bd6cc8fe277f21b53af22a9df69b71d" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="structiceberg_1_1FileEncryptionKeys" kindref="compound">FileEncryptionKeys</ref> &gt;</type>
+        <definition>Result&lt; FileEncryptionKeys &gt; iceberg::StandardEncryptionManager::RegisterKeyMetadata</definition>
+        <argsstring>(const NativeEncryptionKeyMetadata &amp;key_metadata)</argsstring>
+        <name>RegisterKeyMetadata</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::RegisterKeyMetadata</qualifiedname>
+        <param>
+          <type>const <ref refid="classiceberg_1_1NativeEncryptionKeyMetadata" kindref="compound">NativeEncryptionKeyMetadata</ref> &amp;</type>
+          <declname>key_metadata</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="89" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardEncryptionManager_1a5c8456a5a682c256a16e4aabd3fdc734" prot="public" static="no" const="yes" explicit="no" inline="no" virt="non-virtual">
+        <type>std::vector&lt; <ref refid="structiceberg_1_1EncryptedKey" kindref="compound">EncryptedKey</ref> &gt;</type>
+        <definition>std::vector&lt; EncryptedKey &gt; iceberg::StandardEncryptionManager::encryption_keys</definition>
+        <argsstring>() const</argsstring>
+        <name>encryption_keys</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::encryption_keys</qualifiedname>
+        <briefdescription>
+<para>All keys: those from table metadata and those created by this manager. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="93" column="15"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardEncryptionManager_1a63e03badec8f2ea08236c9d79f535d05" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1InputFile" kindref="compound">InputFile</ref> &gt; &gt;</type>
+        <definition>virtual Result&lt; std::unique_ptr&lt; InputFile &gt; &gt; iceberg::EncryptionManager::Decrypt</definition>
+        <argsstring>(std::unique_ptr&lt; EncryptedInputFile &gt; encrypted)=0</argsstring>
+        <name>Decrypt</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::Decrypt</qualifiedname>
+        <reimplements refid="classiceberg_1_1EncryptionManager_1a63e03badec8f2ea08236c9d79f535d05">Decrypt</reimplements>
+        <param>
+          <type>std::unique_ptr&lt; <ref refid="classiceberg_1_1EncryptedInputFile" kindref="compound">EncryptedInputFile</ref> &gt;</type>
+          <declname>encrypted</declname>
+        </param>
+        <briefdescription>
+<para>Decrypt a file, given its raw bytes and key metadata. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="71" column="3"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardEncryptionManager_1a188097378c2261dc2d979a3f9c074968" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::vector&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1InputFile" kindref="compound">InputFile</ref> &gt; &gt; &gt;</type>
+        <definition>virtual Result&lt; std::vector&lt; std::unique_ptr&lt; InputFile &gt; &gt; &gt; iceberg::EncryptionManager::Decrypt</definition>
+        <argsstring>(std::vector&lt; std::unique_ptr&lt; EncryptedInputFile &gt; &gt; encrypted)</argsstring>
+        <name>Decrypt</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::Decrypt</qualifiedname>
+        <reimplements refid="classiceberg_1_1EncryptionManager_1a188097378c2261dc2d979a3f9c074968">Decrypt</reimplements>
+        <param>
+          <type>std::vector&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1EncryptedInputFile" kindref="compound">EncryptedInputFile</ref> &gt; &gt;</type>
+          <declname>encrypted</declname>
+        </param>
+        <briefdescription>
+<para>Batch variant of <ref refid="classiceberg_1_1StandardEncryptionManager_1a04b6b9d2839e49274264441d8d9dac1d" kindref="member">Decrypt(std::unique_ptr&lt;EncryptedInputFile&gt;)</ref>. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>The default implementation decrypts each file in order; implementations may override it to decrypt more efficiently, for example by batching KMS calls. TODO(encryption): Support lazy batches with <ref refid="classiceberg_1_1Stream" kindref="compound">Stream</ref> so callers can consume files on demand. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="71" column="3"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardEncryptionManager_1a566f883c8deefd7807b9e2d706c0dc1c" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1EncryptedOutputFile" kindref="compound">EncryptedOutputFile</ref> &gt; &gt;</type>
+        <definition>virtual Result&lt; std::unique_ptr&lt; EncryptedOutputFile &gt; &gt; iceberg::EncryptionManager::Encrypt</definition>
+        <argsstring>(std::unique_ptr&lt; OutputFile &gt; plain)=0</argsstring>
+        <name>Encrypt</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::Encrypt</qualifiedname>
+        <reimplements refid="classiceberg_1_1EncryptionManager_1a566f883c8deefd7807b9e2d706c0dc1c">Encrypt</reimplements>
+        <param>
+          <type>std::unique_ptr&lt; <ref refid="classiceberg_1_1OutputFile" kindref="compound">OutputFile</ref> &gt;</type>
+          <declname>plain</declname>
+        </param>
+        <briefdescription>
+<para>Wrap a plaintext output file so that it, and its key metadata, can be produced once writing is complete. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="72" column="3"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardEncryptionManager_1aabce914c6857b9f5daaa41085113876e" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::vector&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1EncryptedOutputFile" kindref="compound">EncryptedOutputFile</ref> &gt; &gt; &gt;</type>
+        <definition>virtual Result&lt; std::vector&lt; std::unique_ptr&lt; EncryptedOutputFile &gt; &gt; &gt; iceberg::EncryptionManager::Encrypt</definition>
+        <argsstring>(std::vector&lt; std::unique_ptr&lt; OutputFile &gt; &gt; plain)</argsstring>
+        <name>Encrypt</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::Encrypt</qualifiedname>
+        <reimplements refid="classiceberg_1_1EncryptionManager_1aabce914c6857b9f5daaa41085113876e">Encrypt</reimplements>
+        <param>
+          <type>std::vector&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1OutputFile" kindref="compound">OutputFile</ref> &gt; &gt;</type>
+          <declname>plain</declname>
+        </param>
+        <briefdescription>
+<para>Batch variant of <ref refid="classiceberg_1_1StandardEncryptionManager_1a6d2e2ac44a1bac3b34da6f5fd2f340a4" kindref="member">Encrypt(std::unique_ptr&lt;OutputFile&gt;)</ref>. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="72" column="3"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-func">
+      <memberdef kind="function" id="classiceberg_1_1StandardEncryptionManager_1a51c4816d0f7caea8344d31c2b41739bf" prot="private" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type></type>
+        <definition>iceberg::StandardEncryptionManager::StandardEncryptionManager</definition>
+        <argsstring>(std::vector&lt; EncryptedKey &gt; keys, std::string table_key_id, int32_t data_key_length, std::shared_ptr&lt; KeyManagementClient &gt; kms_client)</argsstring>
+        <name>StandardEncryptionManager</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::StandardEncryptionManager</qualifiedname>
+        <param>
+          <type>std::vector&lt; <ref refid="structiceberg_1_1EncryptedKey" kindref="compound">EncryptedKey</ref> &gt;</type>
+          <declname>keys</declname>
+        </param>
+        <param>
+          <type>std::string</type>
+          <declname>table_key_id</declname>
+        </param>
+        <param>
+          <type>int32_t</type>
+          <declname>data_key_length</declname>
+        </param>
+        <param>
+          <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1KeyManagementClient" kindref="compound">KeyManagementClient</ref> &gt;</type>
+          <declname>kms_client</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="103" column="3"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardEncryptionManager_1a4fc3104f620e20d28261a35b17a482da" prot="private" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="classiceberg_1_1StandardKeyMetadata" kindref="compound">StandardKeyMetadata</ref> &gt;</type>
+        <definition>Result&lt; StandardKeyMetadata &gt; iceberg::StandardEncryptionManager::NewKeyMetadata</definition>
+        <argsstring>()</argsstring>
+        <name>NewKeyMetadata</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::NewKeyMetadata</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="107" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardEncryptionManager_1a53bc1016bdf60eebf498673cb9fd7873" prot="private" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::vector&lt; uint8_t &gt; &gt;</type>
+        <definition>Result&lt; std::vector&lt; uint8_t &gt; &gt; iceberg::StandardEncryptionManager::UnwrapKek</definition>
+        <argsstring>(const std::string &amp;kek_id)</argsstring>
+        <name>UnwrapKek</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::UnwrapKek</qualifiedname>
+        <param>
+          <type>const std::string &amp;</type>
+          <declname>kek_id</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="110" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardEncryptionManager_1acddad91d307bd7a133fe9fcf277c62cf" prot="private" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::string &gt;</type>
+        <definition>Result&lt; std::string &gt; iceberg::StandardEncryptionManager::KeyEncryptionKeyId</definition>
+        <argsstring>()</argsstring>
+        <name>KeyEncryptionKeyId</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::KeyEncryptionKeyId</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="111" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardEncryptionManager_1a1116b5bdc7c03caaa331dad6530f9663" prot="private" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>void</type>
+        <definition>void iceberg::StandardEncryptionManager::AddKey</definition>
+        <argsstring>(EncryptedKey key)</argsstring>
+        <name>AddKey</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::AddKey</qualifiedname>
+        <param>
+          <type><ref refid="structiceberg_1_1EncryptedKey" kindref="compound">EncryptedKey</ref></type>
+          <declname>key</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="112" column="8"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardEncryptionManager_1ac1c73e35fa069410bc81e3cf0df5b929" prot="private" static="no" const="yes" explicit="no" inline="no" virt="non-virtual">
+        <type>int64_t</type>
+        <definition>int64_t iceberg::StandardEncryptionManager::CurrentTimeMillis</definition>
+        <argsstring>() const</argsstring>
+        <name>CurrentTimeMillis</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::CurrentTimeMillis</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="114" column="11"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>Standard Iceberg envelope encryption. </para>
+    </briefdescription>
+    <detaileddescription>
+<para>Key hierarchy:<itemizedlist>
+<listitem><para>table master key: in the KMS, ID in table property <computeroutput>encryption.key-id</computeroutput>;</para>
+</listitem><listitem><para>key encryption keys (KEK): wrapped by the KMS and kept in <computeroutput>encryption-keys</computeroutput> with <computeroutput>encrypted-by-id</computeroutput> = the table key ID and a KEY_TIMESTAMP property. A KEK is used for 730 days (NIST SP 800-57), then a new one is created;</para>
+</listitem><listitem><para>manifest list key metadata: AES-GCM encrypted by a KEK with the KEK timestamp as AAD, kept in <computeroutput>encryption-keys</computeroutput> and referenced by the snapshot <computeroutput>key-id</computeroutput>;</para>
+</listitem><listitem><para>manifest key metadata: in the manifest list <computeroutput>key_metadata</computeroutput> field;</para>
+</listitem><listitem><para>data and delete file key metadata: in the manifest <computeroutput>key_metadata</computeroutput> field.</para>
+</listitem></itemizedlist>
+</para>
+<para>The thread-safe manager reuses an unwrapped KEK for up to one hour. </para>
+    </detaileddescription>
+    <inheritancegraph>
+      <node id="2">
+        <label>iceberg::EncryptionManager</label>
+        <link refid="classiceberg_1_1EncryptionManager"/>
+      </node>
+      <node id="1">
+        <label>iceberg::StandardEncryptionManager</label>
+        <link refid="classiceberg_1_1StandardEncryptionManager"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+      </node>
+    </inheritancegraph>
+    <collaborationgraph>
+      <node id="2">
+        <label>iceberg::EncryptionManager</label>
+        <link refid="classiceberg_1_1EncryptionManager"/>
+      </node>
+      <node id="1">
+        <label>iceberg::StandardEncryptionManager</label>
+        <link refid="classiceberg_1_1StandardEncryptionManager"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+        <childnode refid="3" relation="usage">
+          <edgelabel>kKeyTimestamp</edgelabel>
+        </childnode>
+      </node>
+      <node id="4">
+        <label>std::basic_string_view&lt; Char &gt;</label>
+      </node>
+      <node id="3">
+        <label>std::string_view</label>
+        <childnode refid="4" relation="public-inheritance">
+        </childnode>
+      </node>
+    </collaborationgraph>
+    <location file="iceberg/encryption/standard_encryption_manager.h" line="60" column="1" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="60" bodyend="125"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a1116b5bdc7c03caaa331dad6530f9663" prot="private" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>AddKey</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1ac1c73e35fa069410bc81e3cf0df5b929" prot="private" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>CurrentTimeMillis</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a1e73038739758f30be5dc21e15dbeccf" prot="private" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>data_key_length_</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a04b6b9d2839e49274264441d8d9dac1d" prot="public" virt="virtual"><scope>iceberg::StandardEncryptionManager</scope><name>Decrypt</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a63e03badec8f2ea08236c9d79f535d05" prot="public" virt="virtual"><scope>iceberg::StandardEncryptionManager</scope><name>Decrypt</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a188097378c2261dc2d979a3f9c074968" prot="public" virt="virtual"><scope>iceberg::StandardEncryptionManager</scope><name>Decrypt</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1aea85218990dd11825710508a8033e92a" prot="public" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>DecryptManifestListKeyMetadata</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a6d2e2ac44a1bac3b34da6f5fd2f340a4" prot="public" virt="virtual"><scope>iceberg::StandardEncryptionManager</scope><name>Encrypt</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a566f883c8deefd7807b9e2d706c0dc1c" prot="public" virt="virtual"><scope>iceberg::StandardEncryptionManager</scope><name>Encrypt</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1aabce914c6857b9f5daaa41085113876e" prot="public" virt="virtual"><scope>iceberg::StandardEncryptionManager</scope><name>Encrypt</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1abb3d0eaf7a98f9090a4dab0ec6d46e54" prot="private" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>encryption_key_order_</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a5c8456a5a682c256a16e4aabd3fdc734" prot="public" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>encryption_keys</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a158bc36ab6ccfd9d92fc204c6f4b5107" prot="private" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>encryption_keys_</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a80bc0756b316cece80dc475b8bcb9c72" prot="public" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>kAadPrefixLength</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1acddad91d307bd7a133fe9fcf277c62cf" prot="private" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>KeyEncryptionKeyId</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1aab088784fff214adb36203b723be930a" prot="public" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>kKekLifespan</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1ad6c4bae6ff59d219356bb76513e2ccdf" prot="public" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>kKeyTimestamp</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a0442a7d751516f7d628549d5168c12f7" prot="private" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>kms_client_</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a37a10ec04173fb4ce7b2107b52e0c21f" prot="public" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>kUnwrappedKekCacheExpiry</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a12220906d61a9664599449f9f7e08954" prot="public" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>Make</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1ae0842fd6959bd445b2a1e895247de252" prot="private" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>mutex_</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a4fc3104f620e20d28261a35b17a482da" prot="private" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>NewKeyMetadata</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a6bd6cc8fe277f21b53af22a9df69b71d" prot="public" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>RegisterKeyMetadata</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a51c4816d0f7caea8344d31c2b41739bf" prot="private" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>StandardEncryptionManager</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a1d06fe180eccced1f5d0cc2fff044b7e" prot="private" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>StandardEncryptionManagerTestAccess</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a4aec1dfc61e83a7a5c32562b19a9f749" prot="private" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>table_key_id_</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a05157ad89a0bc42d28cd4842a87c074d" prot="private" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>test_time_shift_</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a53bc1016bdf60eebf498673cb9fd7873" prot="private" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>UnwrapKek</name></member>
+      <member refid="classiceberg_1_1StandardEncryptionManager_1a3fb0560e8669bcef5eea39adc0ffa2f5" prot="private" virt="non-virtual"><scope>iceberg::StandardEncryptionManager</scope><name>unwrapped_key_cache_</name></member>
+      <member refid="classiceberg_1_1EncryptionManager_1a94d377082680a15463833daa6866924b" prot="public" virt="virtual"><scope>iceberg::StandardEncryptionManager</scope><name>~EncryptionManager</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

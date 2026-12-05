@@ -1,0 +1,83 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1EncryptionManagerRegistry" kind="class" language="C++" prot="public">
+    <compoundname>iceberg::EncryptionManagerRegistry</compoundname>
+    <includes refid="encryption__manager_8h" local="no">encryption_manager.h</includes>
+    <sectiondef kind="public-type">
+      <memberdef kind="typedef" id="classiceberg_1_1EncryptionManagerRegistry_1a2fdabd8491fdf8e86e6e1b724b383b8b" prot="public" static="no">
+        <type>std::function&lt; <ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::shared_ptr&lt; <ref refid="classiceberg_1_1EncryptionManager" kindref="compound">EncryptionManager</ref> &gt; &gt;(const std::vector&lt; <ref refid="structiceberg_1_1EncryptedKey" kindref="compound">EncryptedKey</ref> &gt; &amp;keys, const <ref refid="classiceberg_1_1TableProperties" kindref="compound">TableProperties</ref> &amp;table_properties, std::shared_ptr&lt; <ref refid="classiceberg_1_1KeyManagementClient" kindref="compound">KeyManagementClient</ref> &gt; kms_client)&gt;</type>
+        <definition>using iceberg::EncryptionManagerRegistry::Factory =  std::function&lt;Result&lt;std::shared_ptr&lt;EncryptionManager&gt; &gt;( const std::vector&lt;EncryptedKey&gt;&amp; keys, const TableProperties&amp; table_properties, std::shared_ptr&lt;KeyManagementClient&gt; kms_client)&gt;</definition>
+        <argsstring></argsstring>
+        <name>Factory</name>
+        <qualifiedname>iceberg::EncryptionManagerRegistry::Factory</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encryption_manager.h" line="93" column="3" bodyfile="iceberg/encryption/encryption_manager.h" bodystart="95" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-static-func">
+      <memberdef kind="function" id="classiceberg_1_1EncryptionManagerRegistry_1abd1fd9e3a0a7e1199e6f009152cf6bfb" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>void</type>
+        <definition>static void iceberg::EncryptionManagerRegistry::Register</definition>
+        <argsstring>(Factory factory)</argsstring>
+        <name>Register</name>
+        <qualifiedname>iceberg::EncryptionManagerRegistry::Register</qualifiedname>
+        <param>
+          <type>Factory</type>
+          <declname>factory</declname>
+        </param>
+        <briefdescription>
+<para>Replace the current factory, or clear it by passing an empty factory. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encryption_manager.h" line="98" column="15"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptionManagerRegistry_1afdc090a75499af8a08a6581777b9b8d8" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::shared_ptr&lt; <ref refid="classiceberg_1_1EncryptionManager" kindref="compound">EncryptionManager</ref> &gt; &gt;</type>
+        <definition>static Result&lt; std::shared_ptr&lt; EncryptionManager &gt; &gt; iceberg::EncryptionManagerRegistry::Make</definition>
+        <argsstring>(const std::vector&lt; EncryptedKey &gt; &amp;keys, const TableProperties &amp;table_properties, std::shared_ptr&lt; KeyManagementClient &gt; kms_client)</argsstring>
+        <name>Make</name>
+        <qualifiedname>iceberg::EncryptionManagerRegistry::Make</qualifiedname>
+        <param>
+          <type>const std::vector&lt; <ref refid="structiceberg_1_1EncryptedKey" kindref="compound">EncryptedKey</ref> &gt; &amp;</type>
+          <declname>keys</declname>
+        </param>
+        <param>
+          <type>const <ref refid="classiceberg_1_1TableProperties" kindref="compound">TableProperties</ref> &amp;</type>
+          <declname>table_properties</declname>
+        </param>
+        <param>
+          <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1KeyManagementClient" kindref="compound">KeyManagementClient</ref> &gt;</type>
+          <declname>kms_client</declname>
+        </param>
+        <briefdescription>
+<para>Create an encryption manager. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encryption_manager.h" line="101" column="17"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>Creates the encryption manager of encrypted tables. </para>
+    </briefdescription>
+    <detaileddescription>
+<para>The bundle library supplies the standard implementation as a default (see <ref refid="encryption__register_8h_1a54a4cbbd62ae1f53448af2907b1cb9da" kindref="member">iceberg::encryption::RegisterAll()</ref>). An explicitly registered factory takes precedence. Each factory validates its own properties. </para>
+    </detaileddescription>
+    <location file="iceberg/encryption/encryption_manager.h" line="91" column="1" bodyfile="iceberg/encryption/encryption_manager.h" bodystart="91" bodyend="104"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1EncryptionManagerRegistry_1a2fdabd8491fdf8e86e6e1b724b383b8b" prot="public" virt="non-virtual"><scope>iceberg::EncryptionManagerRegistry</scope><name>Factory</name></member>
+      <member refid="classiceberg_1_1EncryptionManagerRegistry_1afdc090a75499af8a08a6581777b9b8d8" prot="public" virt="non-virtual"><scope>iceberg::EncryptionManagerRegistry</scope><name>Make</name></member>
+      <member refid="classiceberg_1_1EncryptionManagerRegistry_1abd1fd9e3a0a7e1199e6f009152cf6bfb" prot="public" virt="non-virtual"><scope>iceberg::EncryptionManagerRegistry</scope><name>Register</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

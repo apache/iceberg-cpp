@@ -1,0 +1,14 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="dir_7f4cf511ff01012b765c8f28a0ff1dab" kind="dir">
+    <compoundname>iceberg/view</compoundname>
+    <innerfile refid="view_2type__fwd_8h">type_fwd.h</innerfile>
+    <innerfile refid="view__metadata_8h">view_metadata.h</innerfile>
+    <innerfile refid="view__version_8h">view_version.h</innerfile>
+    <briefdescription>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <location file="iceberg/view/"/>
+  </compounddef>
+</doxygen>

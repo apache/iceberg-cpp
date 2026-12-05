@@ -1,0 +1,57 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="structiceberg_1_1StandardEncryptionManager_1_1CachedKek" kind="struct" language="C++" prot="private">
+    <compoundname>iceberg::StandardEncryptionManager::CachedKek</compoundname>
+    <sectiondef kind="public-attrib">
+      <memberdef kind="variable" id="structiceberg_1_1StandardEncryptionManager_1_1CachedKek_1a4bafcff7be073a48ab390af879b3b774" prot="public" static="no" mutable="no">
+        <type>std::vector&lt; uint8_t &gt;</type>
+        <definition>std::vector&lt;uint8_t&gt; iceberg::StandardEncryptionManager::CachedKek::key</definition>
+        <argsstring></argsstring>
+        <name>key</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::CachedKek::key</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="99" column="17" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="99" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1StandardEncryptionManager_1_1CachedKek_1a85b387ab937e331e1091157452c3fd4a" prot="public" static="no" mutable="no">
+        <type>std::chrono::steady_clock::time_point</type>
+        <definition>std::chrono::steady_clock::time_point iceberg::StandardEncryptionManager::CachedKek::cached_at</definition>
+        <argsstring></argsstring>
+        <name>cached_at</name>
+        <qualifiedname>iceberg::StandardEncryptionManager::CachedKek::cached_at</qualifiedname>
+        <initializer>= std::chrono::steady_clock::now()</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="100" column="43" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="100" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <collaborationgraph>
+      <node id="1">
+        <label>iceberg::StandardEncryptionManager::CachedKek</label>
+        <childnode refid="2" relation="usage">
+          <edgelabel>key</edgelabel>
+        </childnode>
+      </node>
+      <node id="2">
+        <label>std::vector&lt; uint8_t &gt;</label>
+      </node>
+    </collaborationgraph>
+    <location file="iceberg/encryption/standard_encryption_manager.h" line="98" column="3" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="98" bodyend="101"/>
+    <listofallmembers>
+      <member refid="structiceberg_1_1StandardEncryptionManager_1_1CachedKek_1a85b387ab937e331e1091157452c3fd4a" prot="public" virt="non-virtual"><scope>iceberg::StandardEncryptionManager::CachedKek</scope><name>cached_at</name></member>
+      <member refid="structiceberg_1_1StandardEncryptionManager_1_1CachedKek_1a4bafcff7be073a48ab390af879b3b774" prot="public" virt="non-virtual"><scope>iceberg::StandardEncryptionManager::CachedKek</scope><name>key</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>
