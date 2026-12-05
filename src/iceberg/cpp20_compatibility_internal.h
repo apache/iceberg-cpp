@@ -24,6 +24,7 @@
 
 #pragma once
 
+#include "iceberg/action/delete_rows.h"
 #include "iceberg/arrow_c_data.h"
 #include "iceberg/catalog.h"
 #include "iceberg/catalog/catalog_util.h"
