@@ -757,6 +757,10 @@ namespace {
 
 Result<std::unique_ptr<Type>> StructTypeFromJson(const nlohmann::json& json) {
   ICEBERG_ASSIGN_OR_RAISE(auto json_fields, GetJsonValue<nlohmann::json>(json, kFields));
+  if (!json_fields.is_array()) {
+    return JsonParseError("'fields' must be an array, but is {}",
+                          json_fields.type_name());
+  }
 
   std::vector<SchemaField> fields;
   for (const auto& field_json : json_fields) {

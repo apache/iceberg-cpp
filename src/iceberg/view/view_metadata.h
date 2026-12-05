@@ -75,14 +75,16 @@ struct ICEBERG_EXPORT ViewMetadata {
   /// current version.
   std::vector<ViewHistoryEntry> version_log;
   /// A string to string map of view properties.
-  /// TODO(view): Add a ViewProperties class to encapsulate view-specific
-  /// properties just like TableProperties.
+  /// Use ViewProperties for typed access to known properties and their defaults.
   std::unordered_map<std::string, std::string> properties;
 
-  /// \brief Validate view format v1 invariants.
+  /// \brief Validate view format v1 invariants for creation and updates.
   ///
   /// Checks referential integrity, schema structure, required fields, and
   /// uniqueness of SQL dialects. Never modifies the metadata.
+  /// JSON serde applies only structural checks so existing metadata with missing
+  /// references or duplicate SQL dialects can still be read and round-tripped.
+  /// Accessors report missing references when they are used.
   ///
   /// \return Status indicating success, or ErrorKind::kValidationFailed with
   /// the first violated invariant.

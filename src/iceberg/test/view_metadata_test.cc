@@ -20,12 +20,14 @@
 #include "iceberg/view/view_metadata.h"
 
 #include <chrono>
+#include <limits>
 #include <memory>
 #include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "iceberg/expression/literal.h"
 #include "iceberg/schema.h"
 #include "iceberg/schema_field.h"
 #include "iceberg/test/matchers.h"
@@ -233,6 +235,51 @@ TEST(ViewMetadataTest, ValidateRejectsMissingNestedFieldType) {
   auto result = metadata.Validate();
   EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
   EXPECT_THAT(result, HasErrorMessage("Field 'inner' has no type"));
+}
+
+TEST(ViewMetadataTest, ValidateRejectsNonFiniteSchemaDefault) {
+  // A NaN write-default is serialized as `null`, so the default would be lost
+  // when the metadata is reloaded. Creation must reject it instead.
+  auto metadata = MakeValidMetadata();
+  metadata.schemas = {std::make_shared<Schema>(
+      std::vector<SchemaField>{
+          SchemaField(1, "score", float64(), /*optional=*/true, /*doc=*/"",
+                      /*initial_default=*/nullptr,
+                      std::make_shared<const Literal>(
+                          Literal::Double(std::numeric_limits<double>::quiet_NaN())))},
+      0)};
+  auto result = metadata.Validate();
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("must be finite"));
+}
+
+TEST(ViewMetadataTest, ValidateRejectsNestedNonFiniteSchemaDefault) {
+  auto metadata = MakeValidMetadata();
+  auto nested = std::make_shared<StructType>(std::vector<SchemaField>{
+      SchemaField(2, "inner", float32(), /*optional=*/true, /*doc=*/"",
+                  /*initial_default=*/nullptr,
+                  std::make_shared<const Literal>(
+                      Literal::Float(std::numeric_limits<float>::quiet_NaN())))});
+  metadata.schemas = {std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeOptional(1, "nested", nested)}, 0)};
+  auto result = metadata.Validate();
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("must be finite"));
+}
+
+TEST(ViewMetadataTest, ValidateRejectsDefaultWithMismatchedType) {
+  // A string write-default on an integer field serializes successfully but
+  // cannot be read back. Creation must reject it instead.
+  auto metadata = MakeValidMetadata();
+  metadata.schemas = {std::make_shared<Schema>(
+      std::vector<SchemaField>{
+          SchemaField(1, "count", int32(), /*optional=*/true, /*doc=*/"",
+                      /*initial_default=*/nullptr,
+                      std::make_shared<const Literal>(Literal::String("oops")))},
+      0)};
+  auto result = metadata.Validate();
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("but expected"));
 }
 
 TEST(ViewMetadataTest, ValidateRejectsDuplicateFieldNames) {
