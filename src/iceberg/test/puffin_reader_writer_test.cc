@@ -19,10 +19,15 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
+#include <ostream>
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -32,10 +37,13 @@
 #include "iceberg/puffin/puffin_writer.h"
 #include "iceberg/test/matchers.h"
 #include "iceberg/test/mock_io.h"
+#include "iceberg/test/test_config.h"
 
 namespace iceberg::puffin {
 
 namespace {
+
+using std::string_view_literals::operator""sv;
 
 struct PuffinFile {
   MockFileIO io;
@@ -79,6 +87,21 @@ std::vector<std::byte> ToBytes(std::string_view str) {
   return {reinterpret_cast<const std::byte*>(str.data()),
           reinterpret_cast<const std::byte*>(str.data() + str.size())};
 }
+
+/// \brief Read a Puffin file written by Iceberg Java from resources/puffin/v1.
+std::vector<std::byte> ReadJavaPuffinFile(std::string_view name) {
+  auto path = std::filesystem::path(ICEBERG_TEST_RESOURCES) / "puffin" / "v1" / name;
+  std::ifstream file(path, std::ios::binary);
+  EXPECT_TRUE(file.good()) << "Cannot open: " << path;
+  std::string content{std::istreambuf_iterator<char>(file),
+                      std::istreambuf_iterator<char>()};
+  return ToBytes(content);
+}
+
+// Contents of the second blob in the Java sample metric data files.
+constexpr std::string_view kJavaSecondBlobContent =
+    "some blob \0 binary data \xF0\x9F\xA4\xAF that is not very very very very very "
+    "very long, is it?"sv;
 
 }  // namespace
 
@@ -241,6 +264,47 @@ TEST(PuffinRoundTripTest, WithProperties) {
   EXPECT_EQ(blob_result.second, ToBytes("hello puffin"));
 }
 
+TEST(PuffinRoundTripTest, ZstdCompressedBlobs) {
+  PuffinFile file;
+  const std::string text(4096, 'z');
+  const std::vector<uint8_t> blob_data(text.begin(), text.end());
+  {
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto writer,
+        PuffinWriter::Make(file.Output(), {}, PuffinCompressionCodec::kZstd));
+    ICEBERG_UNWRAP_OR_FAIL(auto compressed, writer->Write(Blob{.type = "compressed",
+                                                               .input_fields = {1},
+                                                               .snapshot_id = 1,
+                                                               .sequence_number = 0,
+                                                               .data = blob_data}));
+    EXPECT_EQ(compressed.compression_codec, "zstd");
+    EXPECT_LT(compressed.length, static_cast<int64_t>(blob_data.size()));
+
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto uncompressed,
+        writer->Write(Blob{.type = "uncompressed",
+                           .input_fields = {2},
+                           .snapshot_id = 1,
+                           .sequence_number = 0,
+                           .data = blob_data,
+                           .requested_compression = PuffinCompressionCodec::kNone}));
+    EXPECT_EQ(uncompressed.compression_codec, "");
+    EXPECT_EQ(uncompressed.length, static_cast<int64_t>(blob_data.size()));
+    ASSERT_THAT(writer->Finish(), IsOk());
+  }
+
+  ICEBERG_UNWRAP_OR_FAIL(auto reader, PuffinReader::Make(file.Input()));
+  ICEBERG_UNWRAP_OR_FAIL(auto fm, reader->ReadFileMetadata());
+  ASSERT_EQ(fm.blobs.size(), 2);
+  EXPECT_EQ(fm.blobs[0].compression_codec, "zstd");
+  EXPECT_EQ(fm.blobs[1].compression_codec, "");
+
+  ICEBERG_UNWRAP_OR_FAIL(auto all, reader->ReadAll(fm.blobs));
+  ASSERT_EQ(all.size(), 2);
+  EXPECT_EQ(all[0].second, ToBytes(text));
+  EXPECT_EQ(all[1].second, ToBytes(text));
+}
+
 TEST(PuffinReaderTest, MakeRejectsNullInput) {
   EXPECT_THAT(PuffinReader::Make(nullptr), IsError(ErrorKind::kInvalidArgument));
 }
@@ -309,5 +373,87 @@ TEST(PuffinReaderTest, EmptyPuffinCompatibility) {
   EXPECT_TRUE(fm.blobs.empty());
   EXPECT_TRUE(fm.properties.empty());
 }
+
+TEST(PuffinReaderTest, ReadJavaFilesWithKnownFooterSize) {
+  struct JavaFile {
+    const char* name;
+    int64_t footer_size;
+    size_t blob_count;
+  };
+  for (const auto& java_file :
+       {JavaFile{
+            .name = "empty-puffin-uncompressed.bin", .footer_size = 28, .blob_count = 0},
+        JavaFile{.name = "sample-metric-data-compressed-zstd.bin",
+                 .footer_size = 314,
+                 .blob_count = 2}}) {
+    SCOPED_TRACE(java_file.name);
+    PuffinFile file;
+    file.SetData(ReadJavaPuffinFile(java_file.name));
+    const auto file_size = static_cast<int64_t>(file.Data().size());
+
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto reader,
+        PuffinReader::Make(file.Input(file_size), java_file.footer_size, file_size));
+    ICEBERG_UNWRAP_OR_FAIL(auto fm, reader->ReadFileMetadata());
+    EXPECT_EQ(fm.blobs.size(), java_file.blob_count);
+  }
+}
+
+struct JavaSampleMetricDataParam {
+  const char* name;
+  const char* file_name;
+  const char* codec;
+
+  friend void PrintTo(const JavaSampleMetricDataParam& param, std::ostream* os) {
+    *os << param.file_name;
+  }
+};
+
+class PuffinJavaSampleMetricDataTest
+    : public ::testing::TestWithParam<JavaSampleMetricDataParam> {};
+
+TEST_P(PuffinJavaSampleMetricDataTest, ReadBlobsWrittenByJava) {
+  const auto& param = GetParam();
+  PuffinFile file;
+  file.SetData(ReadJavaPuffinFile(param.file_name));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto reader, PuffinReader::Make(file.Input()));
+  ICEBERG_UNWRAP_OR_FAIL(auto fm, reader->ReadFileMetadata());
+  EXPECT_EQ(fm.properties,
+            (std::unordered_map<std::string, std::string>{{"created-by", "Test 1234"}}));
+  ASSERT_EQ(fm.blobs.size(), 2);
+
+  const auto& first = fm.blobs[0];
+  EXPECT_EQ(first.type, "some-blob");
+  EXPECT_EQ(first.input_fields, std::vector<int32_t>{1});
+  EXPECT_EQ(first.offset, 4);
+  EXPECT_EQ(first.compression_codec, param.codec);
+
+  const auto& second = fm.blobs[1];
+  EXPECT_EQ(second.type, "some-other-blob");
+  EXPECT_EQ(second.input_fields, std::vector<int32_t>{2});
+  EXPECT_EQ(second.offset, first.offset + first.length);
+  EXPECT_EQ(second.compression_codec, param.codec);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto all, reader->ReadAll(fm.blobs));
+  ASSERT_EQ(all.size(), 2);
+  EXPECT_EQ(all[0].first, first);
+  EXPECT_EQ(all[0].second, ToBytes("abcdefghi"));
+  EXPECT_EQ(all[1].first, second);
+  EXPECT_EQ(all[1].second, ToBytes(kJavaSecondBlobContent));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    JavaFiles, PuffinJavaSampleMetricDataTest,
+    ::testing::Values(
+        JavaSampleMetricDataParam{.name = "uncompressed",
+                                  .file_name = "sample-metric-data-uncompressed.bin",
+                                  .codec = ""},
+        JavaSampleMetricDataParam{.name = "zstd",
+                                  .file_name = "sample-metric-data-compressed-zstd.bin",
+                                  .codec = "zstd"}),
+    [](const ::testing::TestParamInfo<JavaSampleMetricDataParam>& info) {
+      return info.param.name;
+    });
 
 }  // namespace iceberg::puffin

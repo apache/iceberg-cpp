@@ -180,6 +180,7 @@ set(ICEBERG_SOURCES
     util/type_util.cc
     util/url_encoder.cc
     util/uuid.cc
+    util/zstd_internal.cc
     view/view_metadata.cc
     view/view_version.cc)
 
@@ -194,26 +195,32 @@ list(APPEND
      nlohmann_json::nlohmann_json
      utf8proc::utf8proc
      ZLIB::ZLIB
-     roaring::roaring)
+     roaring::roaring
+     ${ICEBERG_ZSTD_TARGET})
 list(APPEND
      ICEBERG_SHARED_BUILD_INTERFACE_LIBS
      "$<IF:$<BOOL:${NANOARROW_VENDORED}>,nanoarrow::nanoarrow_static,$<IF:$<TARGET_EXISTS:nanoarrow::nanoarrow_shared>,nanoarrow::nanoarrow_shared,nanoarrow::nanoarrow_static>>"
      nlohmann_json::nlohmann_json
      utf8proc::utf8proc
      ZLIB::ZLIB
-     roaring::roaring)
+     roaring::roaring
+     ${ICEBERG_ZSTD_TARGET})
 list(APPEND
      ICEBERG_STATIC_INSTALL_INTERFACE_LIBS
      "$<IF:$<BOOL:${NANOARROW_VENDORED}>,iceberg::nanoarrow_static,$<IF:$<TARGET_EXISTS:nanoarrow::nanoarrow_static>,nanoarrow::nanoarrow_static,nanoarrow::nanoarrow_shared>>"
      "$<IF:$<BOOL:${NLOHMANN_JSON_VENDORED}>,iceberg::nlohmann_json,$<IF:$<TARGET_EXISTS:nlohmann_json::nlohmann_json>,nlohmann_json::nlohmann_json,nlohmann_json::nlohmann_json>>"
      "$<IF:$<BOOL:${UTF8PROC_VENDORED}>,iceberg::utf8proc,utf8proc::utf8proc>"
-     "$<IF:$<BOOL:${CROARING_VENDORED}>,iceberg::roaring,roaring::roaring>")
+     "$<IF:$<BOOL:${CROARING_VENDORED}>,iceberg::roaring,roaring::roaring>"
+     "$<IF:$<BOOL:${ZSTD_VENDORED}>,iceberg::libzstd_static,$<IF:$<TARGET_EXISTS:${ICEBERG_ZSTD_TARGET}>,${ICEBERG_ZSTD_TARGET},$<IF:$<TARGET_EXISTS:zstd::libzstd_shared>,zstd::libzstd_shared,$<IF:$<TARGET_EXISTS:zstd::libzstd_static>,zstd::libzstd_static,zstd::libzstd>>>>"
+)
 list(APPEND
      ICEBERG_SHARED_INSTALL_INTERFACE_LIBS
      "$<IF:$<BOOL:${NANOARROW_VENDORED}>,iceberg::nanoarrow_static,$<IF:$<TARGET_EXISTS:nanoarrow::nanoarrow_shared>,nanoarrow::nanoarrow_shared,nanoarrow::nanoarrow_static>>"
      "$<IF:$<BOOL:${NLOHMANN_JSON_VENDORED}>,iceberg::nlohmann_json,$<IF:$<TARGET_EXISTS:nlohmann_json::nlohmann_json>,nlohmann_json::nlohmann_json,nlohmann_json::nlohmann_json>>"
      "$<IF:$<BOOL:${UTF8PROC_VENDORED}>,iceberg::utf8proc,utf8proc::utf8proc>"
-     "$<IF:$<BOOL:${CROARING_VENDORED}>,iceberg::roaring,roaring::roaring>")
+     "$<IF:$<BOOL:${CROARING_VENDORED}>,iceberg::roaring,roaring::roaring>"
+     "$<IF:$<BOOL:${ZSTD_VENDORED}>,iceberg::libzstd_static,$<IF:$<TARGET_EXISTS:${ICEBERG_ZSTD_TARGET}>,${ICEBERG_ZSTD_TARGET},$<IF:$<TARGET_EXISTS:zstd::libzstd_shared>,zstd::libzstd_shared,$<IF:$<TARGET_EXISTS:zstd::libzstd_static>,zstd::libzstd_static,zstd::libzstd>>>>"
+)
 
 if(ICEBERG_SPDLOG)
   set(ICEBERG_HAS_SPDLOG ON)

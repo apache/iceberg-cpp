@@ -161,6 +161,7 @@ If you experience network issues when downloading dependencies, you can override
 | `ICEBERG_CROARING_URL` | CRoaring tarball |
 | `ICEBERG_UTF8PROC_URL` | utf8proc tarball |
 | `ICEBERG_NLOHMANN_JSON_URL` | nlohmann-json tarball |
+| `ICEBERG_ZSTD_URL` | zstd tarball |
 | `ICEBERG_CPR_URL` | cpr tarball |
 
 Example:

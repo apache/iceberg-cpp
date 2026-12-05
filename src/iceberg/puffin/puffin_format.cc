@@ -23,6 +23,8 @@
 #include <utility>
 #include <vector>
 
+#include "iceberg/util/zstd_internal.h"
+
 namespace iceberg::puffin {
 
 namespace {
@@ -57,7 +59,7 @@ Result<std::vector<std::byte>> Compress(PuffinCompressionCodec codec,
     case PuffinCompressionCodec::kLz4:
       return NotSupported("LZ4 compression is not yet supported");
     case PuffinCompressionCodec::kZstd:
-      return NotSupported("Zstd compression is not yet supported");
+      return ZstdCompress(input);
   }
   std::unreachable();
 }
@@ -70,7 +72,8 @@ Result<std::vector<std::byte>> Decompress(PuffinCompressionCodec codec,
     case PuffinCompressionCodec::kLz4:
       return NotSupported("LZ4 decompression is not yet supported");
     case PuffinCompressionCodec::kZstd:
-      return NotSupported("Zstd decompression is not yet supported");
+      // The Puffin spec requires a single Zstandard frame with the content size present.
+      return ZstdDecompress(input);
   }
   std::unreachable();
 }
