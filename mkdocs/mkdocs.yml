@@ -54,7 +54,9 @@ nav:
   - Getting Started: getting-started.md
   - Library Design: library.md
   - FileIO: file-io.md
-  - Contributing: contributing.md
+  - Contributing:
+    - Contributor Guide: contributing.md
+    - AI Policy: ai-policy.md
   - Releases:
     - Release History: releases.md
     - Release Process: release-process.md
