@@ -99,6 +99,10 @@ class ICEBERG_EXPORT InputFile {
   virtual std::string_view location() const = 0;
 
   /// \brief Return the total file size in bytes.
+  ///
+  /// If the size was not given when the file was created, it is looked up and fails
+  /// with ErrorKind::kNotFound if the file does not exist. Callers rely on this to
+  /// tell a missing file from other failures, such as a storage outage.
   virtual Result<int64_t> Size() const = 0;
 
   /// \brief Open a new independent input stream.

@@ -19,12 +19,16 @@
 
 #include "iceberg/update/expire_snapshots.h"
 
+#include <format>
 #include <functional>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -32,6 +36,7 @@
 #include "iceberg/avro/avro_register.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/manifest/manifest_writer.h"
+#include "iceberg/partition_field.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/schema.h"
 #include "iceberg/snapshot.h"
@@ -43,12 +48,83 @@
 #include "iceberg/test/mock_catalog.h"
 #include "iceberg/test/update_test_base.h"
 #include "iceberg/transaction.h"
+#include "iceberg/transform.h"
+#include "iceberg/type.h"
 #include "iceberg/update/fast_append.h"
 #include "iceberg/update/set_snapshot.h"
+#include "iceberg/update/update_partition_spec.h"
 
 namespace iceberg {
 
 class ExpireSnapshotsTest : public UpdateTestBase {};
+
+/// Reports the given files as kNotFound, as some FileIO implementations do, and
+/// fails to read the unreadable files with kIOError, as a storage outage would.
+class NotFoundFileIO final : public FileIO {
+ public:
+  NotFoundFileIO(std::shared_ptr<FileIO> io, std::unordered_set<std::string> missing,
+                 std::unordered_set<std::string> unreadable = {})
+      : io_(std::move(io)),
+        missing_(std::move(missing)),
+        unreadable_(std::move(unreadable)) {}
+
+  Result<std::unique_ptr<InputFile>> NewInputFile(std::string location) override {
+    if (missing_.contains(location)) {
+      return NotFound("File does not exist: {}", location);
+    }
+    return Wrap(io_->NewInputFile(std::move(location)));
+  }
+  Result<std::unique_ptr<InputFile>> NewInputFile(std::string location,
+                                                  size_t length) override {
+    if (missing_.contains(location)) {
+      return NotFound("File does not exist: {}", location);
+    }
+    return Wrap(io_->NewInputFile(std::move(location), length));
+  }
+  Result<std::unique_ptr<OutputFile>> NewOutputFile(std::string location) override {
+    return io_->NewOutputFile(std::move(location));
+  }
+  Result<std::string> ReadFile(const std::string& location,
+                               std::optional<size_t> length) override {
+    return io_->ReadFile(location, length);
+  }
+  Status WriteFile(const std::string& location, std::string_view content) override {
+    return io_->WriteFile(location, content);
+  }
+  Status DeleteFile(const std::string& location) override {
+    return io_->DeleteFile(location);
+  }
+
+ private:
+  class UnreadableFile final : public InputFile {
+   public:
+    explicit UnreadableFile(std::unique_ptr<InputFile> file) : file_(std::move(file)) {}
+    std::string_view location() const override { return file_->location(); }
+    // Checking the size fails too, as in a storage outage, which does not show that
+    // the file is missing.
+    Result<int64_t> Size() const override {
+      return IOError("Injected size failure: {}", file_->location());
+    }
+    Result<std::unique_ptr<SeekableInputStream>> Open() override {
+      return IOError("Injected read failure: {}", file_->location());
+    }
+
+   private:
+    std::unique_ptr<InputFile> file_;
+  };
+
+  Result<std::unique_ptr<InputFile>> Wrap(Result<std::unique_ptr<InputFile>> file) {
+    if (!file.has_value() ||
+        !unreadable_.contains(std::string(file.value()->location()))) {
+      return file;
+    }
+    return std::make_unique<UnreadableFile>(std::move(file).value());
+  }
+
+  std::shared_ptr<FileIO> io_;
+  std::unordered_set<std::string> missing_;
+  std::unordered_set<std::string> unreadable_;
+};
 
 class ExpireSnapshotsCleanupTest : public UpdateTestBase {
  protected:
@@ -443,7 +519,14 @@ TEST_F(ExpireSnapshotsTest, CommitWithCleanupNone) {
   EXPECT_EQ(metadata->snapshots.at(0)->snapshot_id, 3055729675574597004);
 }
 
-TEST_F(ExpireSnapshotsCleanupTest, IgnoresExpiredDeleteManifestReadFailures) {
+class IgnoresExpiredManifestReadFailuresTest
+    : public ExpireSnapshotsCleanupTest,
+      public ::testing::WithParamInterface<bool> {};
+
+// A missing expired manifest is skipped whether FileIO reports it as kIOError or
+// kNotFound.
+TEST_P(IgnoresExpiredManifestReadFailuresTest, IgnoresExpiredDeleteManifestReadFailures) {
+  const bool not_found = GetParam();
   const auto expired_data_file_path = table_location_ + "/data/expired-data.parquet";
   const auto expired_delete_file_path = table_location_ + "/data/expired-delete.parquet";
   const auto expired_data_manifest_path = table_location_ + "/metadata/expired-data.avro";
@@ -471,6 +554,15 @@ TEST_F(ExpireSnapshotsCleanupTest, IgnoresExpiredDeleteManifestReadFailures) {
   WriteManifestList(current_manifest_list_path, kCurrentSnapshotId, kExpiredSnapshotId,
                     kCurrentSequenceNumber, {});
   RewriteTableWithManifestLists(expired_manifest_list_path, current_manifest_list_path);
+  if (not_found) {
+    auto io = std::make_shared<NotFoundFileIO>(
+        file_io_, std::unordered_set<std::string>{missing_delete_manifest_path});
+    ICEBERG_UNWRAP_OR_FAIL(catalog_,
+                           InMemoryCatalog::Make("not_found", io, "/warehouse/", {}));
+    ICEBERG_UNWRAP_OR_FAIL(
+        table_, catalog_->RegisterTable(table_ident_,
+                                        std::string(table_->metadata_file_location())));
+  }
 
   std::vector<std::string> deleted_files;
   ICEBERG_UNWRAP_OR_FAIL(auto update, table_->NewExpireSnapshots());
@@ -484,6 +576,261 @@ TEST_F(ExpireSnapshotsCleanupTest, IgnoresExpiredDeleteManifestReadFailures) {
                                                            expired_data_manifest_path,
                                                            missing_delete_manifest_path,
                                                            expired_manifest_list_path));
+}
+
+INSTANTIATE_TEST_SUITE_P(MissingFileErrors, IgnoresExpiredManifestReadFailuresTest,
+                         ::testing::Bool());
+
+TEST_F(ExpireSnapshotsCleanupTest, PlanningFailuresPreserveExpiredFiles) {
+  // An expired manifest that fails to decode, has an unknown partition spec or
+  // exists but cannot be read, or a retained manifest that cannot be read, leaves
+  // the files to delete unknown, so cleanup deletes nothing.
+  for (std::string_view failure : {"corrupt", "no-spec", "unreadable", "missing"}) {
+    const auto prefix = std::format("{}/{}-", table_location_, failure);
+    const auto expired_manifest_path = prefix + "expired.avro";
+    const auto expired_manifest_list_path = prefix + "expired-list.avro";
+    const auto current_manifest_list_path = prefix + "current-list.avro";
+    auto expired_manifest = WriteDataManifest(
+        expired_manifest_path, kExpiredSnapshotId,
+        {MakeEntry(ManifestStatus::kAdded, kExpiredSnapshotId, kExpiredSequenceNumber,
+                   MakeDataFile(prefix + "expired.parquet"))});
+    auto retained_manifest = WriteDataManifest(
+        prefix + "retained.avro", kCurrentSnapshotId,
+        {MakeEntry(ManifestStatus::kAdded, kCurrentSnapshotId, kCurrentSequenceNumber,
+                   MakeDataFile(prefix + "retained.parquet"))});
+    if (failure == "corrupt") {
+      ASSERT_THAT(file_io_->WriteFile(expired_manifest_path, "Obj\x01 not avro"), IsOk());
+    } else if (failure == "no-spec") {
+      expired_manifest.partition_spec_id = 99;
+    } else if (failure == "missing") {
+      retained_manifest.manifest_path = prefix + "absent.avro";
+    }
+    WriteManifestList(expired_manifest_list_path, kExpiredSnapshotId,
+                      /*parent_snapshot_id=*/0, kExpiredSequenceNumber,
+                      {expired_manifest});
+    WriteManifestList(current_manifest_list_path, kCurrentSnapshotId, kExpiredSnapshotId,
+                      kCurrentSequenceNumber, {retained_manifest});
+    RewriteTableWithManifestLists(expired_manifest_list_path, current_manifest_list_path);
+    if (failure == "unreadable") {
+      auto io = std::make_shared<NotFoundFileIO>(
+          file_io_, std::unordered_set<std::string>{},
+          std::unordered_set<std::string>{expired_manifest_path});
+      ICEBERG_UNWRAP_OR_FAIL(catalog_,
+                             InMemoryCatalog::Make("unreadable", io, "/warehouse/", {}));
+      ICEBERG_UNWRAP_OR_FAIL(
+          table_, catalog_->RegisterTable(table_ident_,
+                                          std::string(table_->metadata_file_location())));
+    }
+
+    std::vector<std::string> deleted_files;
+    ICEBERG_UNWRAP_OR_FAIL(auto update, table_->NewExpireSnapshots());
+    update->ExpireSnapshotId(kExpiredSnapshotId);
+    update->DeleteWith(
+        [&deleted_files](const std::string& path) { deleted_files.push_back(path); });
+    EXPECT_THAT(update->Commit(), IsOk());
+    EXPECT_THAT(deleted_files, testing::IsEmpty()) << failure;
+    RegisterTableFromResource(MetadataResource());
+  }
+
+  // The same holds for incremental cleanup when reading a manifest to scan throws
+  // on a planning thread or returns an error, when a retained manifest list or a
+  // retained manifest to scan is missing, or when an expired manifest list exists
+  // but cannot be read.
+  for (std::string_view failure :
+       {"corrupt", "no-spec", "missing-list", "missing-scan", "unreadable-list"}) {
+    const auto prefix = std::format("{}/{}-", table_location_, failure);
+    const auto scan_manifest_path = prefix + "scan.avro";
+    const auto expired_manifest_list_path = prefix + "scan-ml-1.avro";
+    const auto current_manifest_list_path = prefix + "scan-ml-2.avro";
+    auto scan_manifest = AssignManifestSequenceNumber(
+        WriteDataManifest(
+            scan_manifest_path, kExpiredSnapshotId,
+            {MakeEntry(ManifestStatus::kDeleted, kExpiredSnapshotId,
+                       kExpiredSequenceNumber, MakeDataFile(prefix + "scan.parquet"))}),
+        kExpiredSequenceNumber);
+    if (failure == "corrupt") {
+      ASSERT_THAT(file_io_->WriteFile(scan_manifest_path, "Obj\x01 not avro"), IsOk());
+    } else if (failure == "no-spec") {
+      scan_manifest.partition_spec_id = 99;
+    } else if (failure == "missing-scan") {
+      scan_manifest.manifest_path = prefix + "absent-scan.avro";
+    }
+    WriteManifestList(expired_manifest_list_path, kExpiredSnapshotId,
+                      /*parent_snapshot_id=*/0, kExpiredSequenceNumber, {scan_manifest});
+    WriteManifestList(current_manifest_list_path, kCurrentSnapshotId, kExpiredSnapshotId,
+                      kCurrentSequenceNumber, {scan_manifest});
+    RewriteTableWithManifestLists(
+        expired_manifest_list_path,
+        failure == "missing-list" ? prefix + "absent.avro" : current_manifest_list_path);
+    if (failure == "unreadable-list") {
+      auto io = std::make_shared<NotFoundFileIO>(
+          file_io_, std::unordered_set<std::string>{},
+          std::unordered_set<std::string>{expired_manifest_list_path});
+      ICEBERG_UNWRAP_OR_FAIL(catalog_,
+                             InMemoryCatalog::Make("unreadable", io, "/warehouse/", {}));
+      ICEBERG_UNWRAP_OR_FAIL(
+          table_, catalog_->RegisterTable(table_ident_,
+                                          std::string(table_->metadata_file_location())));
+    }
+
+    std::vector<std::string> deleted_files;
+    test::ThreadExecutor plan_executor;
+    ICEBERG_UNWRAP_OR_FAIL(auto update, table_->NewExpireSnapshots());
+    update->PlanWith(plan_executor);
+    update->DeleteWith(
+        [&deleted_files](const std::string& path) { deleted_files.push_back(path); });
+    EXPECT_THAT(update->Commit(), IsOk());
+    EXPECT_FALSE(ReloadMetadata()->SnapshotById(kExpiredSnapshotId).has_value());
+    EXPECT_THAT(deleted_files, testing::IsEmpty()) << failure;
+    RegisterTableFromResource(MetadataResource());
+  }
+}
+
+TEST_F(ExpireSnapshotsCleanupTest, IncrementalCleanupKeepsLiveFiles) {
+  // Incremental cleanup reads only the file paths of manifests to scan, so partition
+  // values that the reader cannot decode, such as fixed values, do not stop it. A
+  // path that was deleted by an expired snapshot but is live again in a retained one
+  // is kept.
+  auto metadata = ReloadMetadata();
+  ICEBERG_UNWRAP_OR_FAIL(auto current_schema, metadata->Schema());
+  auto fields = current_schema->fields() | std::ranges::to<std::vector<SchemaField>>();
+  fields.push_back(SchemaField::MakeOptional(4, "f", fixed(4)));
+  auto schema = std::make_shared<Schema>(std::move(fields), /*schema_id=*/2);
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto spec,
+      PartitionSpec::Make(*schema, /*spec_id=*/1,
+                          {PartitionField(4, 1001, "f", Transform::Identity())},
+                          /*allow_missing_fields=*/false));
+  metadata->schemas.push_back(schema);
+  metadata->current_schema_id = schema->schema_id();
+  metadata->last_column_id = 4;
+  metadata->partition_specs.push_back(std::move(spec));
+  metadata->default_spec_id = 1;
+  metadata->last_partition_id = 1001;
+  RewriteTable(metadata);
+
+  const auto gone_path = table_location_ + "/data/gone.parquet";
+  const auto readded_path = table_location_ + "/data/readded.parquet";
+  const auto expired_list = table_location_ + "/metadata/live-ml-1.avro";
+  const auto current_list = table_location_ + "/metadata/live-ml-2.avro";
+  auto make_file = [&](const std::string& path) {
+    auto file = MakeDataFile(path);
+    file->partition = PartitionValues({Literal::Fixed({1, 2, 3, 4})});
+    return file;
+  };
+  auto deleted_manifest = AssignManifestSequenceNumber(
+      WriteDataManifest(table_location_ + "/metadata/deleted.avro", kExpiredSnapshotId,
+                        {MakeEntry(ManifestStatus::kDeleted, kExpiredSnapshotId,
+                                   kExpiredSequenceNumber, make_file(gone_path)),
+                         MakeEntry(ManifestStatus::kDeleted, kExpiredSnapshotId,
+                                   kExpiredSequenceNumber, make_file(readded_path))}),
+      kExpiredSequenceNumber);
+  auto readded_manifest = AssignManifestSequenceNumber(
+      WriteDataManifest(table_location_ + "/metadata/readded.avro", kCurrentSnapshotId,
+                        {MakeEntry(ManifestStatus::kAdded, kCurrentSnapshotId,
+                                   kCurrentSequenceNumber, make_file(readded_path))}),
+      kCurrentSequenceNumber);
+  WriteManifestList(expired_list, kExpiredSnapshotId, 0, kExpiredSequenceNumber,
+                    {deleted_manifest});
+  // A retained manifest without added or existing entries is not read, even if it
+  // could not be.
+  ManifestFile no_live = deleted_manifest;
+  no_live.manifest_path = table_location_ + "/metadata/no-live.avro";
+  no_live.added_snapshot_id = kCurrentSnapshotId;
+  no_live.added_files_count = 0;
+  no_live.existing_files_count = 0;
+  WriteManifestList(current_list, kCurrentSnapshotId, kExpiredSnapshotId,
+                    kCurrentSequenceNumber,
+                    {deleted_manifest, readded_manifest, no_live});
+  RewriteTableWithManifestLists(expired_list, current_list);
+
+  std::vector<std::string> deleted_files;
+  ICEBERG_UNWRAP_OR_FAIL(auto update, table_->NewExpireSnapshots());
+  update->DeleteWith(
+      [&deleted_files](const std::string& path) { deleted_files.push_back(path); });
+  EXPECT_THAT(update->Commit(), IsOk());
+  EXPECT_THAT(deleted_files, testing::UnorderedElementsAre(gone_path, expired_list));
+}
+
+TEST_F(ExpireSnapshotsCleanupTest, IncrementalCleanupStopsWhenAllCandidatesLive) {
+  // Once every candidate is live in a retained manifest, a retained manifest that
+  // cannot be read does not matter, whichever is read first, and the expired
+  // manifest list is deleted.
+  const auto readded_path = table_location_ + "/data/readded.parquet";
+  const auto expired_list = table_location_ + "/metadata/stop-ml-1.avro";
+  const auto current_list = table_location_ + "/metadata/stop-ml-2.avro";
+  auto deleted_manifest = AssignManifestSequenceNumber(
+      WriteDataManifest(table_location_ + "/metadata/stop-deleted.avro",
+                        kExpiredSnapshotId,
+                        {MakeEntry(ManifestStatus::kDeleted, kExpiredSnapshotId,
+                                   kExpiredSequenceNumber, MakeDataFile(readded_path))}),
+      kExpiredSequenceNumber);
+  auto readded_manifest = AssignManifestSequenceNumber(
+      WriteDataManifest(table_location_ + "/metadata/stop-readded.avro",
+                        kCurrentSnapshotId,
+                        {MakeEntry(ManifestStatus::kAdded, kCurrentSnapshotId,
+                                   kCurrentSequenceNumber, MakeDataFile(readded_path))}),
+      kCurrentSequenceNumber);
+  // Without an executor, manifests are read in path order, so these are first: one
+  // that is missing, and one that fails to decode.
+  ManifestFile absent = readded_manifest;
+  absent.manifest_path = table_location_ + "/metadata/stop-a-absent.avro";
+  ManifestFile corrupt = readded_manifest;
+  corrupt.manifest_path = table_location_ + "/metadata/stop-b-corrupt.avro";
+  ASSERT_THAT(file_io_->WriteFile(corrupt.manifest_path, "Obj\x01 not avro"), IsOk());
+  WriteManifestList(expired_list, kExpiredSnapshotId, 0, kExpiredSequenceNumber,
+                    {deleted_manifest});
+  WriteManifestList(current_list, kCurrentSnapshotId, kExpiredSnapshotId,
+                    kCurrentSequenceNumber,
+                    {deleted_manifest, readded_manifest, absent, corrupt});
+  RewriteTableWithManifestLists(expired_list, current_list);
+
+  std::vector<std::string> deleted_files;
+  ICEBERG_UNWRAP_OR_FAIL(auto update, table_->NewExpireSnapshots());
+  update->DeleteWith(
+      [&deleted_files](const std::string& path) { deleted_files.push_back(path); });
+  EXPECT_THAT(update->Commit(), IsOk());
+  EXPECT_THAT(deleted_files, testing::UnorderedElementsAre(expired_list));
+}
+
+TEST_F(ExpireSnapshotsCleanupTest, RetainedManifestsUseCommittedSpecs) {
+  // A transaction adds a partition spec after expiring, and a retained manifest
+  // uses it. Reading the retained manifest needs the committed metadata.
+  const auto expired_data_path = table_location_ + "/data/expired.parquet";
+  const auto expired_manifest_path = table_location_ + "/metadata/expired.avro";
+  const auto expired_list = table_location_ + "/metadata/expired-list.avro";
+  const auto current_list = table_location_ + "/metadata/current-list.avro";
+  auto expired_manifest = WriteDataManifest(
+      expired_manifest_path, kExpiredSnapshotId,
+      {MakeEntry(ManifestStatus::kAdded, kExpiredSnapshotId, kExpiredSequenceNumber,
+                 MakeDataFile(expired_data_path))});
+  WriteManifestList(expired_list, kExpiredSnapshotId, 0, kExpiredSequenceNumber,
+                    {expired_manifest});
+  WriteManifestList(current_list, kCurrentSnapshotId, kExpiredSnapshotId,
+                    kCurrentSequenceNumber, {});
+  RewriteTableWithManifestLists(expired_list, current_list);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto txn, table_->NewTransaction());
+  ICEBERG_UNWRAP_OR_FAIL(auto expire, txn->NewExpireSnapshots());
+  expire->ExpireSnapshotId(kExpiredSnapshotId);
+  std::vector<std::string> deleted_files;
+  expire->DeleteWith(
+      [&deleted_files](const std::string& path) { deleted_files.push_back(path); });
+  ASSERT_THAT(expire->Commit(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto update_spec, txn->NewUpdatePartitionSpec());
+  update_spec->AddField("y");
+  ASSERT_THAT(update_spec->Commit(), IsOk());
+  auto new_spec_file = MakeDataFile(table_location_ + "/data/new-spec.parquet");
+  new_spec_file->partition = PartitionValues({Literal::Long(1), Literal::Long(2)});
+  new_spec_file->partition_spec_id = 1;
+  ICEBERG_UNWRAP_OR_FAIL(auto append, txn->NewFastAppend());
+  append->AppendFile(new_spec_file);
+  ASSERT_THAT(append->Commit(), IsOk());
+  ASSERT_THAT(txn->Commit(), IsOk());
+  ASSERT_EQ(ReloadMetadata()->default_spec_id, 1);
+
+  EXPECT_THAT(deleted_files, testing::UnorderedElementsAre(
+                                 expired_data_path, expired_manifest_path, expired_list));
 }
 
 TEST_F(ExpireSnapshotsCleanupTest, DeletesExpiredFiles) {

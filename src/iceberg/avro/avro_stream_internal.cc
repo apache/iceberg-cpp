@@ -34,6 +34,9 @@ AvroInputStream::AvroInputStream(
 AvroInputStream::~AvroInputStream() = default;
 
 bool AvroInputStream::next(const uint8_t** data, size_t* len) {
+  if (read_error_->skip_reads) {
+    return false;
+  }
   // Return all unconsumed data in the buffer
   if (buffer_pos_ < available_bytes_) {
     *data = buffer_.data() + buffer_pos_;
@@ -45,10 +48,16 @@ bool AvroInputStream::next(const uint8_t** data, size_t* len) {
 
   // Read from the input stream when the buffer is empty
   auto result = input_stream_->Read(buffer_.size(), buffer_.data());
-  // TODO(xiao.dong) Avro interface requires to return false if an error has occurred or
-  // reach EOF, so error message can not be raised to the caller, add some log after we
-  // have a logging system
-  if (!result.ok() || result.ValueUnsafe() <= 0) {
+  // Avro requires returning false on both an error and the end of the stream, so the
+  // error is kept for the reader to report.
+  if (!result.ok()) {
+    if (read_error_->status.ok()) {
+      read_error_->status = result.status();
+      read_error_->position = byte_count_;
+    }
+    return false;
+  }
+  if (result.ValueUnsafe() <= 0) {
     return false;
   }
   available_bytes_ = result.ValueUnsafe();
@@ -80,12 +89,20 @@ void AvroInputStream::skip(size_t len) {
     return;
   }
 
-  seek(byte_count_ + len);
+  SeekTo(byte_count_ + len);
 }
 
 size_t AvroInputStream::byteCount() const { return byte_count_; }
 
 void AvroInputStream::seek(int64_t position) {
+  // Avro seeks to start reading elsewhere, for example to the start of a split after
+  // reading the first block, so a failure of the reads before it does not matter,
+  // and reads resume.
+  *read_error_ = {};
+  SeekTo(position);
+}
+
+void AvroInputStream::SeekTo(int64_t position) {
   auto status = input_stream_->Seek(position);
   ICEBERG_CHECK_OR_DIE(status.ok(), "Failed to seek to {}, got {}", position,
                        status.ToString());

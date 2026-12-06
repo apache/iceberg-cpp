@@ -684,7 +684,7 @@ TEST_F(CherryPickOperationTest, CherryPickReplayedAsFastForwardAfterRollback) {
   ExpectFastForward(before, staged_id);
   ICEBERG_UNWRAP_OR_FAIL(auto snapshot, table_->current_snapshot());
   EXPECT_THAT(file_io_->ReadFile(draft->manifest_list, std::nullopt),
-              IsError(ErrorKind::kIOError));
+              IsError(ErrorKind::kNotFound));
   EXPECT_THAT(file_io_->ReadFile(snapshot->manifest_list, std::nullopt), IsOk());
   ICEBERG_UNWRAP_OR_FAIL(auto live, LiveDataFilePaths());
   EXPECT_THAT(live,

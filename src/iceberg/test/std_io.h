@@ -232,6 +232,9 @@ class StdInputFile : public InputFile {
     }
     std::error_code ec;
     auto size = std::filesystem::file_size(location_, ec);
+    if (ec == std::errc::no_such_file_or_directory) {
+      return NotFound("File does not exist: {}", location_);
+    }
     if (ec) {
       return IOError("Failed to get file size for {}: {}", location_, ec.message());
     }

@@ -18,6 +18,7 @@
  */
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <limits>
 #include <mutex>
@@ -30,6 +31,7 @@
 #include <arrow/io/interfaces.h>
 #include <arrow/result.h>
 #include <arrow/status.h>
+#include <arrow/util/io_util.h>
 #include <arrow/util/uri.h>
 
 #include "iceberg/arrow/arrow_io_internal.h"
@@ -411,6 +413,25 @@ class ArrowPositionOutputStream : public PositionOutputStream {
   int64_t closed_position_ = 0;
 };
 
+/// \brief True if a status reports that a file does not exist.
+///
+/// Arrow file systems report a missing file as an IOError with ENOENT, or ENOTDIR if a
+/// parent of the path is a file. On Windows,
+/// Arrow also maps other errors to ENOENT, such as an unavailable drive or network
+/// share, so only the errors for a missing file or path count there.
+bool IsFileNotFound(const ::arrow::Status& status) {
+  const int errnum = ::arrow::internal::ErrnoFromStatus(status);
+  // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND and ERROR_DIRECTORY, which Arrow maps to
+  // ENOENT or ENOTDIR. 0 if there is no Windows error.
+  const int win_error = ::arrow::internal::WinErrorFromStatus(status);
+  if (win_error != 0) {
+    return win_error == 2 || win_error == 3 || win_error == 267;
+  }
+  // ENOTDIR reports that a parent of the path is not a directory, so the file
+  // cannot exist either.
+  return errnum == ENOENT || errnum == ENOTDIR;
+}
+
 class ArrowInputFile : public InputFile {
  public:
   ArrowInputFile(std::shared_ptr<::arrow::fs::FileSystem> fs, std::string location,
@@ -427,9 +448,18 @@ class ArrowInputFile : public InputFile {
       return *file_size_;
     }
     ::arrow::fs::FileInfo file_info(path_, ::arrow::fs::FileType::File);
-    ICEBERG_ARROW_ASSIGN_OR_RETURN(auto input, fs_->OpenInputFile(file_info));
-    ICEBERG_ARROW_ASSIGN_OR_RETURN(auto size, input->GetSize());
-    return size;
+    auto input = fs_->OpenInputFile(file_info);
+    // Callers need to tell a missing file apart from other failures.
+    if (!input.ok() && IsFileNotFound(input.status())) {
+      return NotFound("{}", input.status().ToString());
+    }
+    ICEBERG_ARROW_RETURN_NOT_OK(input.status());
+    auto size = input.ValueUnsafe()->GetSize();
+    if (!size.ok() && IsFileNotFound(size.status())) {
+      return NotFound("{}", size.status().ToString());
+    }
+    ICEBERG_ARROW_RETURN_NOT_OK(size.status());
+    return size.ValueUnsafe();
   }
 
   Result<std::unique_ptr<SeekableInputStream>> Open() override {
