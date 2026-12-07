@@ -371,30 +371,27 @@ TEST_F(LocalFileIOTest, DeleteFile) {
   EXPECT_THAT(del_res, HasErrorMessage("Cannot delete file"));
 }
 
-TEST(ArrowFileIOTest, AliasDeleteInvalidatesEveryCachedSpelling) {
+TEST(ArrowFileIOTest, BatchDeleteThroughAliasPreservesCachedReadsUntilClear) {
   const std::string canonical = "s3://manifest.avro";
   const std::string alias = "s3a://manifest.avro";
-  const std::string unrelated = "s3://other.avro";
-  for (bool warm_alias : {false, true}) {
-    SCOPED_TRACE(warm_alias);
-    std::shared_ptr<FileIO> storage = arrow::ArrowFileSystemFileIO::MakeMockFileIO();
-    auto cache = std::make_shared<internal::ContentCache>(
-        storage, internal::ContentCacheOptions{});
-    auto adapter = cache->Wrap();
-    ASSERT_THAT(storage->WriteFile(canonical, "old"), IsOk());
-    ASSERT_THAT(storage->WriteFile(unrelated, "keep"), IsOk());
-    ASSERT_THAT(adapter->ReadFile(unrelated, std::nullopt),
-                HasValue(::testing::Eq("keep")));
-    ASSERT_THAT(adapter->ReadFile(canonical, std::nullopt),
-                HasValue(::testing::Eq("old")));
-    if (warm_alias) {
-      ASSERT_THAT(adapter->ReadFile(alias, std::nullopt), HasValue(::testing::Eq("old")));
-    }
-    ASSERT_THAT(adapter->DeleteFiles({alias, unrelated}), IsOk());
-    EXPECT_FALSE(cache->Find(unrelated));
-    EXPECT_THAT(adapter->ReadFile(canonical, std::nullopt), IsError(ErrorKind::kIOError));
-    EXPECT_THAT(adapter->ReadFile(alias, std::nullopt), IsError(ErrorKind::kIOError));
-  }
+  const std::string other = "s3://other.avro";
+  std::shared_ptr<FileIO> storage = arrow::ArrowFileSystemFileIO::MakeMockFileIO();
+  auto cache =
+      std::make_shared<internal::ContentCache>(storage, internal::ContentCacheOptions{});
+  auto adapter = cache->Wrap();
+  ASSERT_THAT(storage->WriteFile(canonical, "old"), IsOk());
+  ASSERT_THAT(storage->WriteFile(other, "keep"), IsOk());
+  ASSERT_THAT(adapter->ReadFile(other, std::nullopt), HasValue(::testing::Eq("keep")));
+  ASSERT_THAT(adapter->ReadFile(canonical, std::nullopt), HasValue(::testing::Eq("old")));
+  ASSERT_THAT(adapter->ReadFile(alias, std::nullopt), HasValue(::testing::Eq("old")));
+  ASSERT_THAT(adapter->DeleteFiles({alias, other}), IsOk());
+  EXPECT_THAT(adapter->ReadFile(canonical, std::nullopt), HasValue(::testing::Eq("old")));
+  EXPECT_THAT(adapter->ReadFile(alias, std::nullopt), HasValue(::testing::Eq("old")));
+  EXPECT_THAT(adapter->ReadFile(other, std::nullopt), HasValue(::testing::Eq("keep")));
+  cache->Clear();
+  EXPECT_THAT(adapter->ReadFile(canonical, std::nullopt), IsError(ErrorKind::kIOError));
+  EXPECT_THAT(adapter->ReadFile(alias, std::nullopt), IsError(ErrorKind::kIOError));
+  EXPECT_THAT(adapter->ReadFile(other, std::nullopt), IsError(ErrorKind::kIOError));
 }
 
 TEST_F(LocalFileIOTest, HintedStreamEndsAtReportedSizeAcrossCacheLimits) {
@@ -443,7 +440,7 @@ TEST_F(LocalFileIOTest, HintedPrefixCanReopenAfterAnUnrelatedWrite) {
   }
 }
 
-TEST_F(LocalFileIOTest, DeletingThroughAliasInvalidatesSiblingCache) {
+TEST_F(LocalFileIOTest, DeletingThroughAliasPreservesSiblingCache) {
   auto cache =
       std::make_shared<internal::ContentCache>(file_io_, internal::ContentCacheOptions{});
   auto reader = cache->Wrap();
@@ -456,9 +453,10 @@ TEST_F(LocalFileIOTest, DeletingThroughAliasInvalidatesSiblingCache) {
   ASSERT_THAT(reader->ReadFile(temp_filepath_, std::nullopt),
               HasValue(::testing::Eq("manifest")));
   ASSERT_THAT(cleaner->DeleteFile(alias), IsOk());
-  EXPECT_FALSE(cache->Find(temp_filepath_));
-  EXPECT_THAT(reader->ReadFile(temp_filepath_, std::nullopt),
+  EXPECT_THAT(file_io_->ReadFile(temp_filepath_, std::nullopt),
               IsError(ErrorKind::kIOError));
+  EXPECT_THAT(reader->ReadFile(temp_filepath_, std::nullopt),
+              HasValue(::testing::Eq("manifest")));
 }
 
 TEST_F(LocalFileIOTest, DeleteFiles) {

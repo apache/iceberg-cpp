@@ -361,66 +361,63 @@ TEST(MetadataCacheTest, IgnoresInvalidTuningPropertiesWhenDisabled) {
   EXPECT_FALSE(options.has_value());
 }
 
-TEST(MetadataCacheTest, PartialBatchDeleteClearsCacheAndPreservesStorageError) {
+TEST(MetadataCacheTest, PartialBatchDeletePreservesCachedFilesAndStorageError) {
   auto storage = std::make_shared<MockFileIO>();
-  storage->AddFile("alias", "contents");
+  storage->AddFile("manifest", "contents");
   auto cache = MakeCache(storage);
   auto adapter = cache->Wrap();
-  ASSERT_THAT(adapter->ReadFile("alias", std::nullopt),
+  ASSERT_THAT(adapter->ReadFile("manifest", std::nullopt),
               HasValue(::testing::Eq("contents")));
 
   ASSERT_THAT(adapter->DeleteFiles({}), IsOk());
-  ASSERT_TRUE(cache->Find("alias"));
   ::testing::InSequence sequence;
-  EXPECT_CALL(*storage, DeleteFile("canonical")).WillOnce(::testing::Return(Status{}));
+  EXPECT_CALL(*storage, DeleteFile("manifest")).WillOnce([&] {
+    storage->RemoveFile("manifest");
+    return Status{};
+  });
   EXPECT_CALL(*storage, DeleteFile("missing")).WillOnce([] {
     return NotFound("missing");
   });
-  EXPECT_THAT(adapter->DeleteFiles({"canonical", "missing"}),
+  EXPECT_THAT(adapter->DeleteFiles({"manifest", "missing"}),
               IsError(ErrorKind::kNotFound));
-  EXPECT_FALSE(cache->Find("alias"));
-  ASSERT_THAT(adapter->ReadFile("alias", std::nullopt),
+  EXPECT_THAT(adapter->ReadFile("manifest", std::nullopt),
               HasValue(::testing::Eq("contents")));
-  EXPECT_TRUE(cache->Find("alias"));
 }
 
-TEST(MetadataCacheTest, ReadsOverlappingDeleteCannotRepopulateCache) {
+TEST(MetadataCacheTest, SiblingDeletePreservesHitsAndAllowsFills) {
   for (bool batch : {false, true}) {
     SCOPED_TRACE(batch);
     auto storage = std::make_shared<MockFileIO>();
-    storage->AddFile("manifest", "old");
+    storage->AddFile("deleted", "old");
+    storage->AddFile("warm", "warm");
+    storage->AddFile("cold", "cold");
     auto cleaner = MakeCache(storage)->Wrap();
     auto cache = MakeCache(storage);
     auto reader = cache->Wrap();
-    ASSERT_THAT(reader->ReadFile("manifest", std::nullopt),
+    ASSERT_THAT(reader->ReadFile("deleted", std::nullopt),
                 HasValue(::testing::Eq("old")));
-    ASSERT_TRUE(cache->Find("manifest"));
+    ASSERT_THAT(reader->ReadFile("warm", std::nullopt), HasValue(::testing::Eq("warm")));
+    ICEBERG_UNWRAP_OR_FAIL(auto cold, reader->NewInputFile("cold"));
 
-    std::unique_ptr<InputFile> handle_during_delete;
-    EXPECT_CALL(*storage, DeleteFile("manifest")).WillOnce([&]() -> Status {
-      EXPECT_FALSE(cache->Find("manifest"));
-      ICEBERG_ASSIGN_OR_RAISE(handle_during_delete, reader->NewInputFile("manifest"));
-      EXPECT_THAT(reader->ReadFile("manifest", std::nullopt),
+    EXPECT_CALL(*storage, DeleteFile("deleted")).WillOnce([&]() -> Status {
+      storage->RemoveFile("deleted");
+      EXPECT_TRUE(cache->Find("warm"));
+      EXPECT_THAT(reader->ReadFile("deleted", std::nullopt),
                   HasValue(::testing::Eq("old")));
-      EXPECT_FALSE(cache->Find("manifest"));
-      storage->RemoveFile("manifest");
-      EXPECT_THAT(reader->ReadFile("manifest", std::nullopt),
-                  IsError(ErrorKind::kNotFound));
+      EXPECT_THAT(cold->Open(), IsOk());
+      EXPECT_TRUE(cache->Find("cold"));
       return {};
     });
     ASSERT_THAT(
-        batch ? cleaner->DeleteFiles({"manifest"}) : cleaner->DeleteFile("manifest"),
+        batch ? cleaner->DeleteFiles({"deleted"}) : cleaner->DeleteFile("deleted"),
         IsOk());
-
-    ASSERT_NE(handle_during_delete, nullptr);
-    ASSERT_THAT(handle_during_delete->Open(), IsOk());
-    EXPECT_FALSE(cache->Find("manifest"));
-    EXPECT_THAT(reader->ReadFile("manifest", std::nullopt),
-                IsError(ErrorKind::kNotFound));
+    EXPECT_TRUE(cache->Find("cold"));
+    EXPECT_THAT(reader->ReadFile("deleted", std::nullopt),
+                HasValue(::testing::Eq("old")));
   }
 }
 
-TEST(MetadataCacheTest, InFlightReadAheadCannotCacheBytesAfterSiblingDelete) {
+TEST(MetadataCacheTest, ClearBlocksAnInFlightFillButItsHandleCanUseARefilledEntry) {
   class Storage : public MockFileIO {
    public:
     MOCK_METHOD((Result<std::unique_ptr<InputFile>>), NewInputFile, (std::string),
@@ -436,16 +433,11 @@ TEST(MetadataCacheTest, InFlightReadAheadCannotCacheBytesAfterSiblingDelete) {
   storage->AddFile("manifest", "old");
   auto cache = MakeCache(storage);
   auto reader = cache->Wrap();
-  auto cleaner = MakeCache(storage)->Wrap();
   ICEBERG_UNWRAP_OR_FAIL(auto old, storage->MockFileIO::NewInputFile("manifest"));
-  EXPECT_CALL(*storage, DeleteFile("manifest")).WillOnce([&] {
-    storage->RemoveFile("manifest");
-    return Status{};
-  });
   auto delayed = std::make_unique<DelayedInput>();
   EXPECT_CALL(*delayed, Open())
       .WillOnce([&]() -> Result<std::unique_ptr<SeekableInputStream>> {
-        ICEBERG_RETURN_UNEXPECTED(cleaner->DeleteFile("manifest"));
+        cache->Clear();
         return old->Open();
       });
   EXPECT_CALL(*storage, NewInputFile("manifest"))
@@ -454,9 +446,16 @@ TEST(MetadataCacheTest, InFlightReadAheadCannotCacheBytesAfterSiblingDelete) {
         return storage->MockFileIO::NewInputFile(std::move(path));
       });
 
-  ASSERT_THAT(reader->ReadFile("manifest", std::nullopt), HasValue(::testing::Eq("old")));
+  ICEBERG_UNWRAP_OR_FAIL(auto handle, reader->NewInputFile("manifest"));
+  ASSERT_THAT(handle->Open(), IsOk());
   EXPECT_FALSE(cache->Find("manifest"));
-  EXPECT_THAT(reader->ReadFile("manifest", std::nullopt), IsError(ErrorKind::kNotFound));
+  ASSERT_THAT(reader->ReadFile("manifest", std::nullopt), HasValue(::testing::Eq("old")));
+  ASSERT_TRUE(cache->Find("manifest"));
+  // The original storage handle was configured for a single Open().
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, handle->Open());
+  std::string bytes(3, ' ');
+  ASSERT_THAT(stream->ReadFully(0, std::as_writable_bytes(std::span(bytes))), IsOk());
+  EXPECT_EQ(bytes, "old");
 }
 
 TEST(MetadataCacheTest, OpeningAfterClearDoesNotProbeTheStream) {
@@ -496,21 +495,41 @@ TEST(MetadataCacheTest, OpeningAfterClearDoesNotProbeTheStream) {
   EXPECT_FALSE(cache->Find("manifest"));
 }
 
+class CountingFileIO : public MockFileIO {
+ public:
+  using MockFileIO::NewInputFile;
+  Result<std::unique_ptr<InputFile>> NewInputFile(std::string location) override {
+    ++unhinted_calls;
+    return MockFileIO::NewInputFile(std::move(location));
+  }
+  int unhinted_calls = 0;
+};
+
 TEST(MetadataCacheTest, OpenRespectsHandleSizeWhenALongerEntryIsAlreadyCached) {
-  auto storage = std::make_shared<MockFileIO>();
+  auto storage = std::make_shared<CountingFileIO>();
   storage->AddFile("manifest.avro", "manifest");
-  auto cache = MakeCache(storage);
+  auto cache = MakeCache(storage, ContentCacheOptions{.max_total_bytes = 8});
   auto adapter = cache->Wrap();
   ICEBERG_UNWRAP_OR_FAIL(auto short_file, adapter->NewInputFile("manifest.avro", 4));
   ASSERT_THAT(short_file->Size(), HasValue(::testing::Eq(4)));
   ASSERT_THAT(adapter->ReadFile("manifest.avro", std::nullopt),
               HasValue(::testing::Eq("manifest")));
 
+  const int lookups = storage->unhinted_calls;
   ICEBERG_UNWRAP_OR_FAIL(auto stream, short_file->Open());
+  EXPECT_EQ(storage->unhinted_calls, lookups);
   std::array<std::byte, 8> bytes;
   EXPECT_THAT(stream->Read(bytes), HasValue(::testing::Eq(4)));
+  EXPECT_THAT(stream->Read(bytes), HasValue(::testing::Eq(0)));
   EXPECT_THAT(adapter->ReadFile("manifest.avro", std::nullopt),
               HasValue(::testing::Eq("manifest")));
+  storage->AddFile("other", "x");
+  ASSERT_THAT(adapter->ReadFile("other", std::nullopt), HasValue(::testing::Eq("x")));
+  ASSERT_FALSE(cache->Find("manifest.avro"));
+  const int lookups_after_eviction = storage->unhinted_calls;
+  ASSERT_THAT(short_file->Open(), IsOk());
+  EXPECT_EQ(storage->unhinted_calls, lookups_after_eviction);
+  EXPECT_FALSE(cache->Find("manifest.avro"));
 }
 
 class IgnoredHintFileIO : public MockFileIO {
@@ -542,16 +561,6 @@ TEST(MetadataCacheTest, HintedInputUsesSizeReportedByStorage) {
   }
   EXPECT_EQ(storage->hinted_calls, 2);
 }
-
-class CountingFileIO : public MockFileIO {
- public:
-  using MockFileIO::NewInputFile;
-  Result<std::unique_ptr<InputFile>> NewInputFile(std::string location) override {
-    ++unhinted_calls;
-    return MockFileIO::NewInputFile(std::move(location));
-  }
-  int unhinted_calls = 0;
-};
 
 TEST(MetadataCacheTest, ShortHintOnFirstOpenDoesNotPublishAPrefix) {
   for (size_t limit : {2, 8}) {
@@ -667,7 +676,7 @@ TEST(MetadataCacheTest, ExplicitClearOnlyAffectsTheTableAndItsOuterAdapters) {
   EXPECT_TRUE(sibling->Find("manifest"));
 }
 
-TEST(MetadataCacheTest, ConcurrentInsertionsShareTheWinnerForTheSameSizeAndGeneration) {
+TEST(MetadataCacheTest, ConcurrentInsertionsReuseTheCachedWinner) {
   auto cache = MakeCache();
   auto insert = [&](size_t size, uint64_t generation) {
     return cache->Insert("manifest", std::make_shared<const std::vector<std::byte>>(size),
@@ -683,11 +692,11 @@ TEST(MetadataCacheTest, ConcurrentInsertionsShareTheWinnerForTheSameSizeAndGener
   auto second = insert(8, 0);
   loader.join();
   ASSERT_EQ(first, second);
-  EXPECT_NE(insert(4, 0), first);
+  EXPECT_EQ(insert(4, 0), first);
   EXPECT_EQ(cache->Find("manifest"), first);
   cache->Clear();
   auto replacement = insert(8, 1);
-  EXPECT_NE(insert(8, 0), replacement);
+  EXPECT_EQ(insert(8, 0), replacement);
   EXPECT_EQ(cache->Find("manifest"), replacement);
 }
 
@@ -697,8 +706,9 @@ TEST(MetadataCacheTest, SizeMismatchDoesNotPromoteAFileWithinItsTable) {
   auto bytes = std::make_shared<const std::vector<std::byte>>(2);
   cache->Insert("a", bytes, 0);
   cache->Insert("b", bytes, 0);
-  EXPECT_FALSE(cache->FindForHandle("a", 0, 1));
-  cache->Insert("a", std::make_shared<const std::vector<std::byte>>(1), 0);
+  auto lookup = cache->FindForHandle("a", 0, 1);
+  EXPECT_FALSE(lookup.content);
+  EXPECT_FALSE(lookup.can_load);
   cache->Insert("c", bytes, 0);
   EXPECT_FALSE(cache->Find("a"));
   EXPECT_EQ(cache->Find("b"), bytes);
@@ -846,28 +856,21 @@ TEST(MetadataCacheTest, ClearingCacheFreesItsGlobalSlot) {
   EXPECT_TRUE(third->Find("third"));
 }
 
-TEST(MetadataCacheTest, DeletingThroughSiblingReleasesBytesAndGlobalSlotImmediately) {
-  ScopedGlobalCacheLimit limit(2);
+TEST(MetadataCacheTest, DeletedManifestRemainsReadableUntilLruEviction) {
   auto storage = std::make_shared<MockFileIO>();
-  auto reader_cache = MakeCache(storage);
-  auto deleter = MakeCache(storage)->Wrap();
-  auto healthy = MakeCache();
-  auto newcomer = MakeCache();
-  auto bytes = std::make_shared<const std::vector<std::byte>>(1);
-  healthy->Insert("healthy", bytes, 0);
   storage->AddFile("manifest", "old");
-  ASSERT_THAT(reader_cache->Wrap()->ReadFile("manifest", std::nullopt), IsOk());
-  std::weak_ptr<const std::vector<std::byte>> retained = reader_cache->Find("manifest");
-  ASSERT_FALSE(retained.expired());
-
+  storage->AddFile("next", "new");
+  auto cache = MakeCache(storage, ContentCacheOptions{.max_total_bytes = 3});
+  auto reader = cache->Wrap();
+  ASSERT_THAT(reader->ReadFile("manifest", std::nullopt), HasValue(::testing::Eq("old")));
   EXPECT_CALL(*storage, DeleteFile("manifest")).WillOnce([&] {
-    EXPECT_TRUE(retained.expired());
-    newcomer->Insert("new", bytes, 0);
-    EXPECT_EQ(healthy->Find("healthy"), bytes);
     storage->RemoveFile("manifest");
     return Status{};
   });
-  EXPECT_THAT(deleter->DeleteFile("manifest"), IsOk());
+  ASSERT_THAT(reader->DeleteFile("manifest"), IsOk());
+  ASSERT_THAT(reader->ReadFile("manifest", std::nullopt), HasValue(::testing::Eq("old")));
+  ASSERT_THAT(reader->ReadFile("next", std::nullopt), HasValue(::testing::Eq("new")));
+  EXPECT_THAT(reader->ReadFile("manifest", std::nullopt), IsError(ErrorKind::kNotFound));
 }
 
 TEST(MetadataCacheTest, InvalidatedLoadCannotPopulateRecreatedCacheState) {

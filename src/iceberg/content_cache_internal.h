@@ -68,8 +68,8 @@ class ICEBERG_EXPORT ContentCache : public std::enable_shared_from_this<ContentC
  public:
   // A cache and all its adapters use this FileIO for their entire lifetime.
   // Read manifests only after publication. Each path is written once and never
-  // reused, even after deletion. Bind a fresh cache when the FileIO or its
-  // storage namespace changes.
+  // reused, even after deletion. Cached bytes remain readable until eviction or
+  // an explicit clear. Bind a fresh cache when the FileIO or its namespace changes.
   ContentCache(std::shared_ptr<FileIO> io, ContentCacheOptions options);
   ~ContentCache();
   // Return the previous process-wide capacity. The new capacity must be positive.
@@ -78,14 +78,18 @@ class ICEBERG_EXPORT ContentCache : public std::enable_shared_from_this<ContentC
   std::shared_ptr<FileIO> Wrap();
   Result<std::unique_ptr<InputFile>> NewInputFile(
       std::string location, std::optional<size_t> length = std::nullopt);
-  // A load that overlaps invalidation may serve its own reader but cannot repopulate
+  // A load that overlaps Clear() may serve its own reader but cannot repopulate
   // the cache. Capture the generation under the same lock as the lookup.
   MetadataContent Find(std::string_view location, uint64_t* generation = nullptr);
-  MetadataContent FindForHandle(std::string_view location, uint64_t generation,
-                                std::optional<int64_t> size = std::nullopt,
-                                bool* can_load = nullptr);
+  struct LookupResult {
+    MetadataContent content;
+    // Only a miss can start a whole-file load. A size mismatch must bypass the cache.
+    bool can_load;
+  };
+  LookupResult FindForHandle(std::string_view location, uint64_t generation,
+                             int64_t size);
   Result<int64_t> StorageSize(const std::string& location) const;
-  // A competing load of the same size in this generation shares the winner's bytes.
+  // Competing loads of a complete file share the winner's bytes.
   MetadataContent Insert(std::string_view location, MetadataContent content,
                          uint64_t generation);
   void Clear();
@@ -93,12 +97,12 @@ class ICEBERG_EXPORT ContentCache : public std::enable_shared_from_this<ContentC
  private:
   class ManifestFileIO;
 
-  uint64_t GenerationLocked() const;
   bool CanCache(uint64_t size) const;
   Result<std::unique_ptr<InputFile>> NewInputFileOnMiss(std::string location,
                                                         std::optional<size_t> length,
                                                         uint64_t generation);
-  MetadataContent FindLocked(std::string_view location, std::optional<int64_t> size);
+  LookupResult FindLocked(std::string_view location,
+                          std::optional<int64_t> size = std::nullopt);
   const std::shared_ptr<FileIO> io_;
   const ContentCacheOptions options_;
   const std::shared_ptr<ContentCacheRegistry> registry_;

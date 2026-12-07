@@ -57,23 +57,21 @@ struct ContentCacheRegistration {
   // The wrapped FileIO keeps the inner registration alive.
   const ContentCacheRegistration* const inner;
   // Protected by the shared storage mutex, including for inactive registrations.
-  uint64_t invalidations = 0;
+  uint64_t generation = 0;
   Entries::iterator position;
   std::shared_ptr<CachedFiles> files;
   // Accessed under the per-table mutex. A miss needs no registry lock.
   std::weak_ptr<CachedFiles> last_files;
 };
 
-// Adapters over one storage FileIO share delete invalidation state. Each table still owns
-// its own cached bytes. The registry mutex protects the list of bound caches.
+// A clear also reaches outer adapters layered on the cleared table.
+// The registry mutex protects the list of bound caches.
 struct ContentCacheStorage {
   explicit ContentCacheStorage(FileIO* file_io) : io(file_io) {}
 
   FileIO* const io;
   std::vector<ContentCacheRegistration*> registrations;
   std::shared_mutex mutex;
-  size_t active_deletes = 0;
-  uint64_t completed_deletes = 0;
 };
 
 class ContentCacheRegistry {
@@ -128,16 +126,14 @@ class ContentCacheRegistry {
     return entry->files;
   }
 
-  // The caller holds the exclusive storage lock. A table clear also affects
-  // adapters layered on that table. A delete affects every adapter sharing the storage.
-  void Invalidate(ContentCacheStorage& storage,
-                  const ContentCacheRegistration* table = nullptr) {
+  // The caller holds the exclusive storage lock.
+  void Clear(ContentCacheStorage& storage, const ContentCacheRegistration& table) {
     std::vector<std::shared_ptr<CachedFiles>> evicted;
     std::lock_guard lock(mutex_);
     evicted.reserve(std::min(storage.registrations.size(), entries_.size()));
     for (auto* entry : storage.registrations) {
-      if (!table || entry->IsLayeredOn(*table)) {
-        ++entry->invalidations;
+      if (entry->IsLayeredOn(table)) {
+        ++entry->generation;
         if (auto files = Erase(*entry)) {
           evicted.push_back(std::move(files));
         }
@@ -309,21 +305,21 @@ class CachedInputFile : public InputFile {
     if (!cache_) {
       return content_;
     }
-    bool can_load;
-    if (auto cached = cache_->FindForHandle(location_, generation_, size_, &can_load)) {
-      return cached;
-    }
-    if (!can_load) {
-      return nullptr;
-    }
+    auto lookup = cache_->FindForHandle(location_, generation_, size_);
     if (verify_location_) {
-      // A backend may echo a length hint. Only cache a complete file.
+      // A cached entry establishes whether the hint covers the full immutable file.
+      // Consult storage only on a miss that could populate the cache.
       std::call_once(verify_once_, [&] {
-        whole_file_ = cache_->StorageSize(*verify_location_).value_or(-1) == size_;
+        whole_file_ = lookup.content ||
+                      (lookup.can_load &&
+                       cache_->StorageSize(*verify_location_).value_or(-1) == size_);
       });
-      if (!whole_file_) {
-        return nullptr;
-      }
+    }
+    if (!lookup.can_load) {
+      return std::move(lookup.content);
+    }
+    if (verify_location_ && !whole_file_) {
+      return nullptr;
     }
     std::vector<std::byte> bytes(static_cast<size_t>(size_));
     ICEBERG_ASSIGN_OR_RAISE(auto stream, input_->Open());
@@ -398,41 +394,16 @@ class ContentCache::ManifestFileIO final : public FileIO {
     return cache_->io_->WriteFile(location, content);
   }
   Status DeleteFile(const std::string& location) override {
-    DeleteGuard guard(*cache_);
-    return cache_->storage_.io->DeleteFile(location);
+    return cache_->io_->DeleteFile(location);
   }
   Status DeleteFiles(const std::vector<std::string>& locations) override {
-    if (locations.empty()) {
-      return cache_->storage_.io->DeleteFiles(locations);
-    }
-    DeleteGuard guard(*cache_);
-    return cache_->storage_.io->DeleteFiles(locations);
+    return cache_->io_->DeleteFiles(locations);
   }
   const std::unordered_map<std::string, std::string>& properties() const override {
     return cache_->io_->properties();
   }
 
  private:
-  class DeleteGuard {
-   public:
-    explicit DeleteGuard(ContentCache& cache) : storage_(cache.storage_) {
-      std::lock_guard lock(storage_.mutex);
-      cache.registry_->Invalidate(storage_);
-      ++storage_.active_deletes;
-    }
-    DeleteGuard(const DeleteGuard&) = delete;
-    DeleteGuard& operator=(const DeleteGuard&) = delete;
-    ~DeleteGuard() {
-      std::lock_guard lock(storage_.mutex);
-      --storage_.active_deletes;
-      // Handles opened during the delete cannot fill the cache after it returns.
-      ++storage_.completed_deletes;
-    }
-
-   private:
-    ContentCacheStorage& storage_;
-  };
-
   std::shared_ptr<ContentCache> cache_;
 };
 
@@ -481,10 +452,6 @@ std::shared_ptr<FileIO> ContentCache::Wrap() {
   return std::make_shared<ManifestFileIO>(shared_from_this());
 }
 
-uint64_t ContentCache::GenerationLocked() const {
-  return registration_->invalidations + storage_.completed_deletes;
-}
-
 bool ContentCache::CanCache(uint64_t size) const {
   return size > 0 && size <= options_.max_content_length &&
          size <= options_.max_total_bytes;
@@ -494,40 +461,36 @@ MetadataContent ContentCache::Find(std::string_view location, uint64_t* generati
   std::shared_lock storage_lock(storage_.mutex);
   std::lock_guard lock(mutex_);
   if (generation) {
-    *generation = GenerationLocked();
+    *generation = registration_->generation;
   }
-  return FindLocked(location, std::nullopt);
+  return FindLocked(location).content;
 }
 
-MetadataContent ContentCache::FindForHandle(std::string_view location,
-                                            uint64_t generation,
-                                            std::optional<int64_t> size, bool* can_load) {
+ContentCache::LookupResult ContentCache::FindForHandle(std::string_view location,
+                                                       uint64_t generation,
+                                                       int64_t size) {
   std::shared_lock storage_lock(storage_.mutex);
   std::lock_guard lock(mutex_);
-  const bool current = generation == GenerationLocked();
-  if (can_load) {
-    *can_load = current && storage_.active_deletes == 0;
-  }
-  if (!current) {
-    return nullptr;
-  }
-  return FindLocked(location, size);
+  auto result = FindLocked(location, size);
+  result.can_load = result.can_load && generation == registration_->generation;
+  return result;
 }
 
-MetadataContent ContentCache::FindLocked(std::string_view location,
-                                         std::optional<int64_t> size) {
+ContentCache::LookupResult ContentCache::FindLocked(std::string_view location,
+                                                    std::optional<int64_t> size) {
   auto files = registration_->last_files.lock();
   if (!files) {
-    return nullptr;
+    return {.content = nullptr, .can_load = true};
   }
-  auto fits = [size](const MetadataContent& value) {
-    return !size || std::cmp_equal(value->size(), *size);
-  };
-  const auto* file = files->FindAndPromoteIf(location, fits);
-  if (!file || !fits(*file)) {
-    return nullptr;
+  bool matches_size = true;
+  const auto* file = files->FindAndPromoteIf(location, [&](const MetadataContent& value) {
+    matches_size = !size || std::cmp_equal(value->size(), *size);
+    return matches_size;
+  });
+  if (!file || !registry_->IsActive(*registration_, files, /*promote=*/matches_size)) {
+    return {.content = nullptr, .can_load = true};
   }
-  return registry_->IsActive(*registration_, files, /*promote=*/true) ? *file : nullptr;
+  return {.content = matches_size ? *file : nullptr, .can_load = false};
 }
 
 MetadataContent ContentCache::Insert(std::string_view location, MetadataContent content,
@@ -538,19 +501,11 @@ MetadataContent ContentCache::Insert(std::string_view location, MetadataContent 
   }
   std::shared_lock storage_lock(storage_.mutex);
   std::lock_guard lock(mutex_);
-  if (generation != GenerationLocked() || storage_.active_deletes != 0) {
-    return content;
+  if (auto winner = FindLocked(location).content) {
+    return winner;
   }
-  if (auto retained = registration_->last_files.lock()) {
-    auto fits = [&](const MetadataContent& value) {
-      return value->size() == content->size();
-    };
-    if (auto* winner = retained->FindAndPromoteIf(location, fits)) {
-      const bool same_size = fits(*winner);
-      if (registry_->IsActive(*registration_, retained, /*promote=*/same_size)) {
-        return same_size ? *winner : content;
-      }
-    }
+  if (generation != registration_->generation) {
+    return content;
   }
   auto files = registry_->GetOrCreate(registration_, options_.max_total_bytes);
   registration_->last_files = files;
@@ -561,7 +516,7 @@ MetadataContent ContentCache::Insert(std::string_view location, MetadataContent 
 
 void ContentCache::Clear() {
   std::lock_guard lock(storage_.mutex);
-  registry_->Invalidate(storage_, registration_.get());
+  registry_->Clear(storage_, *registration_);
 }
 
 Result<std::unique_ptr<InputFile>> ContentCache::NewInputFile(
@@ -585,7 +540,7 @@ Result<std::unique_ptr<InputFile>> ContentCache::NewInputFileOnMiss(
     ICEBERG_ASSIGN_OR_RAISE(input, io_->NewInputFile(location));
   }
   if (input->location() != location) {
-    if (auto content = FindForHandle(input->location(), generation)) {
+    if (auto content = Find(input->location())) {
       return std::make_unique<CachedInputFile>(std::string(input->location()),
                                                std::move(content));
     }
