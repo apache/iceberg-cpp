@@ -160,29 +160,14 @@ TEST(MetadataCacheTest, WholeFileOnlyBackendSupportsCachedReadsAndWrites) {
       .WillOnce(::testing::Return(std::string("o")));
   EXPECT_THAT(reader->ReadFile("manifest", 1), HasValue(::testing::Eq("o")));
 
-  for (bool fail_write : {true, false}) {
-    SCOPED_TRACE(fail_write);
-    EXPECT_CALL(*storage, WriteFile("manifest", "new"))
-        .WillOnce([&](const auto&, auto) -> Status {
-          EXPECT_FALSE(cache->Find("manifest"));
-          EXPECT_THAT(reader->ReadFile("manifest", std::nullopt),
-                      HasValue(::testing::Eq("n")));
-          EXPECT_FALSE(cache->Find("manifest"));
-          return fail_write ? IOError("write failed") : Status{};
-        });
-    EXPECT_CALL(*storage, ReadFile("manifest", ::testing::Eq(std::nullopt)))
-        .WillOnce(::testing::Return(std::string("n")))
-        .WillOnce(::testing::Return(std::string("new")));
-    auto status = writer->WriteFile("manifest", "new");
-    if (fail_write) {
-      ASSERT_THAT(status, HasErrorMessage("write failed"));
-    } else {
-      ASSERT_THAT(status, IsOk());
-    }
-    ASSERT_THAT(reader->ReadFile("manifest", std::nullopt),
-                HasValue(::testing::Eq("new")));
-    ASSERT_TRUE(cache->Find("manifest"));
-  }
+  EXPECT_CALL(*storage, WriteFile("new-manifest", "new"))
+      .WillOnce(::testing::Return(Status{}));
+  ASSERT_THAT(writer->WriteFile("new-manifest", "new"), IsOk());
+  EXPECT_CALL(*storage, WriteFile("failed-manifest", "new"))
+      .WillOnce([](const auto&, auto) { return IOError("write failed"); });
+  EXPECT_THAT(writer->WriteFile("failed-manifest", "new"),
+              HasErrorMessage("write failed"));
+  EXPECT_THAT(reader->ReadFile("manifest", std::nullopt), HasValue(::testing::Eq("old")));
 }
 
 TEST(MetadataCacheTest, IdenticalLocationsOnDifferentBackendsHaveIndependentContents) {
@@ -399,30 +384,28 @@ TEST(MetadataCacheTest, PartialBatchDeleteClearsCacheAndPreservesStorageError) {
   EXPECT_TRUE(cache->Find("alias"));
 }
 
-TEST(MetadataCacheTest, RecreatingAFileDuringDeleteReadsNewBytesWithoutCaching) {
+TEST(MetadataCacheTest, ReadsOverlappingDeleteCannotRepopulateCache) {
   for (bool batch : {false, true}) {
     SCOPED_TRACE(batch);
     auto storage = std::make_shared<MockFileIO>();
     storage->AddFile("manifest", "old");
     auto cleaner = MakeCache(storage)->Wrap();
-    auto writer = MakeCache(storage)->Wrap();
     auto cache = MakeCache(storage);
     auto reader = cache->Wrap();
     ASSERT_THAT(reader->ReadFile("manifest", std::nullopt),
                 HasValue(::testing::Eq("old")));
     ASSERT_TRUE(cache->Find("manifest"));
 
-    ExpectWriteFile(*storage, "manifest", "new");
     std::unique_ptr<InputFile> handle_during_delete;
     EXPECT_CALL(*storage, DeleteFile("manifest")).WillOnce([&]() -> Status {
+      EXPECT_FALSE(cache->Find("manifest"));
+      ICEBERG_ASSIGN_OR_RAISE(handle_during_delete, reader->NewInputFile("manifest"));
+      EXPECT_THAT(reader->ReadFile("manifest", std::nullopt),
+                  HasValue(::testing::Eq("old")));
+      EXPECT_FALSE(cache->Find("manifest"));
       storage->RemoveFile("manifest");
       EXPECT_THAT(reader->ReadFile("manifest", std::nullopt),
                   IsError(ErrorKind::kNotFound));
-      ICEBERG_RETURN_UNEXPECTED(writer->WriteFile("manifest", "new"));
-      EXPECT_THAT(reader->ReadFile("manifest", std::nullopt),
-                  HasValue(::testing::Eq("new")));
-      EXPECT_FALSE(cache->Find("manifest"));
-      ICEBERG_ASSIGN_OR_RAISE(handle_during_delete, reader->NewInputFile("manifest"));
       return {};
     });
     ASSERT_THAT(
@@ -432,13 +415,12 @@ TEST(MetadataCacheTest, RecreatingAFileDuringDeleteReadsNewBytesWithoutCaching) 
     ASSERT_NE(handle_during_delete, nullptr);
     ASSERT_THAT(handle_during_delete->Open(), IsOk());
     EXPECT_FALSE(cache->Find("manifest"));
-    ASSERT_THAT(reader->ReadFile("manifest", std::nullopt),
-                HasValue(::testing::Eq("new")));
-    EXPECT_TRUE(cache->Find("manifest"));
+    EXPECT_THAT(reader->ReadFile("manifest", std::nullopt),
+                IsError(ErrorKind::kNotFound));
   }
 }
 
-TEST(MetadataCacheTest, InFlightReadAheadCannotCacheBytesAfterSiblingOverwrite) {
+TEST(MetadataCacheTest, InFlightReadAheadCannotCacheBytesAfterSiblingDelete) {
   class Storage : public MockFileIO {
    public:
     MOCK_METHOD((Result<std::unique_ptr<InputFile>>), NewInputFile, (std::string),
@@ -454,13 +436,16 @@ TEST(MetadataCacheTest, InFlightReadAheadCannotCacheBytesAfterSiblingOverwrite) 
   storage->AddFile("manifest", "old");
   auto cache = MakeCache(storage);
   auto reader = cache->Wrap();
-  auto writer = MakeCache(storage)->Wrap();
+  auto cleaner = MakeCache(storage)->Wrap();
   ICEBERG_UNWRAP_OR_FAIL(auto old, storage->MockFileIO::NewInputFile("manifest"));
-  ExpectWriteFile(*storage, "manifest", "longer");
+  EXPECT_CALL(*storage, DeleteFile("manifest")).WillOnce([&] {
+    storage->RemoveFile("manifest");
+    return Status{};
+  });
   auto delayed = std::make_unique<DelayedInput>();
   EXPECT_CALL(*delayed, Open())
       .WillOnce([&]() -> Result<std::unique_ptr<SeekableInputStream>> {
-        ICEBERG_RETURN_UNEXPECTED(writer->WriteFile("manifest", "longer"));
+        ICEBERG_RETURN_UNEXPECTED(cleaner->DeleteFile("manifest"));
         return old->Open();
       });
   EXPECT_CALL(*storage, NewInputFile("manifest"))
@@ -471,11 +456,10 @@ TEST(MetadataCacheTest, InFlightReadAheadCannotCacheBytesAfterSiblingOverwrite) 
 
   ASSERT_THAT(reader->ReadFile("manifest", std::nullopt), HasValue(::testing::Eq("old")));
   EXPECT_FALSE(cache->Find("manifest"));
-  EXPECT_THAT(reader->ReadFile("manifest", std::nullopt),
-              HasValue(::testing::Eq("longer")));
+  EXPECT_THAT(reader->ReadFile("manifest", std::nullopt), IsError(ErrorKind::kNotFound));
 }
 
-TEST(MetadataCacheTest, OpeningAfterAnUnrelatedWriteDoesNotProbeTheStream) {
+TEST(MetadataCacheTest, OpeningAfterClearDoesNotProbeTheStream) {
   class Storage : public MockFileIO {
    public:
     MOCK_METHOD((Result<std::unique_ptr<InputFile>>), NewInputFile, (std::string),
@@ -507,77 +491,9 @@ TEST(MetadataCacheTest, OpeningAfterAnUnrelatedWriteDoesNotProbeTheStream) {
       .WillOnce(::testing::Return(::testing::ByMove(std::move(input))));
 
   ICEBERG_UNWRAP_OR_FAIL(auto file, adapter->NewInputFile("manifest"));
-  ExpectWriteFile(*storage, "other", "new");
-  ASSERT_THAT(adapter->WriteFile("other", "new"), IsOk());
+  cache->Clear();
   EXPECT_THAT(file->Open(), IsOk());
   EXPECT_FALSE(cache->Find("manifest"));
-}
-
-TEST(MetadataCacheTest, FailedOverwriteInvalidatesSiblingBeforeStorageChanges) {
-  class Storage : public MockFileIO {
-   public:
-    MOCK_METHOD((Result<std::unique_ptr<OutputFile>>), NewOutputFile, (std::string),
-                (override));
-  };
-  class FailingOutput : public OutputFile {
-   public:
-    std::string_view location() const override { return "manifest"; }
-    Result<std::unique_ptr<PositionOutputStream>> Create() override {
-      return AlreadyExists("manifest exists");
-    }
-    MOCK_METHOD((Result<std::unique_ptr<PositionOutputStream>>), CreateOrOverwrite, (),
-                (override));
-  };
-  auto storage = std::make_shared<Storage>();
-  storage->AddFile("manifest", "old");
-  auto cache = MakeCache(storage);
-  auto reader = cache->Wrap();
-  auto writer = MakeCache(storage)->Wrap();
-  ASSERT_THAT(reader->ReadFile("manifest", std::nullopt), HasValue(::testing::Eq("old")));
-  auto output = std::make_unique<FailingOutput>();
-  EXPECT_CALL(*output, CreateOrOverwrite())
-      .WillOnce([&]() -> Result<std::unique_ptr<PositionOutputStream>> {
-        EXPECT_FALSE(cache->Find("manifest"));
-        storage->AddFile("manifest", "partial");
-        return NotImplemented("overwrite failed after changing storage");
-      });
-  EXPECT_CALL(*storage, NewOutputFile("manifest"))
-      .WillOnce(::testing::Return(::testing::ByMove(std::move(output))));
-
-  ICEBERG_UNWRAP_OR_FAIL(auto file, writer->NewOutputFile("manifest"));
-  EXPECT_THAT(file->CreateOrOverwrite(),
-              HasErrorMessage("overwrite failed after changing storage"));
-  EXPECT_THAT(reader->ReadFile("manifest", std::nullopt),
-              HasValue(::testing::Eq("partial")));
-  EXPECT_TRUE(cache->Find("manifest"));
-}
-
-TEST(MetadataCacheTest, StoragePinnedHandleDoesNotSwitchToCachedReplacement) {
-  for (const auto* replacement : {"new", "longer"}) {
-    SCOPED_TRACE(replacement);
-    auto storage = std::make_shared<MockFileIO>();
-    storage->AddFile("manifest.avro", "old");
-    auto cache = MakeCache(storage);
-    auto adapter = cache->Wrap();
-    ICEBERG_UNWRAP_OR_FAIL(auto old_file, adapter->NewInputFile("manifest.avro"));
-    EXPECT_CALL(*storage, DeleteFile("manifest.avro")).WillOnce([&] {
-      storage->RemoveFile("manifest.avro");
-      return Status{};
-    });
-    ASSERT_THAT(adapter->DeleteFile("manifest.avro"), IsOk());
-    storage->AddFile("manifest.avro", replacement);
-    ASSERT_THAT(adapter->ReadFile("manifest.avro", std::nullopt),
-                HasValue(::testing::Eq(replacement)));
-
-    EXPECT_THAT(old_file->Size(), HasValue(::testing::Eq(3)));
-    ICEBERG_UNWRAP_OR_FAIL(auto old_stream, old_file->Open());
-    std::string bytes(8, ' ');
-    EXPECT_THAT(old_stream->Read(std::as_writable_bytes(std::span(bytes))),
-                HasValue(::testing::Eq(3)));
-    EXPECT_EQ(bytes.substr(0, 3), "old");
-    EXPECT_THAT(adapter->ReadFile("manifest.avro", std::nullopt),
-                HasValue(::testing::Eq(replacement)));
-  }
 }
 
 TEST(MetadataCacheTest, OpenRespectsHandleSizeWhenALongerEntryIsAlreadyCached) {
@@ -702,40 +618,34 @@ TEST(MetadataCacheTest, CredentialedFileIOCanCacheInAStableNamespace) {
               HasValue(::testing::Eq("manifest")));
 }
 
-TEST(MetadataCacheTest, NestedCacheFollowsInnerOverwrites) {
-  auto storage = std::make_shared<MockFileIO>();
-  storage->AddFile("manifest", "old");
-  // Only the outer adapter retains this file.
-  auto inner = MakeCache(storage, ContentCacheOptions{.max_content_length = 1})->Wrap();
-  auto outer = MakeCache(inner)->Wrap();
-  ASSERT_THAT(outer->ReadFile("manifest", std::nullopt), HasValue(::testing::Eq("old")));
-  ExpectWriteFile(*storage, "manifest", "new");
-  ASSERT_THAT(inner->WriteFile("manifest", "new"), IsOk());
-  EXPECT_THAT(outer->ReadFile("manifest", std::nullopt), HasValue(::testing::Eq("new")));
-}
+TEST(MetadataCacheTest, StreamingWritesPreserveCacheHitsAndAllowOtherManifestsToFill) {
+  for (bool overwrite : {false, true}) {
+    SCOPED_TRACE(overwrite);
+    auto storage = std::make_shared<MockFileIO>();
+    storage->AddFile("warm", "one");
+    storage->AddFile("cold", "two");
+    auto inner = MakeCache(storage)->Wrap();
+    auto cache = MakeCache(inner);
+    auto reader = cache->Wrap();
+    ASSERT_THAT(reader->ReadFile("warm", std::nullopt), HasValue(::testing::Eq("one")));
+    auto warm = cache->Find("warm");
+    ASSERT_TRUE(warm);
+    ICEBERG_UNWRAP_OR_FAIL(auto cold, reader->NewInputFile("cold"));
 
-TEST(MetadataCacheTest, NestedCacheInvalidatesRecreatedFileBeforeStreamingWrite) {
-  auto storage = std::make_shared<MockFileIO>();
-  storage->AddFile("manifest", "old");
-  auto inner = MakeCache(storage, ContentCacheOptions{.max_content_length = 1})->Wrap();
-  auto cache = MakeCache(inner);
-  auto outer = cache->Wrap();
-  ASSERT_THAT(outer->ReadFile("manifest", std::nullopt), HasValue(::testing::Eq("old")));
-  ASSERT_TRUE(cache->Find("manifest"));
-  storage->RemoveFile("manifest");
-
-  ICEBERG_UNWRAP_OR_FAIL(auto file, inner->NewOutputFile("manifest"));
-  ICEBERG_UNWRAP_OR_FAIL(auto writer, file->CreateOrOverwrite());
-  EXPECT_FALSE(cache->Find("manifest"));
-  auto bytes = std::as_bytes(std::span("ab", 2));
-  ASSERT_THAT(writer->Write(bytes), IsOk());
-  ASSERT_THAT(outer->ReadFile("manifest", std::nullopt), HasValue(::testing::Eq("ab")));
-  EXPECT_FALSE(cache->Find("manifest"));
-  ASSERT_THAT(writer->Write(bytes), IsOk());
-  ASSERT_THAT(writer->Close(), IsOk());
-
-  EXPECT_FALSE(cache->Find("manifest"));
-  EXPECT_THAT(outer->ReadFile("manifest", std::nullopt), HasValue(::testing::Eq("abab")));
+    ICEBERG_UNWRAP_OR_FAIL(auto output, inner->NewOutputFile("fresh"));
+    ICEBERG_UNWRAP_OR_FAIL(auto stream,
+                           overwrite ? output->CreateOrOverwrite() : output->Create());
+    ASSERT_THAT(stream->Write(std::as_bytes(std::span("new", 3))), IsOk());
+    ASSERT_EQ(cache->Find("warm"), warm);
+    ASSERT_THAT(cold->Open(), IsOk());
+    auto filled = cache->Find("cold");
+    ASSERT_TRUE(filled);
+    ASSERT_THAT(stream->Close(), IsOk());
+    EXPECT_EQ(cache->Find("warm"), warm);
+    EXPECT_EQ(cache->Find("cold"), filled);
+    EXPECT_THAT(reader->ReadFile("fresh", std::nullopt), HasValue(::testing::Eq("new")));
+    EXPECT_TRUE(cache->Find("fresh"));
+  }
 }
 
 TEST(MetadataCacheTest, ExplicitClearOnlyAffectsTheTableAndItsOuterAdapters) {
@@ -808,28 +718,6 @@ TEST(MetadataCacheTest, MissInAnActiveTableDoesNotRefreshItsGlobalSlot) {
   EXPECT_TRUE(second->Find("b"));
 }
 
-TEST(MetadataCacheTest, ReadersOverlappingFreshWritesCannotPublishPartialBytes) {
-  auto storage = std::make_shared<CountingFileIO>();
-  auto cache = MakeCache(storage);
-  auto adapter = cache->Wrap();
-  ICEBERG_UNWRAP_OR_FAIL(auto output, adapter->NewOutputFile("fresh"));
-  ICEBERG_UNWRAP_OR_FAIL(auto writer, output->CreateOrOverwrite());
-  auto bytes = std::as_bytes(std::span("ab", 2));
-  ASSERT_THAT(writer->Write(bytes), IsOk());
-  EXPECT_THAT(adapter->ReadFile("fresh", std::nullopt), HasValue(::testing::Eq("ab")));
-  ASSERT_FALSE(cache->Find("fresh"));
-  ASSERT_THAT(writer->Write(bytes), IsOk());
-  ICEBERG_UNWRAP_OR_FAIL(auto during_write, adapter->NewInputFile("fresh"));
-  ASSERT_THAT(writer->Close(), IsOk());
-  ASSERT_THAT(during_write->Open(), IsOk());
-  EXPECT_FALSE(cache->Find("fresh"));
-  ASSERT_THAT(adapter->ReadFile("fresh", std::nullopt), HasValue(::testing::Eq("abab")));
-  ASSERT_TRUE(cache->Find("fresh"));
-  const int calls_after_fill = storage->unhinted_calls;
-  EXPECT_THAT(adapter->ReadFile("fresh", std::nullopt), HasValue(::testing::Eq("abab")));
-  EXPECT_EQ(storage->unhinted_calls, calls_after_fill);
-}
-
 TEST(MetadataCacheTest, FailedCreateAllowsSubsequentCacheFills) {
   auto storage = std::make_shared<MockFileIO>();
   storage->AddFile("manifest", "original");
@@ -839,27 +727,6 @@ TEST(MetadataCacheTest, FailedCreateAllowsSubsequentCacheFills) {
   ASSERT_THAT(output->Create(), IsError(ErrorKind::kAlreadyExists));
   ASSERT_THAT(adapter->ReadFile("manifest", std::nullopt),
               HasValue(::testing::Eq("original")));
-  EXPECT_TRUE(cache->Find("manifest"));
-}
-
-TEST(MetadataCacheTest, DestroyingAnUnclosedWriterAllowsNewReadersToFillCache) {
-  auto storage = std::make_shared<MockFileIO>();
-  storage->AddFile("manifest", "contents");
-  auto cache = MakeCache(storage);
-  auto adapter = cache->Wrap();
-  ICEBERG_UNWRAP_OR_FAIL(auto output, adapter->NewOutputFile("fresh"));
-  ICEBERG_UNWRAP_OR_FAIL(auto writer, output->Create());
-  ASSERT_THAT(writer->Write(std::as_bytes(std::span("ab", 2))), IsOk());
-  ICEBERG_UNWRAP_OR_FAIL(auto overlapping, adapter->NewInputFile("manifest"));
-  ASSERT_THAT(adapter->ReadFile("manifest", std::nullopt),
-              HasValue(::testing::Eq("contents")));
-  ASSERT_FALSE(cache->Find("manifest"));
-
-  writer.reset();
-  ASSERT_THAT(overlapping->Open(), IsOk());
-  EXPECT_FALSE(cache->Find("manifest"));
-  ASSERT_THAT(adapter->ReadFile("manifest", std::nullopt),
-              HasValue(::testing::Eq("contents")));
   EXPECT_TRUE(cache->Find("manifest"));
 }
 

@@ -64,23 +64,16 @@ struct ContentCacheRegistration {
   std::weak_ptr<CachedFiles> last_files;
 };
 
-// Adapters over one storage FileIO share mutation state. Each table still owns
+// Adapters over one storage FileIO share delete invalidation state. Each table still owns
 // its own cached bytes. The registry mutex protects the list of bound caches.
 struct ContentCacheStorage {
   explicit ContentCacheStorage(FileIO* file_io) : io(file_io) {}
 
-  void FinishMutation() {
-    std::lock_guard lock(mutex);
-    --active_mutations;
-    // Handles opened during the mutation cannot populate the cache after it ends.
-    ++finished_mutations;
-  }
-
   FileIO* const io;
   std::vector<ContentCacheRegistration*> registrations;
   std::shared_mutex mutex;
-  size_t active_mutations = 0;
-  uint64_t finished_mutations = 0;
+  size_t active_deletes = 0;
+  uint64_t completed_deletes = 0;
 };
 
 class ContentCacheRegistry {
@@ -136,7 +129,7 @@ class ContentCacheRegistry {
   }
 
   // The caller holds the exclusive storage lock. A table clear also affects
-  // adapters layered on that table. A storage mutation affects every adapter.
+  // adapters layered on that table. A delete affects every adapter sharing the storage.
   void Invalidate(ContentCacheStorage& storage,
                   const ContentCacheRegistration* table = nullptr) {
     std::vector<std::shared_ptr<CachedFiles>> evicted;
@@ -399,24 +392,20 @@ class ContentCache::ManifestFileIO final : public FileIO {
     return content;
   }
   Result<std::unique_ptr<OutputFile>> NewOutputFile(std::string location) override {
-    // Record each mutation once, even when the read adapters are nested.
-    ICEBERG_ASSIGN_OR_RAISE(auto output,
-                            cache_->storage_.io->NewOutputFile(std::move(location)));
-    return std::make_unique<CachedOutputFile>(std::move(output), cache_);
+    return cache_->io_->NewOutputFile(std::move(location));
   }
   Status WriteFile(const std::string& location, std::string_view content) override {
-    MutationGuard guard(cache_);
-    return cache_->storage_.io->WriteFile(location, content);
+    return cache_->io_->WriteFile(location, content);
   }
   Status DeleteFile(const std::string& location) override {
-    MutationGuard guard(cache_);
+    DeleteGuard guard(*cache_);
     return cache_->storage_.io->DeleteFile(location);
   }
   Status DeleteFiles(const std::vector<std::string>& locations) override {
     if (locations.empty()) {
       return cache_->storage_.io->DeleteFiles(locations);
     }
-    MutationGuard guard(cache_);
+    DeleteGuard guard(*cache_);
     return cache_->storage_.io->DeleteFiles(locations);
   }
   const std::unordered_map<std::string, std::string>& properties() const override {
@@ -424,81 +413,24 @@ class ContentCache::ManifestFileIO final : public FileIO {
   }
 
  private:
-  // A create may reuse a path removed outside this adapter, including a cached alias.
-  class MutationGuard {
+  class DeleteGuard {
    public:
-    explicit MutationGuard(std::shared_ptr<ContentCache> cache)
-        : cache_(std::move(cache)) {
-      std::lock_guard lock(cache_->storage_.mutex);
-      cache_->registry_->Invalidate(cache_->storage_);
-      ++cache_->storage_.active_mutations;
+    explicit DeleteGuard(ContentCache& cache) : storage_(cache.storage_) {
+      std::lock_guard lock(storage_.mutex);
+      cache.registry_->Invalidate(storage_);
+      ++storage_.active_deletes;
     }
-    MutationGuard(const MutationGuard&) = delete;
-    MutationGuard& operator=(const MutationGuard&) = delete;
-    ~MutationGuard() { Finish(); }
-
-    void Finish() {
-      if (auto cache = std::move(cache_)) {
-        cache->storage_.FinishMutation();
-      }
+    DeleteGuard(const DeleteGuard&) = delete;
+    DeleteGuard& operator=(const DeleteGuard&) = delete;
+    ~DeleteGuard() {
+      std::lock_guard lock(storage_.mutex);
+      --storage_.active_deletes;
+      // Handles opened during the delete cannot fill the cache after it returns.
+      ++storage_.completed_deletes;
     }
 
    private:
-    std::shared_ptr<ContentCache> cache_;
-  };
-
-  class WritingStream : public PositionOutputStream {
-   public:
-    explicit WritingStream(std::shared_ptr<ContentCache> cache)
-        : mutation_(std::move(cache)) {}
-
-    Status Open(OutputFile& output, bool overwrite) {
-      ICEBERG_ASSIGN_OR_RAISE(stream_,
-                              overwrite ? output.CreateOrOverwrite() : output.Create());
-      return {};
-    }
-
-    Result<int64_t> Position() const override { return stream_->Position(); }
-    Result<int64_t> StoredLength() const override { return stream_->StoredLength(); }
-    Status Write(std::span<const std::byte> data) override {
-      return stream_->Write(data);
-    }
-    Status Flush() override { return stream_->Flush(); }
-    Status Close() override {
-      auto status = stream_->Close();
-      if (status) {
-        mutation_.Finish();
-      }
-      return status;
-    }
-
-   private:
-    // Destroy the storage stream before allowing cache fills again.
-    MutationGuard mutation_;
-    std::unique_ptr<PositionOutputStream> stream_;
-  };
-
-  class CachedOutputFile : public OutputFile {
-   public:
-    CachedOutputFile(std::unique_ptr<OutputFile> output,
-                     std::shared_ptr<ContentCache> cache)
-        : output_(std::move(output)), cache_(std::move(cache)) {}
-    std::string_view location() const override { return output_->location(); }
-    Result<std::unique_ptr<PositionOutputStream>> Create() override {
-      return Open(false);
-    }
-    Result<std::unique_ptr<PositionOutputStream>> CreateOrOverwrite() override {
-      return Open(true);
-    }
-
-   private:
-    Result<std::unique_ptr<PositionOutputStream>> Open(bool overwrite) {
-      auto stream = std::make_unique<WritingStream>(cache_);
-      ICEBERG_RETURN_UNEXPECTED(stream->Open(*output_, overwrite));
-      return stream;
-    }
-    std::unique_ptr<OutputFile> output_;
-    std::shared_ptr<ContentCache> cache_;
+    ContentCacheStorage& storage_;
   };
 
   std::shared_ptr<ContentCache> cache_;
@@ -550,7 +482,7 @@ std::shared_ptr<FileIO> ContentCache::Wrap() {
 }
 
 uint64_t ContentCache::GenerationLocked() const {
-  return registration_->invalidations + storage_.finished_mutations;
+  return registration_->invalidations + storage_.completed_deletes;
 }
 
 bool ContentCache::CanCache(uint64_t size) const {
@@ -574,7 +506,7 @@ MetadataContent ContentCache::FindForHandle(std::string_view location,
   std::lock_guard lock(mutex_);
   const bool current = generation == GenerationLocked();
   if (can_load) {
-    *can_load = current && storage_.active_mutations == 0;
+    *can_load = current && storage_.active_deletes == 0;
   }
   if (!current) {
     return nullptr;
@@ -606,7 +538,7 @@ MetadataContent ContentCache::Insert(std::string_view location, MetadataContent 
   }
   std::shared_lock storage_lock(storage_.mutex);
   std::lock_guard lock(mutex_);
-  if (generation != GenerationLocked() || storage_.active_mutations != 0) {
+  if (generation != GenerationLocked() || storage_.active_deletes != 0) {
     return content;
   }
   if (auto retained = registration_->last_files.lock()) {

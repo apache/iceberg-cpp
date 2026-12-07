@@ -372,12 +372,12 @@ TEST_F(LocalFileIOTest, DeleteFile) {
 }
 
 TEST(ArrowFileIOTest, AliasDeleteInvalidatesEveryCachedSpelling) {
-  std::shared_ptr<FileIO> storage = arrow::ArrowFileSystemFileIO::MakeMockFileIO();
   const std::string canonical = "s3://manifest.avro";
   const std::string alias = "s3a://manifest.avro";
   const std::string unrelated = "s3://other.avro";
   for (bool warm_alias : {false, true}) {
     SCOPED_TRACE(warm_alias);
+    std::shared_ptr<FileIO> storage = arrow::ArrowFileSystemFileIO::MakeMockFileIO();
     auto cache = std::make_shared<internal::ContentCache>(
         storage, internal::ContentCacheOptions{});
     auto adapter = cache->Wrap();
@@ -392,10 +392,8 @@ TEST(ArrowFileIOTest, AliasDeleteInvalidatesEveryCachedSpelling) {
     }
     ASSERT_THAT(adapter->DeleteFiles({alias, unrelated}), IsOk());
     EXPECT_FALSE(cache->Find(unrelated));
-    ASSERT_THAT(storage->WriteFile(canonical, "new"), IsOk());
-    EXPECT_THAT(adapter->ReadFile(canonical, std::nullopt),
-                HasValue(::testing::Eq("new")));
-    EXPECT_THAT(adapter->ReadFile(alias, std::nullopt), HasValue(::testing::Eq("new")));
+    EXPECT_THAT(adapter->ReadFile(canonical, std::nullopt), IsError(ErrorKind::kIOError));
+    EXPECT_THAT(adapter->ReadFile(alias, std::nullopt), IsError(ErrorKind::kIOError));
   }
 }
 
@@ -420,9 +418,9 @@ TEST_F(LocalFileIOTest, HintedStreamEndsAtReportedSizeAcrossCacheLimits) {
 
 TEST_F(LocalFileIOTest, HintedPrefixCanReopenAfterAnUnrelatedWrite) {
   ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "12345678"), IsOk());
-  const auto other_path = CreateNewTempFilePath();
   for (size_t limit : {8, 2}) {
     SCOPED_TRACE(limit);
+    const auto other_path = CreateNewTempFilePath();
     auto cache = std::make_shared<internal::ContentCache>(
         file_io_, internal::ContentCacheOptions{.max_content_length = limit});
     auto adapter = cache->Wrap();
@@ -445,81 +443,22 @@ TEST_F(LocalFileIOTest, HintedPrefixCanReopenAfterAnUnrelatedWrite) {
   }
 }
 
-TEST_F(LocalFileIOTest, AliasDeleteClearsCachedLocalPaths) {
+TEST_F(LocalFileIOTest, DeletingThroughAliasInvalidatesSiblingCache) {
   auto cache =
       std::make_shared<internal::ContentCache>(file_io_, internal::ContentCacheOptions{});
-  auto adapter = cache->Wrap();
-  const std::filesystem::path path(temp_filepath_);
-  const auto alias = (path.parent_path() / "." / path.filename()).string();
-  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "old"), IsOk());
-  ASSERT_THAT(adapter->ReadFile(temp_filepath_, std::nullopt),
-              HasValue(::testing::Eq("old")));
-  ASSERT_THAT(adapter->DeleteFile(alias), IsOk());
-  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "new"), IsOk());
-  EXPECT_THAT(adapter->ReadFile(temp_filepath_, std::nullopt),
-              HasValue(::testing::Eq("new")));
-}
-
-TEST_F(LocalFileIOTest, OverwritingThroughAnAliasInvalidatesTheCachedFile) {
-  auto cache =
-      std::make_shared<internal::ContentCache>(file_io_, internal::ContentCacheOptions{});
-  auto adapter = cache->Wrap();
-  const auto path = std::filesystem::path(temp_filepath_);
-  const auto alias = (path.parent_path() / "." / path.filename()).string();
-  ASSERT_THAT(adapter->WriteFile(temp_filepath_, "old"), IsOk());
-  ASSERT_THAT(adapter->ReadFile(temp_filepath_, std::nullopt),
-              HasValue(::testing::Eq("old")));
-  ASSERT_THAT(adapter->WriteFile(alias, "new"), IsOk());
-  EXPECT_THAT(adapter->ReadFile(temp_filepath_, std::nullopt),
-              HasValue(::testing::Eq("new")));
-}
-
-TEST_F(LocalFileIOTest, RecreatingAFileAfterAnotherCacheDeletesItReadsNewBytes) {
-  auto writer =
-      std::make_shared<internal::ContentCache>(file_io_, internal::ContentCacheOptions{})
-          ->Wrap();
+  auto reader = cache->Wrap();
   auto cleaner =
       std::make_shared<internal::ContentCache>(file_io_, internal::ContentCacheOptions{})
           ->Wrap();
   const std::filesystem::path path(temp_filepath_);
   const auto alias = (path.parent_path() / "." / path.filename()).string();
-  ASSERT_THAT(writer->WriteFile(temp_filepath_, "old"), IsOk());
-  ASSERT_THAT(writer->ReadFile(temp_filepath_, std::nullopt),
-              HasValue(::testing::Eq("old")));
+  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "manifest"), IsOk());
+  ASSERT_THAT(reader->ReadFile(temp_filepath_, std::nullopt),
+              HasValue(::testing::Eq("manifest")));
   ASSERT_THAT(cleaner->DeleteFile(alias), IsOk());
-  ASSERT_THAT(writer->WriteFile(alias, "new"), IsOk());
-  EXPECT_THAT(writer->ReadFile(temp_filepath_, std::nullopt),
-              HasValue(::testing::Eq("new")));
-  EXPECT_THAT(writer->ReadFile(alias, std::nullopt), HasValue(::testing::Eq("new")));
-}
-
-TEST_F(LocalFileIOTest, RecreatingAnExternallyDeletedAliasInvalidatesSibling) {
-  auto reader =
-      std::make_shared<internal::ContentCache>(file_io_, internal::ContentCacheOptions{})
-          ->Wrap();
-  auto writer =
-      std::make_shared<internal::ContentCache>(file_io_, internal::ContentCacheOptions{})
-          ->Wrap();
-  const std::filesystem::path path(temp_filepath_);
-  const auto alias = (path.parent_path() / "." / path.filename()).string();
-  for (bool whole_file : {false, true}) {
-    SCOPED_TRACE(whole_file);
-    ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "old"), IsOk());
-    ASSERT_THAT(reader->ReadFile(temp_filepath_, std::nullopt),
-                HasValue(::testing::Eq("old")));
-    ASSERT_THAT(file_io_->DeleteFile(temp_filepath_), IsOk());
-    if (whole_file) {
-      ASSERT_THAT(writer->WriteFile(alias, "new"), IsOk());
-    } else {
-      ICEBERG_UNWRAP_OR_FAIL(auto file, writer->NewOutputFile(alias));
-      ICEBERG_UNWRAP_OR_FAIL(auto out, file->Create());
-      ASSERT_THAT(out->Write(std::as_bytes(std::span("new", 3))), IsOk());
-      ASSERT_THAT(out->Close(), IsOk());
-    }
-    EXPECT_THAT(reader->ReadFile(temp_filepath_, std::nullopt),
-                HasValue(::testing::Eq("new")));
-    ASSERT_THAT(writer->DeleteFile(alias), IsOk());
-  }
+  EXPECT_FALSE(cache->Find(temp_filepath_));
+  EXPECT_THAT(reader->ReadFile(temp_filepath_, std::nullopt),
+              IsError(ErrorKind::kIOError));
 }
 
 TEST_F(LocalFileIOTest, DeleteFiles) {
@@ -722,7 +661,7 @@ TEST(FileIOTest, WriteFileReturnsWriteErrorWithCloseContext) {
   EXPECT_THAT(result, HasErrorMessage("close failed"));
 }
 
-TEST_F(LocalFileIOTest, CacheFillsResumeAfterFailedWriterIsDestroyed) {
+TEST_F(LocalFileIOTest, FailedWriterAllowsUnrelatedCacheFills) {
   ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "manifest"), IsOk());
   for (bool fail_close : {false, true}) {
     SCOPED_TRACE(fail_close ? "close failure" : "write failure");
@@ -740,11 +679,6 @@ TEST_F(LocalFileIOTest, CacheFillsResumeAfterFailedWriterIsDestroyed) {
       ASSERT_THAT(writer->Write(std::as_bytes(std::span("data", 4))),
                   IsError(ErrorKind::kIOError));
     }
-    ASSERT_THAT(adapter->ReadFile(temp_filepath_, std::nullopt),
-                HasValue(::testing::Eq("manifest")));
-    ASSERT_FALSE(cache->Find(temp_filepath_));
-
-    writer.reset();
     ASSERT_THAT(adapter->ReadFile(temp_filepath_, std::nullopt),
                 HasValue(::testing::Eq("manifest")));
     EXPECT_TRUE(cache->Find(temp_filepath_));

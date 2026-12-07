@@ -67,17 +67,15 @@ class ContentCacheRegistry;
 class ICEBERG_EXPORT ContentCache : public std::enable_shared_from_this<ContentCache> {
  public:
   // A cache and all its adapters use this FileIO for their entire lifetime.
-  // The caller must keep its storage namespace stable: every cached location must
-  // continue to identify the same immutable file. Bind a fresh cache when replacing
-  // the FileIO or changing where it resolves those locations.
+  // Read manifests only after publication. Each path is written once and never
+  // reused, even after deletion. Bind a fresh cache when the FileIO or its
+  // storage namespace changes.
   ContentCache(std::shared_ptr<FileIO> io, ContentCacheOptions options);
   ~ContentCache();
   // Return the previous process-wide capacity. The new capacity must be positive.
   static Result<int32_t> SetGlobalCapacity(int32_t max_caches);
   const ContentCacheOptions& options() const { return options_; }
   std::shared_ptr<FileIO> Wrap();
-  // An input handle assumes its file stays immutable. Obtain a fresh handle
-  // after replacing a file through the adapter.
   Result<std::unique_ptr<InputFile>> NewInputFile(
       std::string location, std::optional<size_t> length = std::nullopt);
   // A load that overlaps invalidation may serve its own reader but cannot repopulate
