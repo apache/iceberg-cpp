@@ -847,8 +847,9 @@ Result<LoadTableResult> RestCatalog::CreateTableInternal(
   auto result = FromJsonString(response.body()).and_then(LoadTableResultFromJson);
   if (stage_create) {
     return result;
+  } else {
+    return UnknownIfResponseInvalid(std::move(result), "table creation", identifier);
   }
-  return UnknownIfResponseInvalid(std::move(result), "table creation", identifier);
 }
 
 Result<std::shared_ptr<Table>> RestCatalog::CreateTable(
