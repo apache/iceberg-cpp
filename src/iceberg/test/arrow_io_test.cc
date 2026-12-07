@@ -445,24 +445,6 @@ TEST_F(LocalFileIOTest, HintedPrefixCanReopenAfterAnUnrelatedWrite) {
   }
 }
 
-TEST_F(LocalFileIOTest, ColdHandleRejectsLongerReplacementAfterOverwrite) {
-  for (size_t limit : {2, 8}) {
-    for (bool hinted : {false, true}) {
-      SCOPED_TRACE(::testing::Message() << "limit=" << limit << ", hinted=" << hinted);
-      auto cache = std::make_shared<internal::ContentCache>(
-          file_io_, internal::ContentCacheOptions{.max_content_length = limit});
-      auto adapter = cache->Wrap();
-      ASSERT_THAT(adapter->WriteFile(temp_filepath_, "old"), IsOk());
-      ICEBERG_UNWRAP_OR_FAIL(auto file, hinted ? adapter->NewInputFile(temp_filepath_, 3)
-                                               : adapter->NewInputFile(temp_filepath_));
-      ASSERT_THAT(adapter->WriteFile(temp_filepath_, "longer"), IsOk());
-      ASSERT_THAT(adapter->ReadFile(temp_filepath_, std::nullopt),
-                  HasValue(::testing::Eq("longer")));
-      EXPECT_THAT(file->Open(), IsError(ErrorKind::kInvalid));
-    }
-  }
-}
-
 TEST_F(LocalFileIOTest, AliasDeleteClearsCachedLocalPaths) {
   auto cache =
       std::make_shared<internal::ContentCache>(file_io_, internal::ContentCacheOptions{});

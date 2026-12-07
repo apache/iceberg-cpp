@@ -76,6 +76,8 @@ class ICEBERG_EXPORT ContentCache : public std::enable_shared_from_this<ContentC
   static Result<int32_t> SetGlobalCapacity(int32_t max_caches);
   const ContentCacheOptions& options() const { return options_; }
   std::shared_ptr<FileIO> Wrap();
+  // An input handle assumes its file stays immutable. Obtain a fresh handle
+  // after replacing a file through the adapter.
   Result<std::unique_ptr<InputFile>> NewInputFile(
       std::string location, std::optional<size_t> length = std::nullopt);
   // A load that overlaps invalidation may serve its own reader but cannot repopulate
@@ -84,7 +86,6 @@ class ICEBERG_EXPORT ContentCache : public std::enable_shared_from_this<ContentC
   MetadataContent FindForHandle(std::string_view location, uint64_t generation,
                                 std::optional<int64_t> size = std::nullopt,
                                 bool* can_load = nullptr);
-  uint64_t Generation(bool* writing = nullptr) const;
   Result<int64_t> StorageSize(const std::string& location) const;
   // A competing load of the same size in this generation shares the winner's bytes.
   MetadataContent Insert(std::string_view location, MetadataContent content,

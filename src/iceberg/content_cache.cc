@@ -18,8 +18,6 @@
  */
 
 #include <algorithm>
-#include <array>
-#include <atomic>
 #include <cstring>
 #include <list>
 #include <mutex>
@@ -300,8 +298,11 @@ class CachedInputFile : public InputFile {
       return unexpected<Error>(std::move(content).error());
     }
 
-    auto stream = OpenStorageStream();
-    if (!stream && !content) {
+    auto stream = input_->Open();
+    if (stream) {
+      return std::make_unique<SizedInputStream>(std::move(*stream), size_);
+    }
+    if (!content) {
       auto error = std::move(content).error();
       error.message += "; fallback open failed: " + stream.error().message;
       return unexpected<Error>(std::move(error));
@@ -310,49 +311,6 @@ class CachedInputFile : public InputFile {
   }
 
  private:
-  Result<std::unique_ptr<SeekableInputStream>> OpenStorageStream() {
-    ICEBERG_ASSIGN_OR_RAISE(auto stream, input_->Open());
-    if (auto status = ValidateStreamSize(*stream); !status) {
-      ICEBERG_RETURN_UNEXPECTED(
-          FinishWithCloseStatus(std::move(status), stream->Close()));
-    }
-    return std::make_unique<SizedInputStream>(std::move(stream), size_);
-  }
-
-  // A storage handle can resolve its path again at Open(). After a mutation, check
-  // the opened stream itself before applying the size captured by this handle.
-  Status ValidateStreamSize(SeekableInputStream& stream) const {
-    bool writing;
-    const auto generation = cache_->Generation(&writing);
-    if (!writing && generation == generation_) {
-      return {};
-    }
-    const auto whole_size = whole_size_at_first_open_.load();
-    const bool prefix = whole_size > size_;
-    std::array<std::byte, 1> byte;
-    if (size_ > 0) {
-      ICEBERG_RETURN_UNEXPECTED(stream.ReadFully(size_ - 1, byte));
-    }
-    if (!prefix) {
-      ICEBERG_RETURN_UNEXPECTED(stream.Seek(size_));
-      ICEBERG_ASSIGN_OR_RAISE(auto count, stream.Read(byte));
-      if (count != 0) {
-        return Invalid("File changed since opening input file {}", location_);
-      }
-    }
-    // Some backends report EOF at the hint. Check the actual length separately.
-    // For a known prefix, compare with the original whole-file length, not the hint.
-    const auto expected_whole_size = prefix ? whole_size : size_;
-    if (verify_location_ &&
-        cache_->StorageSize(*verify_location_).value_or(-1) != expected_whole_size) {
-      return Invalid("Cannot verify size {} for invalidated input file {}",
-                     expected_whole_size, location_);
-    }
-    // Mutations on unrelated paths can advance the generation during validation.
-    // Insert() already uses that generation to prevent stale cache fills.
-    return stream.Seek(0);
-  }
-
   // A null value means this handle should stream from storage.
   Result<MetadataContent> TryReadContent() {
     if (!cache_) {
@@ -362,32 +320,21 @@ class CachedInputFile : public InputFile {
     if (auto cached = cache_->FindForHandle(location_, generation_, size_, &can_load)) {
       return cached;
     }
-    if (verify_location_) {
-      const auto is_current = [&] {
-        bool writing;
-        return cache_->Generation(&writing) == generation_ && !writing;
-      };
-      if (can_load || is_current()) {
-        // A backend may echo the hint and report EOF there. Remember the original
-        // whole-file size even for a cache bypass so the same prefix can reopen.
-        std::call_once(verify_once_, [&] {
-          const auto size = cache_->StorageSize(*verify_location_);
-          if (size && is_current()) {
-            whole_size_at_first_open_.store(*size);
-          }
-        });
-      }
-      can_load = can_load && whole_size_at_first_open_.load() == size_;
-    }
     if (!can_load) {
       return nullptr;
+    }
+    if (verify_location_) {
+      // A backend may echo a length hint. Only cache a complete file.
+      std::call_once(verify_once_, [&] {
+        whole_file_ = cache_->StorageSize(*verify_location_).value_or(-1) == size_;
+      });
+      if (!whole_file_) {
+        return nullptr;
+      }
     }
     std::vector<std::byte> bytes(static_cast<size_t>(size_));
     ICEBERG_ASSIGN_OR_RAISE(auto stream, input_->Open());
     auto status = stream->ReadFully(/*position=*/0, bytes);
-    if (status) {
-      status = ValidateStreamSize(*stream);
-    }
     ICEBERG_RETURN_UNEXPECTED(FinishWithCloseStatus(std::move(status), stream->Close()));
     auto content = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
     return cache_->Insert(location_, std::move(content), generation_);
@@ -400,7 +347,7 @@ class CachedInputFile : public InputFile {
   uint64_t generation_ = 0;
   std::optional<std::string> verify_location_;
   std::once_flag verify_once_;
-  std::atomic<int64_t> whole_size_at_first_open_{-1};
+  bool whole_file_ = false;
   MetadataContent content_;
 };
 
@@ -602,14 +549,6 @@ std::shared_ptr<FileIO> ContentCache::Wrap() {
   return std::make_shared<ManifestFileIO>(shared_from_this());
 }
 
-uint64_t ContentCache::Generation(bool* writing) const {
-  std::shared_lock lock(storage_.mutex);
-  if (writing) {
-    *writing = storage_.active_mutations != 0;
-  }
-  return GenerationLocked();
-}
-
 uint64_t ContentCache::GenerationLocked() const {
   return registration_->invalidations + storage_.finished_mutations;
 }
@@ -635,7 +574,7 @@ MetadataContent ContentCache::FindForHandle(std::string_view location,
   std::lock_guard lock(mutex_);
   const bool current = generation == GenerationLocked();
   if (can_load) {
-    *can_load = current && storage_.active_mutations == 0 && (!size || CanCache(*size));
+    *can_load = current && storage_.active_mutations == 0;
   }
   if (!current) {
     return nullptr;
@@ -723,11 +662,12 @@ Result<std::unique_ptr<InputFile>> ContentCache::NewInputFileOnMiss(
   if (size < 0) {
     return Invalid("File size {} for {} does not fit in size_t", size, input->location());
   }
+  auto cache = CanCache(size) ? shared_from_this() : nullptr;
   std::optional<std::string> verify_location;
-  if (length && std::cmp_equal(size, *length)) {
+  if (cache && length && std::cmp_equal(size, *length)) {
     verify_location = std::move(location);
   }
-  return std::make_unique<CachedInputFile>(std::move(input), shared_from_this(), size,
+  return std::make_unique<CachedInputFile>(std::move(input), std::move(cache), size,
                                            generation, std::move(verify_location));
 }
 
