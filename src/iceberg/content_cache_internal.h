@@ -82,9 +82,9 @@ class ICEBERG_EXPORT ContentCache : public std::enable_shared_from_this<ContentC
   // the cache. Capture the generation under the same lock as the lookup.
   MetadataContent Find(std::string_view location, uint64_t* generation = nullptr);
   struct LookupResult {
-    MetadataContent content;
-    // Only a miss can start a whole-file load. A size mismatch must bypass the cache.
-    bool can_load;
+    enum class State { kHit, kMiss, kSizeMismatch, kCleared };
+    State state;
+    MetadataContent content = nullptr;
   };
   LookupResult FindForHandle(std::string_view location, uint64_t generation,
                              int64_t size);
@@ -108,7 +108,7 @@ class ICEBERG_EXPORT ContentCache : public std::enable_shared_from_this<ContentC
   const std::shared_ptr<ContentCacheRegistry> registry_;
   const std::shared_ptr<ContentCacheRegistration> registration_;
   ContentCacheStorage& storage_;
-  // Cache operations take the shared storage lock before the table mutex.
+  // Operations that read the generation take the shared storage lock before this mutex.
   // A clear takes the exclusive storage lock so outer adapters see local clears.
   std::mutex mutex_;
 };

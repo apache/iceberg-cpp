@@ -18,6 +18,7 @@
  */
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <list>
 #include <mutex>
@@ -97,15 +98,13 @@ class ContentCacheRegistry {
     }
   }
 
-  bool IsActive(const ContentCacheRegistration& entry,
-                const std::shared_ptr<CachedFiles>& files, bool promote) {
+  bool PromoteIfActive(const ContentCacheRegistration& entry,
+                       const std::shared_ptr<CachedFiles>& files) {
     std::lock_guard lock(mutex_);
     if (entry.files != files) {
       return false;
     }
-    if (promote) {
-      entries_.splice(entries_.begin(), entries_, entry.position);
-    }
+    entries_.splice(entries_.begin(), entries_, entry.position);
     return true;
   }
 
@@ -126,9 +125,10 @@ class ContentCacheRegistry {
     return entry->files;
   }
 
-  // The caller holds the exclusive storage lock.
   void Clear(ContentCacheStorage& storage, const ContentCacheRegistration& table) {
+    // Destroy detached caches after releasing both locks.
     std::vector<std::shared_ptr<CachedFiles>> evicted;
+    std::lock_guard storage_lock(storage.mutex);
     std::lock_guard lock(mutex_);
     evicted.reserve(std::min(storage.registrations.size(), entries_.size()));
     for (auto* entry : storage.registrations) {
@@ -261,21 +261,51 @@ class SizedInputStream : public SeekableInputStream {
   bool closed_ = false;
 };
 
+// Nested cache adapters for one hinted input share the same storage verification.
+class FileLengthHint {
+ public:
+  explicit FileLengthHint(std::string location) : location_(std::move(location)) {}
+
+  void RecordMatch(bool matches) {
+    state_.store(matches ? State::kMatch : State::kMismatch);
+  }
+
+  bool Matches(const ContentCache& cache, int64_t size) {
+    if (auto known = state_.load(); known != State::kUnknown) {
+      return known == State::kMatch;
+    }
+    std::call_once(verify_once_, [&] {
+      const bool matches = cache.StorageSize(location_).value_or(-1) == size;
+      // A cache hit can establish the length while storage I/O is in flight.
+      auto unknown = State::kUnknown;
+      state_.compare_exchange_strong(unknown, matches ? State::kMatch : State::kMismatch);
+    });
+    return state_.load() == State::kMatch;
+  }
+
+ private:
+  enum class State { kUnknown, kMatch, kMismatch };
+  std::string location_;
+  std::atomic<State> state_{State::kUnknown};
+  std::once_flag verify_once_;
+};
+
 class CachedInputFile : public InputFile {
  public:
   CachedInputFile(std::unique_ptr<InputFile> input, std::shared_ptr<ContentCache> cache,
                   int64_t size, uint64_t generation,
-                  std::optional<std::string> verify_location)
+                  std::shared_ptr<FileLengthHint> length_hint)
       : input_(std::move(input)),
         cache_(std::move(cache)),
         location_(input_->location()),
         size_(size),
         generation_(generation),
-        verify_location_(std::move(verify_location)) {}
+        length_hint_(std::move(length_hint)) {}
   CachedInputFile(std::string location, MetadataContent content)
       : location_(std::move(location)),
         size_(static_cast<int64_t>(content->size())),
         content_(std::move(content)) {}
+  const std::shared_ptr<FileLengthHint>& length_hint() const { return length_hint_; }
   std::string_view location() const override { return location_; }
   Result<int64_t> Size() const override { return size_; }
   Result<std::unique_ptr<SeekableInputStream>> Open() override {
@@ -306,19 +336,20 @@ class CachedInputFile : public InputFile {
       return content_;
     }
     auto lookup = cache_->FindForHandle(location_, generation_, size_);
-    if (verify_location_) {
-      // A cached entry establishes whether the hint covers the full immutable file.
-      // Consult storage only on a miss that could populate the cache.
-      std::call_once(verify_once_, [&] {
-        whole_file_ = lookup.content ||
-                      (lookup.can_load &&
-                       cache_->StorageSize(*verify_location_).value_or(-1) == size_);
-      });
+    using State = ContentCache::LookupResult::State;
+    switch (lookup.state) {
+      case State::kHit:
+      case State::kSizeMismatch:
+        if (length_hint_) {
+          length_hint_->RecordMatch(lookup.state == State::kHit);
+        }
+        return std::move(lookup.content);
+      case State::kCleared:
+        return nullptr;
+      case State::kMiss:
+        break;
     }
-    if (!lookup.can_load) {
-      return std::move(lookup.content);
-    }
-    if (verify_location_ && !whole_file_) {
+    if (length_hint_ && !length_hint_->Matches(*cache_, size_)) {
       return nullptr;
     }
     std::vector<std::byte> bytes(static_cast<size_t>(size_));
@@ -334,9 +365,7 @@ class CachedInputFile : public InputFile {
   std::string location_;
   int64_t size_;
   uint64_t generation_ = 0;
-  std::optional<std::string> verify_location_;
-  std::once_flag verify_once_;
-  bool whole_file_ = false;
+  std::shared_ptr<FileLengthHint> length_hint_;
   MetadataContent content_;
 };
 
@@ -458,11 +487,12 @@ bool ContentCache::CanCache(uint64_t size) const {
 }
 
 MetadataContent ContentCache::Find(std::string_view location, uint64_t* generation) {
-  std::shared_lock storage_lock(storage_.mutex);
-  std::lock_guard lock(mutex_);
+  std::shared_lock storage_lock(storage_.mutex, std::defer_lock);
   if (generation) {
+    storage_lock.lock();
     *generation = registration_->generation;
   }
+  std::lock_guard lock(mutex_);
   return FindLocked(location).content;
 }
 
@@ -472,7 +502,10 @@ ContentCache::LookupResult ContentCache::FindForHandle(std::string_view location
   std::shared_lock storage_lock(storage_.mutex);
   std::lock_guard lock(mutex_);
   auto result = FindLocked(location, size);
-  result.can_load = result.can_load && generation == registration_->generation;
+  if (result.state == LookupResult::State::kMiss &&
+      generation != registration_->generation) {
+    result.state = LookupResult::State::kCleared;
+  }
   return result;
 }
 
@@ -480,17 +513,20 @@ ContentCache::LookupResult ContentCache::FindLocked(std::string_view location,
                                                     std::optional<int64_t> size) {
   auto files = registration_->last_files.lock();
   if (!files) {
-    return {.content = nullptr, .can_load = true};
+    return {.state = LookupResult::State::kMiss};
   }
   bool matches_size = true;
   const auto* file = files->FindAndPromoteIf(location, [&](const MetadataContent& value) {
     matches_size = !size || std::cmp_equal(value->size(), *size);
     return matches_size;
   });
-  if (!file || !registry_->IsActive(*registration_, files, /*promote=*/matches_size)) {
-    return {.content = nullptr, .can_load = true};
+  if (!matches_size) {
+    return {.state = LookupResult::State::kSizeMismatch};
   }
-  return {.content = matches_size ? *file : nullptr, .can_load = false};
+  if (!file || !registry_->PromoteIfActive(*registration_, files)) {
+    return {.state = LookupResult::State::kMiss};
+  }
+  return {.state = LookupResult::State::kHit, .content = *file};
 }
 
 MetadataContent ContentCache::Insert(std::string_view location, MetadataContent content,
@@ -514,10 +550,7 @@ MetadataContent ContentCache::Insert(std::string_view location, MetadataContent 
   return content;
 }
 
-void ContentCache::Clear() {
-  std::lock_guard lock(storage_.mutex);
-  registry_->Clear(storage_, *registration_);
-}
+void ContentCache::Clear() { registry_->Clear(storage_, *registration_); }
 
 Result<std::unique_ptr<InputFile>> ContentCache::NewInputFile(
     std::string location, std::optional<size_t> length) {
@@ -550,12 +583,16 @@ Result<std::unique_ptr<InputFile>> ContentCache::NewInputFileOnMiss(
     return Invalid("File size {} for {} does not fit in size_t", size, input->location());
   }
   auto cache = CanCache(size) ? shared_from_this() : nullptr;
-  std::optional<std::string> verify_location;
-  if (cache && length && std::cmp_equal(size, *length)) {
-    verify_location = std::move(location);
+  std::shared_ptr<FileLengthHint> length_hint;
+  if (length && std::cmp_equal(size, *length)) {
+    if (const auto* inner = dynamic_cast<const CachedInputFile*>(input.get())) {
+      length_hint = inner->length_hint();
+    } else {
+      length_hint = std::make_shared<FileLengthHint>(std::move(location));
+    }
   }
   return std::make_unique<CachedInputFile>(std::move(input), std::move(cache), size,
-                                           generation, std::move(verify_location));
+                                           generation, std::move(length_hint));
 }
 
 Result<int64_t> ContentCache::StorageSize(const std::string& location) const {

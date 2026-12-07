@@ -19,7 +19,9 @@
 
 #include <array>
 #include <barrier>
+#include <chrono>
 #include <cstdint>
+#include <future>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -505,6 +507,84 @@ class CountingFileIO : public MockFileIO {
   int unhinted_calls = 0;
 };
 
+TEST(MetadataCacheTest, WarmOpenDoesNotWaitForStorageSizeVerification) {
+  using namespace std::chrono_literals;
+  class Storage : public MockFileIO {
+   public:
+    MOCK_METHOD((Result<std::unique_ptr<InputFile>>), NewInputFile, (std::string),
+                (override));
+  };
+  auto storage = std::make_shared<Storage>();
+  storage->AddFile("manifest", "aaaa");
+  auto cache = MakeCache(storage, ContentCacheOptions{.max_total_bytes = 4});
+  ICEBERG_UNWRAP_OR_FAIL(auto input, cache->NewInputFile("manifest", 4));
+
+  std::promise<void> verifying, resume;
+  EXPECT_CALL(*storage, NewInputFile("manifest"))
+      .WillOnce([&](std::string) -> Result<std::unique_ptr<InputFile>> {
+        verifying.set_value();
+        resume.get_future().wait();
+        return IOError("size lookup failed");
+      });
+  auto cold = std::async(std::launch::async, [&] { return input->Open(); });
+  if (verifying.get_future().wait_for(5s) != std::future_status::ready) {
+    resume.set_value();
+    FAIL() << "The cold open did not start size verification";
+  }
+  auto bytes = std::make_shared<const std::vector<std::byte>>(4, std::byte{'a'});
+  cache->Insert("manifest", bytes, 0);
+  auto warm = std::async(std::launch::async, [&] { return input->Open(); });
+  EXPECT_EQ(warm.wait_for(5s), std::future_status::ready);
+  resume.set_value();
+  EXPECT_THAT(warm.get(), IsOk());
+  EXPECT_THAT(cold.get(), IsOk());
+
+  // A late storage error cannot undo the length established by the warm hit.
+  cache->Insert("other", bytes, 0);
+  ASSERT_FALSE(cache->Find("manifest"));
+  EXPECT_THAT(input->Open(), IsOk());
+  EXPECT_TRUE(cache->Find("manifest"));
+}
+
+TEST(MetadataCacheTest, NestedAdaptersVerifyAHintOnce) {
+  for (size_t hint : {4, 8}) {
+    for (size_t middle_limit : {1, 8}) {
+      SCOPED_TRACE(hint);
+      SCOPED_TRACE(middle_limit);
+      auto storage = std::make_shared<CountingFileIO>();
+      storage->AddFile("manifest", "manifest");
+      auto inner = MakeCache(storage);
+      auto middle = MakeCache(inner->Wrap(),
+                              ContentCacheOptions{.max_content_length = middle_limit});
+      auto outer = MakeCache(middle->Wrap());
+      ICEBERG_UNWRAP_OR_FAIL(auto input, outer->NewInputFile("manifest", hint));
+      EXPECT_EQ(storage->unhinted_calls, 0);
+      ICEBERG_UNWRAP_OR_FAIL(auto stream, input->Open());
+      std::array<std::byte, 8> bytes;
+      EXPECT_THAT(stream->Read(bytes), HasValue(::testing::Eq(hint)));
+      EXPECT_THAT(input->Open(), IsOk());
+      EXPECT_EQ(storage->unhinted_calls, 1);
+      EXPECT_EQ(static_cast<bool>(inner->Find("manifest")), hint == 8);
+      EXPECT_EQ(static_cast<bool>(middle->Find("manifest")),
+                hint == 8 && middle_limit == 8);
+      EXPECT_EQ(static_cast<bool>(outer->Find("manifest")), hint == 8);
+    }
+  }
+}
+
+TEST(MetadataCacheTest, ClearedOuterHandleCanStillFillInnerCache) {
+  auto storage = std::make_shared<CountingFileIO>();
+  storage->AddFile("manifest", "data");
+  auto inner = MakeCache(storage);
+  auto outer = MakeCache(inner->Wrap());
+  ICEBERG_UNWRAP_OR_FAIL(auto input, outer->NewInputFile("manifest", 4));
+  outer->Clear();
+  EXPECT_THAT(input->Open(), IsOk());
+  EXPECT_EQ(storage->unhinted_calls, 1);
+  EXPECT_TRUE(inner->Find("manifest"));
+  EXPECT_FALSE(outer->Find("manifest"));
+}
+
 TEST(MetadataCacheTest, OpenRespectsHandleSizeWhenALongerEntryIsAlreadyCached) {
   auto storage = std::make_shared<CountingFileIO>();
   storage->AddFile("manifest.avro", "manifest");
@@ -708,7 +788,7 @@ TEST(MetadataCacheTest, SizeMismatchDoesNotPromoteAFileWithinItsTable) {
   cache->Insert("b", bytes, 0);
   auto lookup = cache->FindForHandle("a", 0, 1);
   EXPECT_FALSE(lookup.content);
-  EXPECT_FALSE(lookup.can_load);
+  EXPECT_EQ(lookup.state, internal::ContentCache::LookupResult::State::kSizeMismatch);
   cache->Insert("c", bytes, 0);
   EXPECT_FALSE(cache->Find("a"));
   EXPECT_EQ(cache->Find("b"), bytes);
@@ -788,6 +868,37 @@ TEST(MetadataCacheTest, GlobalEvictionReleasesBytesAndReadersKeepTheirContent) {
   EXPECT_EQ(out, (std::array<std::byte, 8>{}));
   reader.reset();
   EXPECT_TRUE(weak_content.expired());
+}
+
+TEST(MetadataCacheTest, SiblingLookupCanRunWhileClearReleasesBytes) {
+  using namespace std::chrono_literals;
+  std::promise<void> releasing, resume;
+  auto storage = std::make_shared<MockFileIO>();
+  auto table = MakeCache(storage);
+  auto sibling = MakeCache(storage);
+  table->Insert("old",
+                internal::MetadataContent(new std::vector<std::byte>(1),
+                                          [&](const auto* bytes) {
+                                            releasing.set_value();
+                                            resume.get_future().wait();
+                                            delete bytes;
+                                          }),
+                0);
+  auto warm = std::make_shared<const std::vector<std::byte>>(1);
+  sibling->Insert("warm", warm, 0);
+  auto clear = std::async(std::launch::async, [&] { table->Clear(); });
+  if (releasing.get_future().wait_for(5s) != std::future_status::ready) {
+    resume.set_value();
+    FAIL() << "Clear did not release the table's entry";
+  }
+  uint64_t generation;
+  auto read =
+      std::async(std::launch::async, [&] { return sibling->Find("warm", &generation); });
+  EXPECT_EQ(read.wait_for(5s), std::future_status::ready);
+  resume.set_value();
+  clear.get();
+  EXPECT_EQ(read.get(), warm);
+  EXPECT_EQ(generation, 0);
 }
 
 TEST(MetadataCacheTest, DestroyingLastCacheHandleReleasesRetainedBytes) {
