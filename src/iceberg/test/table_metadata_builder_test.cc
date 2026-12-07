@@ -1463,7 +1463,7 @@ TEST(TableMetadataBuilderTest, RemoveSnapshotRef) {
   EXPECT_TRUE(metadata->refs.contains("ref1"));
 }
 
-TEST(TableMetadataBuilderTest, UsesJavaSequenceRulesForParentlessSnapshots) {
+TEST(TableMetadataBuilderTest, ValidatesSnapshotSequencesAtAddAndBuild) {
   auto base = CreateBaseMetadata();
   base->last_sequence_number = 3;
   base->snapshots.push_back(
