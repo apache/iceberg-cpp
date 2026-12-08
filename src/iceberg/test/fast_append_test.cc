@@ -33,6 +33,7 @@
 #include <variant>
 #include <vector>
 
+#include <arrow/result.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -337,6 +338,62 @@ TEST_F(FastAppendTest, AppendNullFile) {
   EXPECT_FALSE(result.has_value());
   EXPECT_THAT(result, HasErrorMessage("Invalid data file: null"));
   EXPECT_THAT(table_->current_snapshot(), HasErrorMessage("No current snapshot"));
+}
+
+TEST_F(FastAppendTest, AbortDeletesStagedManifestsAndPreservesCachedBytes) {
+  auto& io = static_cast<FileIOWithProperties<arrow::ArrowFileSystemFileIO>&>(*file_io_);
+  io.config["io.manifest.cache-enabled"] = "true";
+  ICEBERG_UNWRAP_OR_FAIL(table_, catalog_->LoadTable(table_ident_));
+  ASSERT_TRUE(table_->ManifestCacheEnabled());
+  const auto& manifest_io = internal::ManifestIO(*table_);
+  ICEBERG_UNWRAP_OR_FAIL(auto txn, table_->NewTransaction());
+  ICEBERG_UNWRAP_OR_FAIL(auto append, txn->NewFastAppend());
+  append->AppendFile(file_a_);
+  ASSERT_THAT(append->Commit(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, txn->current().Snapshot());
+  SnapshotReader reader(snapshot.get());
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests, reader.Manifests(file_io_));
+  ASSERT_EQ(manifests.size(), 1U);
+  const std::vector<std::string> staged = {snapshot->manifest_list,
+                                           manifests.front().manifest_path};
+  std::vector<std::string> contents;
+  for (const auto& path : staged) {
+    ICEBERG_UNWRAP_OR_FAIL(auto bytes, manifest_io->ReadFile(path, std::nullopt));
+    contents.push_back(std::move(bytes));
+  }
+
+  ASSERT_THAT(txn->Abort(), IsOk());
+  for (size_t i = 0; i < staged.size(); ++i) {
+    EXPECT_FALSE(io.ReadFile(staged[i], std::nullopt).has_value());
+    EXPECT_THAT(manifest_io->ReadFile(staged[i], std::nullopt),
+                HasValue(::testing::Eq(contents[i])));
+  }
+  table_->ClearManifestCache();
+  for (const auto& path : staged) {
+    EXPECT_FALSE(manifest_io->ReadFile(path, std::nullopt).has_value());
+  }
+}
+
+TEST_F(FastAppendTest, InvalidManifestCacheSettingsDoNotDeleteCommittedFiles) {
+  auto& io = static_cast<FileIOWithProperties<arrow::ArrowFileSystemFileIO>&>(*file_io_);
+  io.config = {{"io.manifest.cache-enabled", "true"},
+               {"io.manifest.cache.max-total-bytes", "invalid"}};
+  ICEBERG_UNWRAP_OR_FAIL(table_, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto txn, table_->NewTransaction());
+  ICEBERG_UNWRAP_OR_FAIL(auto append, txn->NewFastAppend());
+  append->AppendFile(file_a_);
+  ASSERT_THAT(append->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto committed, txn->Commit());
+  EXPECT_FALSE(committed->ManifestCacheEnabled());
+  ICEBERG_UNWRAP_OR_FAIL(auto reloaded, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, reloaded->current_snapshot());
+  SnapshotReader reader(snapshot.get());
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests, reader.Manifests(file_io_));
+  ASSERT_FALSE(manifests.empty());
+  for (const auto& manifest : manifests) {
+    EXPECT_THAT(file_io_->ReadFile(manifest.manifest_path, std::nullopt), IsOk());
+  }
 }
 
 TEST_F(FastAppendTest, AbortIgnoresCleanupDeleteFailure) {

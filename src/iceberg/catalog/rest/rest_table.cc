@@ -48,6 +48,7 @@ Result<std::shared_ptr<RestTable>> RestTable::Make(
     std::shared_ptr<Catalog> catalog, std::string full_name,
     std::shared_ptr<MetricsReporter> reporter, RestScanContext rest_context,
     std::unique_ptr<Labels> labels) {
+  ICEBERG_PRECHECK(io != nullptr, "FileIO cannot be null");
   if (metadata == nullptr) {
     return InvalidArgument("Metadata cannot be null");
   }

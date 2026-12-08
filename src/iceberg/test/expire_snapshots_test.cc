@@ -1109,10 +1109,17 @@ TEST_P(ExpirationLifecycleTest, LaterReferencesSuppressPhysicalDeletion) {
                     {manifest});
   WriteManifestList(current_list, kCurrentSnapshotId, kExpiredSnapshotId,
                     kCurrentSequenceNumber, {});
+  auto& io = static_cast<FileIOWithProperties<arrow::ArrowFileSystemFileIO>&>(*file_io_);
+  io.config["io.manifest.cache-enabled"] = "true";
   RewriteTableWithManifestLists(expired_list, current_list);
   if (retry) {
     FailCommits(1);
   }
+  const auto& manifest_io = internal::ManifestIO(*table_);
+  ICEBERG_UNWRAP_OR_FAIL(auto manifest_bytes,
+                         manifest_io->ReadFile(manifest_path, std::nullopt));
+  ICEBERG_UNWRAP_OR_FAIL(auto list_bytes,
+                         manifest_io->ReadFile(expired_list, std::nullopt));
   ICEBERG_UNWRAP_OR_FAIL(auto txn, table_->NewTransaction());
   ICEBERG_UNWRAP_OR_FAIL(auto expire, txn->NewExpireSnapshots());
   expire->ExpireSnapshotId(kExpiredSnapshotId).CleanupLevel(cleanup_level);
@@ -1140,6 +1147,13 @@ TEST_P(ExpirationLifecycleTest, LaterReferencesSuppressPhysicalDeletion) {
             reattach || cleanup_level == CleanupLevel::kMetadataOnly);
   EXPECT_FALSE(file_io_->ReadFile(manifest_path, std::nullopt).has_value());
   EXPECT_FALSE(file_io_->ReadFile(expired_list, std::nullopt).has_value());
+  EXPECT_THAT(manifest_io->ReadFile(manifest_path, std::nullopt),
+              HasValue(::testing::Eq(manifest_bytes)));
+  EXPECT_THAT(manifest_io->ReadFile(expired_list, std::nullopt),
+              HasValue(::testing::Eq(list_bytes)));
+  table_->ClearManifestCache();
+  EXPECT_FALSE(manifest_io->ReadFile(manifest_path, std::nullopt).has_value());
+  EXPECT_FALSE(manifest_io->ReadFile(expired_list, std::nullopt).has_value());
   if (custom_delete) {
     EXPECT_GT(deletes, 0);
   }
