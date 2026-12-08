@@ -334,6 +334,7 @@ if(ICEBERG_BUILD_BUNDLE)
                    update_sort_order_test.cc
                    update_statistics_test.cc
                    overwrite_files_test.cc
+                   reachable_file_util_test.cc
                    replace_partitions_test.cc)
 
   add_iceberg_test(data_test

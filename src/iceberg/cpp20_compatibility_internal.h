@@ -200,6 +200,7 @@
 #include "iceberg/util/macros.h"
 #include "iceberg/util/partition_value_util.h"
 #include "iceberg/util/property_util.h"
+#include "iceberg/util/reachable_file_util.h"
 #include "iceberg/util/retry_util.h"
 #include "iceberg/util/snapshot_util.h"
 #include "iceberg/util/stream.h"
