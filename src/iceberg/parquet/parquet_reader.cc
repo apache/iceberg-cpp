@@ -21,9 +21,7 @@
 
 #include <limits>
 #include <numeric>
-#include <span>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -90,78 +88,47 @@ Result<SchemaProjection> BuildProjection(
   return Project(read_schema, reader->manifest(), id_to_constant);
 }
 
-Status ValidateListTypes(const ::arrow::Field& field, const FieldProjection& projection,
-                         bool use_large_list, const std::string& path);
-
-Status ValidateStructListTypes(std::span<const std::shared_ptr<::arrow::Field>> fields,
-                               std::span<const FieldProjection> projections,
-                               bool use_large_list, std::string_view prefix) {
-  for (const auto& field_projection : projections) {
-    if (field_projection.kind != FieldProjection::Kind::kProjected) {
-      continue;
-    }
-    const auto index = std::get<size_t>(field_projection.from);
-    if (index >= fields.size()) {
-      return InvalidArgument("Parquet field index {} out of bound {}", index,
-                             fields.size());
-    }
-    const auto& field = *fields[index];
-    const auto path =
-        prefix.empty() ? field.name() : std::string(prefix) + "." + field.name();
-    ICEBERG_RETURN_UNEXPECTED(
-        ValidateListTypes(field, field_projection, use_large_list, path));
-  }
-  return {};
-}
-
 // Stored ARROW:schema metadata can override ArrowReaderProperties::set_list_type().
 // Reject a conflicting output layout before any arrays are interpreted or emitted.
-Status ValidateListTypes(const ::arrow::Field& field, const FieldProjection& projection,
-                         bool use_large_list, const std::string& path) {
-  if (projection.kind != FieldProjection::Kind::kProjected) {
-    return {};
-  }
-  const auto& type = *field.type();
-  switch (type.id()) {
-    case ::arrow::Type::LIST:
-    case ::arrow::Type::LARGE_LIST: {
-      const auto expected =
-          use_large_list ? ::arrow::Type::LARGE_LIST : ::arrow::Type::LIST;
-      if (type.id() != expected) {
-        return NotSupported(
-            "Parquet reader cannot honor read.arrow.use-large-list={} for field '{}': "
-            "expected {}, but the stored Arrow schema produces {}. "
-            "Converting list offset widths is not supported",
-            use_large_list, path, use_large_list ? "large_list" : "list", type.name());
-      }
-      if (projection.children.size() != 1) {
-        return InvalidArgument("Expected 1 projection for list, got: {}",
-                               projection.children.size());
-      }
-      const auto& elem = *type.field(0);
-      return ValidateListTypes(elem, projection.children[0], use_large_list,
-                               path + "." + elem.name());
+Status ValidateListTypes(const ::arrow::FieldVector& fields,
+                         const std::vector<FieldProjection>& projections,
+                         bool use_large_list, const std::string& prefix = "") {
+  const auto disallowed =
+      use_large_list ? ::arrow::Type::LIST : ::arrow::Type::LARGE_LIST;
+  for (const auto& proj : projections) {
+    if (proj.kind != FieldProjection::Kind::kProjected) {
+      continue;
     }
-    case ::arrow::Type::STRUCT:
-      return ValidateStructListTypes(type.fields(), projection.children, use_large_list,
-                                     path);
-    case ::arrow::Type::MAP: {
-      if (projection.children.size() != 2) {
-        return InvalidArgument("Expected 2 projections for map, got: {}",
-                               projection.children.size());
-      }
-      const auto& map_type = internal::checked_cast<const ::arrow::MapType&>(type);
-      const auto entries_path = path + "." + map_type.value_field()->name();
-      const auto& key = *map_type.key_field();
-      ICEBERG_RETURN_UNEXPECTED(ValidateListTypes(
-          key, projection.children[0], use_large_list, entries_path + "." + key.name()));
-      const auto& item = *map_type.item_field();
-      return ValidateListTypes(item, projection.children[1], use_large_list,
-                               entries_path + "." + item.name());
+    const auto index = std::get<size_t>(proj.from);
+    ICEBERG_PRECHECK(index < fields.size(), "Parquet field index {} out of bound {}",
+                     index, fields.size());
+    const auto& field = *fields[index];
+    const auto& type = *field.type();
+    const auto path = prefix.empty() ? field.name() : prefix + "." + field.name();
+    if (type.id() == disallowed) {
+      return NotSupported(
+          "Parquet reader cannot honor read.arrow.use-large-list={} for field '{}': "
+          "expected {}, but the stored Arrow schema produces {}. "
+          "Converting list offset widths is not supported",
+          use_large_list, path, use_large_list ? "large_list" : "list", type.name());
     }
-    default:
-      return {};
+    if (proj.children.empty()) {
+      continue;
+    }
+    if (type.id() == ::arrow::Type::MAP) {
+      // Map projections place key/value directly in children, skipping the entries
+      // struct.
+      const auto& entries =
+          *internal::checked_cast<const ::arrow::MapType&>(type).value_field();
+      ICEBERG_RETURN_UNEXPECTED(ValidateListTypes(entries.type()->fields(), proj.children,
+                                                  use_large_list,
+                                                  path + "." + entries.name()));
+    } else {
+      ICEBERG_RETURN_UNEXPECTED(
+          ValidateListTypes(type.fields(), proj.children, use_large_list, path));
+    }
   }
+  return {};
 }
 
 }  // namespace
@@ -424,8 +391,8 @@ class ParquetReader::Impl {
     // Validate only projected fields read from the file. Missing fields and unprojected
     // anchor columns are not read into output arrays by ProjectRecordBatch.
     ICEBERG_RETURN_UNEXPECTED(
-        ValidateStructListTypes(context->record_batch_reader_->schema()->fields(),
-                                projection_.fields, use_large_list_, /*prefix=*/""));
+        ValidateListTypes(context->record_batch_reader_->schema()->fields(),
+                          projection_.fields, use_large_list_));
     context_ = std::move(context);
     return {};
   }
