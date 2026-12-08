@@ -455,7 +455,7 @@ MetadataContent ContentCache::Find(std::string_view location) {
 
 ContentCache::Lookup ContentCache::FindForLoad(std::string_view location) {
   std::lock_guard lock(mutex_);
-  return {FindLocked(location), generation_};
+  return {.content = FindLocked(location), .generation = generation_};
 }
 
 MetadataContent ContentCache::FindLocked(std::string_view location) {

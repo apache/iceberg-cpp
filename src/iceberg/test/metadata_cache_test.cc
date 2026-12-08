@@ -509,7 +509,8 @@ TEST(MetadataCacheTest, WarmOpenDoesNotWaitForStorageSizeVerification) {
   auto cache = MakeCache(storage, ContentCacheOptions{.max_total_bytes = 4});
   ICEBERG_UNWRAP_OR_FAIL(auto input, cache->NewInputFile("manifest", 4));
 
-  std::promise<void> verifying, resume;
+  std::promise<void> verifying;
+  std::promise<void> resume;
   EXPECT_CALL(*storage, NewInputFile("manifest"))
       .WillOnce([&](std::string) -> Result<std::unique_ptr<InputFile>> {
         verifying.set_value();
@@ -951,7 +952,8 @@ TEST(MetadataCacheTest, LookupCanRunWhileClearOrEvictionReleasesBytes) {
   for (bool evict : {false, true}) {
     SCOPED_TRACE(evict ? "global eviction" : "explicit clear");
     ScopedGlobalCacheLimit limit(evict ? 1 : 2);
-    std::promise<void> releasing, resume;
+    std::promise<void> releasing;
+    std::promise<void> resume;
     auto storage = std::make_shared<MockFileIO>();
     auto table = MakeCache(storage);
     auto sibling = MakeCache(storage);
