@@ -499,6 +499,47 @@ TEST(PartitionSpecTest, ValidateRedundantPartitionsAllowedCases) {
     auto result = PartitionSpec::Make(schema, 1, {single_field}, false);
     EXPECT_THAT(result, IsOk());
   }
+
+  // Test: multiple void transforms on the same source field (allowed for v1 specs
+  // after dropping partition fields multiple times)
+  {
+    PartitionField void1(2, 1000, "id", Transform::Void());
+    PartitionField void2(2, 1001, "id_trunc_10", Transform::Void());
+    PartitionField bucket(2, 1002, "id_bucket_16", Transform::Bucket(16));
+
+    auto result = PartitionSpec::Make(schema, 1, {void1, void2, bucket}, false);
+    EXPECT_THAT(result, IsOk());
+
+    // Duplicate partition names are still rejected for void transforms.
+    PartitionField void_dup_name(2, 1001, "id", Transform::Void());
+    auto dup_name_result = PartitionSpec::Make(schema, 1, {void1, void_dup_name}, false);
+    EXPECT_THAT(dup_name_result, IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(dup_name_result,
+                HasErrorMessage("Cannot use partition name more than once"));
+
+    // Non-void redundant transforms are still rejected alongside void transforms.
+    PartitionField bucket_dup(2, 1003, "id_bucket_16_dup", Transform::Bucket(16));
+    auto dup_bucket_result =
+        PartitionSpec::Make(schema, 1, {void1, bucket, bucket_dup}, false);
+    EXPECT_THAT(dup_bucket_result, IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(dup_bucket_result, HasErrorMessage("Cannot add redundant partition"));
+
+    // Deserializing a bound v1 spec with multiple void fields on the same source column.
+    nlohmann::json spec_json = R"({
+      "spec-id": 1,
+      "fields": [
+        {"source-id": 2, "field-id": 1000, "name": "id", "transform": "void"},
+        {"source-id": 2, "field-id": 1001, "name": "id_trunc_10", "transform": "void"},
+        {"source-id": 2, "field-id": 1002, "name": "id_bucket_16", "transform": "bucket[16]"}
+      ]
+    })"_json;
+    auto shared_schema =
+        std::make_shared<Schema>(std::vector<SchemaField>{ts_field, id_field, name_field},
+                                 Schema::kInitialSchemaId);
+    ICEBERG_UNWRAP_OR_FAIL(auto parsed_spec,
+                           PartitionSpecFromJson(shared_schema, spec_json, 1));
+    EXPECT_EQ(*parsed_spec, *result.value());
+  }
 }
 
 TEST(PartitionSpecTest, ValidateRedundantPartitionsIdentityTransforms) {

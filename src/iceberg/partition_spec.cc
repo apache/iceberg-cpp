@@ -302,6 +302,12 @@ Status PartitionSpec::ValidateRedundantPartitions(const PartitionSpec& spec) {
   std::map<std::pair<int32_t, std::string>, const PartitionField*> dedup_fields;
 
   for (const auto& field : spec.fields()) {
+    // Skip void transforms: a v1 partition spec keeps a void field for each dropped
+    // partition field, so multiple void fields may share the same source column.
+    if (field.transform()->transform_type() == TransformType::kVoid) {
+      continue;
+    }
+
     // The dedup name is provided by the transform's DedupName() method
     // which typically returns the transform's string representation
     auto dedup_key = std::make_pair(field.source_id(), field.transform()->DedupName());
