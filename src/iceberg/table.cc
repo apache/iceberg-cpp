@@ -134,28 +134,35 @@ Status Table::SetManifestCacheLimit(int32_t max_caches) {
   return {};
 }
 
+bool Table::CanReuseManifestCache(const Table& source) const {
+  return content_cache_ && source.content_cache_ && io_ == source.io_ &&
+         uuid() == source.uuid() &&
+         content_cache_->options() == source.content_cache_->options();
+}
+
 void Table::ReuseManifestCache(const Table& source) {
-  if (!content_cache_ || !source.content_cache_ || io_ != source.io_ ||
-      uuid() != source.uuid() ||
-      content_cache_->options() != source.content_cache_->options()) {
-    return;
+  if (CanReuseManifestCache(source)) {
+    content_cache_ = source.content_cache_;
+    manifest_io_ = source.manifest_io_;
   }
-  content_cache_ = source.content_cache_;
-  manifest_io_ = source.manifest_io_;
 }
 
 const std::string& Table::uuid() const { return metadata_->table_uuid; }
 
 Status Table::Refresh() {
   ICEBERG_ASSIGN_OR_RAISE(auto refreshed_table, catalog_->LoadTable(identifier_));
-  refreshed_table->ReuseManifestCache(*this);
-  // Credentials and I/O configuration can change even when metadata is unchanged.
-  content_cache_ = std::move(refreshed_table->content_cache_);
-  manifest_io_ = std::move(refreshed_table->manifest_io_);
-  io_ = std::move(refreshed_table->io_);
+  if (!CanReuseManifestCache(*refreshed_table)) {
+    content_cache_ = refreshed_table->content_cache_;
+    manifest_io_ = refreshed_table->manifest_io_;
+  }
+  // A table-scoped catalog may carry new storage credentials for subsequent commits.
+  if (io_ != refreshed_table->io_) {
+    io_ = refreshed_table->io_;
+    catalog_ = refreshed_table->catalog_;
+  }
   if (metadata_location_ != refreshed_table->metadata_file_location()) {
-    metadata_ = std::move(refreshed_table->metadata_);
-    metadata_location_ = std::string(refreshed_table->metadata_file_location());
+    metadata_ = refreshed_table->metadata_;
+    metadata_location_ = refreshed_table->metadata_location_;
     metadata_cache_ = std::make_unique<TableMetadataCache>(metadata_.get());
   }
   return {};

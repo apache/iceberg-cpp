@@ -211,9 +211,9 @@ Result<std::vector<ManifestFile>> RewriteManifests::Apply(
   ICEBERG_PRECHECK(snapshot != nullptr,
                    "Cannot rewrite manifests without a current snapshot");
 
+  const auto& manifest_io = internal::ManifestIO(*ctx_->table);
   SnapshotReader snapshot_reader(snapshot.get());
-  ICEBERG_ASSIGN_OR_RAISE(auto current_manifests,
-                          snapshot_reader.Manifests(ctx_->table->io()));
+  ICEBERG_ASSIGN_OR_RAISE(auto current_manifests, snapshot_reader.Manifests(manifest_io));
 
   auto current_manifest_set =
       current_manifests | std::ranges::to<std::unordered_set<ManifestFile>>();
@@ -224,7 +224,7 @@ Result<std::vector<ManifestFile>> RewriteManifests::Apply(
   if (base().format_version > 1) {
     for (auto it = added_manifests_.begin(); it != added_manifests_.end();) {
       ICEBERG_ASSIGN_OR_RAISE(auto format_version,
-                              ReadManifestFormatVersion(*it, ctx_->table->io()));
+                              ReadManifestFormatVersion(*it, manifest_io));
       if (format_version == 1) {
         // Reusing a v1 manifest with a new positive commit sequence would leave
         // its EXISTING entries without sequence numbers. Copy it on this apply,
@@ -371,8 +371,8 @@ Result<ManifestFile> RewriteManifests::CopyManifest(const ManifestFile& manifest
   ICEBERG_ASSIGN_OR_RAISE(auto schema, base().Schema());
   ICEBERG_ASSIGN_OR_RAISE(auto spec,
                           base().PartitionSpecById(manifest.partition_spec_id));
-  return CopyRewriteManifest(manifest, ctx_->table->io(), schema, spec, SnapshotId(),
-                             ManifestPath(), base().format_version);
+  return CopyRewriteManifest(manifest, internal::ManifestIO(*ctx_->table), schema, spec,
+                             SnapshotId(), ManifestPath(), base().format_version);
 }
 
 Status RewriteManifests::AppendEntry(const ManifestEntry& entry,
@@ -426,7 +426,7 @@ Status RewriteManifests::PerformRewrite(std::span<const ManifestFile> current_ma
   Reset();
 
   ICEBERG_ASSIGN_OR_RAISE(auto schema, base().Schema());
-  auto file_io = ctx_->table->io();
+  auto file_io = internal::ManifestIO(*ctx_->table);
 
   // Open a bounded batch of streams concurrently, then consume entries incrementally.
   // Without an executor, keep only one reader open at a time.

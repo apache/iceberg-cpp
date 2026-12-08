@@ -459,6 +459,20 @@ TEST_F(LocalFileIOTest, SizeUsesFileInfoWithoutOpeningStream) {
   EXPECT_TRUE(fs->opened_inputs.back()->closed());
 }
 
+TEST_F(LocalFileIOTest, UnhintedHandleObservesAnOverwrite) {
+  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "9"), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto input, file_io_->NewInputFile(temp_filepath_));
+  ASSERT_THAT(input->Size(), HasValue(::testing::Eq(1)));
+
+  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "10"), IsOk());
+  EXPECT_THAT(input->Size(), HasValue(::testing::Eq(2)));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, input->Open());
+  std::string data(2, ' ');
+  ASSERT_THAT(stream->ReadFully(0, std::as_writable_bytes(std::span(data))), IsOk());
+  EXPECT_EQ(data, "10");
+  EXPECT_THAT(stream->Close(), IsOk());
+}
+
 TEST_F(LocalFileIOTest, CachedInputCreationUsesFileInfoWithoutOpeningStream) {
   auto fs = std::make_shared<TrackingLocalFileSystem>();
   auto file_io = std::make_shared<FileIOWithProperties<arrow::ArrowFileSystemFileIO>>(fs);

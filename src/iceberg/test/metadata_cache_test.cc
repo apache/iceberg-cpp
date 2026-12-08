@@ -1554,6 +1554,33 @@ TEST(MetadataCacheTest, CompatibleRefreshPreservesCachedContent) {
   EXPECT_EQ(io.open_count, 2);
 }
 
+TEST(MetadataCacheTest, RepeatedRefreshPreservesCatalogOwnedTable) {
+  CountingMockFileIO io;
+  const std::unordered_map<std::string, std::string> props = {
+      {ContentCacheProperties::kEnabled.key(), "true"}};
+  ICEBERG_UNWRAP_OR_FAIL(auto table, MakeCachedTable(io, props));
+  ICEBERG_UNWRAP_OR_FAIL(auto loaded, MakeCachedTable(io, props, "metadata-2.json"));
+  const auto loaded_metadata = loaded->metadata();
+  const auto loaded_io = loaded->io();
+  io.AddFile("manifest.avro", "manifest");
+  ASSERT_THAT(ReadCached(*internal::ManifestIO(*loaded), "manifest.avro"), IsOk());
+  io.RemoveFile("manifest.avro");
+
+  auto catalog = std::dynamic_pointer_cast<MockCatalog>(table->catalog());
+  EXPECT_CALL(*catalog, LoadTable(::testing::_))
+      .Times(2)
+      .WillRepeatedly(::testing::Return(loaded));
+  ASSERT_THAT(table->Refresh(), IsOk());
+  ASSERT_EQ(loaded->metadata(), loaded_metadata);
+  ASSERT_EQ(loaded->io(), loaded_io);
+  ASSERT_THAT(table->Refresh(), IsOk());
+  EXPECT_EQ(table->metadata(), loaded_metadata);
+  table->ClearManifestCache();
+  ASSERT_NE(internal::ManifestIO(*loaded), nullptr);
+  EXPECT_THAT(ReadCached(*internal::ManifestIO(*loaded), "manifest.avro"),
+              HasValue(::testing::Eq("manifest")));
+}
+
 TEST(MetadataCacheTest, RefreshWithChangedLimitsReplacesCache) {
   CountingMockFileIO io;
   io.AddFile("manifest.avro", "manifest");

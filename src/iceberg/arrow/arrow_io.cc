@@ -435,8 +435,7 @@ class ArrowInputFile : public InputFile {
       return IOError("Not a regular file: {}", location_);
     }
     if (info.size() != ::arrow::fs::kNoSize) {
-      file_size_ = info.size();
-      return *file_size_;
+      return info.size();
     }
     // Some filesystems report a file without a size.
     ICEBERG_ARROW_ASSIGN_OR_RETURN(auto input, fs_->OpenInputFile(info));
@@ -450,7 +449,6 @@ class ArrowInputFile : public InputFile {
     }
     ICEBERG_ARROW_ASSIGN_OR_RETURN(auto size, std::move(size_result));
     ICEBERG_ARROW_RETURN_NOT_OK(close_status);
-    file_size_ = size;
     return size;
   }
 
@@ -467,9 +465,7 @@ class ArrowInputFile : public InputFile {
   std::shared_ptr<::arrow::fs::FileSystem> fs_;
   std::string location_;
   std::string path_;
-  // Set by Size() so a later Open() can skip the size lookup. Not synchronized: like
-  // other InputFile handles, this one is not shared across threads.
-  mutable std::optional<int64_t> file_size_;
+  const std::optional<int64_t> file_size_;
 };
 
 class ArrowOutputFile : public OutputFile {

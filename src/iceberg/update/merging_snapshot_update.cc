@@ -934,6 +934,15 @@ Result<std::vector<ManifestFile>> MergingSnapshotUpdate::Apply(
   }
 
   ICEBERG_RETURN_UNEXPECTED(ManagersReady());
+  // Refresh may replace the FileIO between staging and replay.
+  const auto& manifest_io = internal::ManifestIO(*ctx_->table);
+  if (data_filter_manager_->file_io_ != manifest_io) {
+    ICEBERG_RETURN_UNEXPECTED(CleanUncommittedManagers({}));
+    data_filter_manager_->file_io_ = manifest_io;
+    delete_filter_manager_->file_io_ = manifest_io;
+    data_merge_manager_->file_io_ = manifest_io;
+    delete_merge_manager_->file_io_ = manifest_io;
+  }
 
   // Re-validate buffered delete files against the current format version. A format
   // upgrade between staging and commit could make previously-valid files invalid.
