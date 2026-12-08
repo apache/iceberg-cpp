@@ -22,7 +22,6 @@
 #include <limits>
 #include <utility>
 
-#include "iceberg/file_io_internal.h"
 #include "iceberg/util/error_util_internal.h"
 #include "iceberg/util/macros.h"
 
@@ -55,12 +54,6 @@ Result<std::string> FileIO::ReadFile(const std::string& file_location,
     ICEBERG_ASSIGN_OR_RAISE(input_file, NewInputFile(file_location));
     ICEBERG_ASSIGN_OR_RAISE(read_size, input_file->Size());
   }
-  return internal::ReadFile(*input_file, file_location, read_size);
-}
-
-Result<std::string> internal::ReadFile(InputFile& input_file,
-                                       std::string_view file_location,
-                                       int64_t read_size) {
   if (!std::in_range<size_t>(read_size)) {
     return Invalid("File size {} for {} does not fit in size_t", read_size,
                    file_location);
@@ -68,7 +61,7 @@ Result<std::string> internal::ReadFile(InputFile& input_file,
 
   auto size = static_cast<size_t>(read_size);
   std::string content(size, '\0');
-  ICEBERG_ASSIGN_OR_RAISE(auto stream, input_file.Open());
+  ICEBERG_ASSIGN_OR_RAISE(auto stream, input_file->Open());
   Status read_status = {};
   if (size > 0) {
     auto bytes = std::as_writable_bytes(std::span(content.data(), content.size()));

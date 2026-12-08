@@ -376,15 +376,15 @@ TEST(ArrowFileIOTest, BatchDeleteThroughAliasPreservesCachedReadsUntilClear) {
   const std::string alias = "s3a://manifest.avro";
   const std::string other = "s3://other.avro";
   std::shared_ptr<FileIO> storage = arrow::ArrowFileSystemFileIO::MakeMockFileIO();
-  auto cache =
-      std::make_shared<internal::ContentCache>(storage, internal::ContentCacheOptions{});
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto cache, internal::ContentCache::Make(storage, internal::ContentCacheOptions{}));
   auto adapter = cache->Wrap();
   ASSERT_THAT(storage->WriteFile(canonical, "old"), IsOk());
   ASSERT_THAT(storage->WriteFile(other, "keep"), IsOk());
   ASSERT_THAT(adapter->ReadFile(other, std::nullopt), HasValue(::testing::Eq("keep")));
   ASSERT_THAT(adapter->ReadFile(canonical, std::nullopt), HasValue(::testing::Eq("old")));
   ASSERT_THAT(adapter->ReadFile(alias, std::nullopt), HasValue(::testing::Eq("old")));
-  ASSERT_THAT(adapter->DeleteFiles({alias, other}), IsOk());
+  ASSERT_THAT(storage->DeleteFiles({alias, other}), IsOk());
   EXPECT_THAT(adapter->ReadFile(canonical, std::nullopt), HasValue(::testing::Eq("old")));
   EXPECT_THAT(adapter->ReadFile(alias, std::nullopt), HasValue(::testing::Eq("old")));
   EXPECT_THAT(adapter->ReadFile(other, std::nullopt), HasValue(::testing::Eq("keep")));
@@ -398,8 +398,10 @@ TEST_F(LocalFileIOTest, HintedStreamEndsAtReportedSizeAcrossCacheLimits) {
   ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "12345678"), IsOk());
   for (size_t limit : {8, 2}) {
     SCOPED_TRACE(limit);
-    auto cache = std::make_shared<internal::ContentCache>(
-        file_io_, internal::ContentCacheOptions{.max_content_length = limit});
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto cache,
+        internal::ContentCache::Make(
+            file_io_, internal::ContentCacheOptions{.max_content_length = limit}));
     ICEBERG_UNWRAP_OR_FAIL(auto file, cache->Wrap()->NewInputFile(temp_filepath_, 4));
     ASSERT_THAT(file->Size(), HasValue(::testing::Eq(4)));
     ICEBERG_UNWRAP_OR_FAIL(auto stream, file->Open());
@@ -418,8 +420,10 @@ TEST_F(LocalFileIOTest, HintedPrefixCanReopenAfterAnUnrelatedWrite) {
   for (size_t limit : {8, 2}) {
     SCOPED_TRACE(limit);
     const auto other_path = CreateNewTempFilePath();
-    auto cache = std::make_shared<internal::ContentCache>(
-        file_io_, internal::ContentCacheOptions{.max_content_length = limit});
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto cache,
+        internal::ContentCache::Make(
+            file_io_, internal::ContentCacheOptions{.max_content_length = limit}));
     auto adapter = cache->Wrap();
     ICEBERG_UNWRAP_OR_FAIL(auto file, adapter->NewInputFile(temp_filepath_, 4));
     ICEBERG_UNWRAP_OR_FAIL(auto first, file->Open());
@@ -440,19 +444,16 @@ TEST_F(LocalFileIOTest, HintedPrefixCanReopenAfterAnUnrelatedWrite) {
   }
 }
 
-TEST_F(LocalFileIOTest, DeletingThroughAliasPreservesSiblingCache) {
-  auto cache =
-      std::make_shared<internal::ContentCache>(file_io_, internal::ContentCacheOptions{});
+TEST_F(LocalFileIOTest, DeletingThroughStorageAliasPreservesCache) {
+  ICEBERG_UNWRAP_OR_FAIL(auto cache, internal::ContentCache::Make(
+                                         file_io_, internal::ContentCacheOptions{}));
   auto reader = cache->Wrap();
-  auto cleaner =
-      std::make_shared<internal::ContentCache>(file_io_, internal::ContentCacheOptions{})
-          ->Wrap();
   const std::filesystem::path path(temp_filepath_);
   const auto alias = (path.parent_path() / "." / path.filename()).string();
   ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "manifest"), IsOk());
   ASSERT_THAT(reader->ReadFile(temp_filepath_, std::nullopt),
               HasValue(::testing::Eq("manifest")));
-  ASSERT_THAT(cleaner->DeleteFile(alias), IsOk());
+  ASSERT_THAT(file_io_->DeleteFile(alias), IsOk());
   EXPECT_THAT(file_io_->ReadFile(temp_filepath_, std::nullopt),
               IsError(ErrorKind::kIOError));
   EXPECT_THAT(reader->ReadFile(temp_filepath_, std::nullopt),
@@ -636,15 +637,25 @@ TEST(FileIOAdapterTest, OutputAdapterRejectsWritesAfterClose) {
 }
 
 TEST(FileIOTest, ReadFileReturnsReadErrorWithCloseContext) {
-  auto state = std::make_shared<CloseState>();
-  ReadFailureFileIO file_io(state);
+  for (bool wrap : {false, true}) {
+    SCOPED_TRACE(wrap);
+    auto state = std::make_shared<CloseState>();
+    std::shared_ptr<FileIO> file_io = std::make_shared<ReadFailureFileIO>(state);
+    if (wrap) {
+      // Bypass read-ahead so the adapter's whole-file read sees both errors.
+      ICEBERG_UNWRAP_OR_FAIL(
+          auto cache,
+          internal::ContentCache::Make(
+              file_io, internal::ContentCacheOptions{.max_content_length = 1}));
+      file_io = cache->Wrap();
+    }
 
-  auto result = file_io.ReadFile("read-failure", std::nullopt);
+    auto result = file_io->ReadFile("read-failure", std::nullopt);
 
-  EXPECT_TRUE(state->closed);
-  EXPECT_THAT(result, IsError(ErrorKind::kIOError));
-  EXPECT_THAT(result, HasErrorMessage("read failed"));
-  EXPECT_THAT(result, HasErrorMessage("close failed"));
+    EXPECT_TRUE(state->closed);
+    EXPECT_THAT(result, IsError(ErrorKind::kIOError));
+    EXPECT_THAT(result, HasErrorMessage("read failed; close also failed: close failed"));
+  }
 }
 
 TEST(FileIOTest, WriteFileReturnsWriteErrorWithCloseContext) {
@@ -665,8 +676,8 @@ TEST_F(LocalFileIOTest, FailedWriterAllowsUnrelatedCacheFills) {
     SCOPED_TRACE(fail_close ? "close failure" : "write failure");
     auto state = std::make_shared<CloseState>();
     auto storage = std::make_shared<WriteFailureFileIO>(state);
-    auto cache = std::make_shared<internal::ContentCache>(
-        storage, internal::ContentCacheOptions{});
+    ICEBERG_UNWRAP_OR_FAIL(auto cache, internal::ContentCache::Make(
+                                           storage, internal::ContentCacheOptions{}));
     auto adapter = cache->Wrap();
     ICEBERG_UNWRAP_OR_FAIL(auto output, adapter->NewOutputFile("write-failure"));
     ICEBERG_UNWRAP_OR_FAIL(auto writer, output->Create());

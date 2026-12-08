@@ -660,6 +660,7 @@ ManifestGroup::ReadEntries(PlanningContext& context) {
         return std::shared_ptr<ManifestEvaluator>(std::move(evaluator));
       },
       cache_capacity);
+  ICEBERG_RETURN_UNEXPECTED(get_manifest_evaluator);
 
   return ParallelCollect(
       executor_, data_manifests_,
@@ -667,7 +668,8 @@ ManifestGroup::ReadEntries(PlanningContext& context) {
           -> Result<std::unordered_map<int32_t, std::vector<ManifestEntry>>> {
         const int32_t spec_id = manifest.partition_spec_id;
 
-        ICEBERG_ASSIGN_OR_RAISE(auto manifest_evaluator, get_manifest_evaluator(spec_id));
+        ICEBERG_ASSIGN_OR_RAISE(auto manifest_evaluator,
+                                (*get_manifest_evaluator)(spec_id));
         ICEBERG_ASSIGN_OR_RAISE(
             bool should_read, context.ShouldReadManifest(manifest, *manifest_evaluator));
         if (!should_read) {

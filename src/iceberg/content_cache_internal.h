@@ -59,7 +59,6 @@ struct ICEBERG_EXPORT ContentCacheOptions {
 using MetadataContent = std::shared_ptr<const std::vector<std::byte>>;
 
 struct ContentCacheRegistration;
-struct ContentCacheStorage;
 class ContentCacheRegistry;
 
 // The per-table handle owns its cached files. The process-wide registry tracks
@@ -70,46 +69,45 @@ class ICEBERG_EXPORT ContentCache : public std::enable_shared_from_this<ContentC
   // Read manifests only after publication. Each path is written once and never
   // reused, even after deletion. Cached bytes remain readable until eviction or
   // an explicit clear. Bind a fresh cache when the FileIO or its namespace changes.
-  ContentCache(std::shared_ptr<FileIO> io, ContentCacheOptions options);
+  static Result<std::shared_ptr<ContentCache>> Make(std::shared_ptr<FileIO> io,
+                                                    ContentCacheOptions options);
   ~ContentCache();
   // Return the previous process-wide capacity. The new capacity must be positive.
   static Result<int32_t> SetGlobalCapacity(int32_t max_caches);
   const ContentCacheOptions& options() const { return options_; }
+  // Writes go to the bound FileIO. Cleanup must delete directly through that FileIO.
   std::shared_ptr<FileIO> Wrap();
   Result<std::unique_ptr<InputFile>> NewInputFile(
       std::string location, std::optional<size_t> length = std::nullopt);
-  // A load that overlaps Clear() may serve its own reader but cannot repopulate
-  // the cache. Capture the generation under the same lock as the lookup.
-  MetadataContent Find(std::string_view location, uint64_t* generation = nullptr);
-  struct LookupResult {
-    enum class State { kHit, kMiss, kSizeMismatch, kCleared };
-    State state;
-    MetadataContent content = nullptr;
-  };
-  LookupResult FindForHandle(std::string_view location, uint64_t generation,
-                             int64_t size);
-  Result<int64_t> StorageSize(const std::string& location) const;
-  // Competing loads of a complete file share the winner's bytes.
-  MetadataContent Insert(std::string_view location, MetadataContent content,
-                         uint64_t generation);
+  MetadataContent Find(std::string_view location);
+  // Drop this table's entries and prevent its in-flight loads from refilling them.
   void Clear();
 
  private:
   class ManifestFileIO;
+  class CachedInputFile;
+  friend struct ContentCacheTestAccess;
+  ContentCache(std::shared_ptr<FileIO> io, ContentCacheOptions options);
 
+  struct Lookup {
+    MetadataContent content;
+    uint64_t generation;
+  };
+  // Capture the generation with the lookup. An older fill can serve its reader
+  // but cannot repopulate this table after Clear().
+  Lookup FindForLoad(std::string_view location);
+  Result<MetadataContent> Insert(std::string_view location, MetadataContent content,
+                                 uint64_t generation);
   bool CanCache(uint64_t size) const;
   Result<std::unique_ptr<InputFile>> NewInputFileOnMiss(std::string location,
                                                         std::optional<size_t> length,
                                                         uint64_t generation);
-  LookupResult FindLocked(std::string_view location,
-                          std::optional<int64_t> size = std::nullopt);
+  MetadataContent FindLocked(std::string_view location);
   const std::shared_ptr<FileIO> io_;
   const ContentCacheOptions options_;
   const std::shared_ptr<ContentCacheRegistry> registry_;
   const std::shared_ptr<ContentCacheRegistration> registration_;
-  ContentCacheStorage& storage_;
-  // Operations that read the generation take the shared storage lock before this mutex.
-  // A clear takes the exclusive storage lock so outer adapters see local clears.
+  uint64_t generation_ = 0;
   std::mutex mutex_;
 };
 
