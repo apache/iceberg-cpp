@@ -425,6 +425,7 @@ TEST_F(FastAppendTest, TransactionApplyFailureCleansUpStagedFiles) {
 
 TEST_F(FastAppendTest, RebaseReusesCopiedAppendManifest) {
   table_->metadata()->format_version = 1;
+  table_->metadata()->last_sequence_number = TableMetadata::kInitialSequenceNumber;
   ASSERT_THAT(
       TableMetadataUtil::Write(*file_io_, std::string(table_->metadata_file_location()),
                                *table_->metadata()),

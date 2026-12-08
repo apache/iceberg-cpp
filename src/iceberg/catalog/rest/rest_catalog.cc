@@ -145,6 +145,20 @@ Result<HttpResponse> UnknownIfTransferFailed(Result<HttpResponse> response,
   return response;
 }
 
+/// \brief Report an unusable successful mutation response as an unknown outcome.
+template <typename T>
+Result<T> UnknownIfResponseInvalid(Result<T> result, std::string_view operation,
+                                   const TableIdentifier& identifier) {
+  if (!result) {
+    auto error =
+        CommitStateUnknown("Invalid response after successful {} for {}: {}", operation,
+                           identifier.ToString(), result.error().message);
+    ICEBERG_LOG_ERROR("{}", error.error().message);
+    return error;
+  }
+  return result;
+}
+
 /// \brief Fetch server configuration from the REST catalog server.
 Result<CatalogConfig> FetchServerConfig(HttpClient& client, const ResourcePaths& paths,
                                         const RestCatalogProperties& current_config,
@@ -830,9 +844,12 @@ Result<LoadTableResult> RestCatalog::CreateTableInternal(
                                             *TableErrorHandler::Instance(), session),
                               "Create table", "table"));
 
-  ICEBERG_ASSIGN_OR_RAISE(auto json, FromJsonString(response.body()));
-  ICEBERG_ASSIGN_OR_RAISE(auto load_result, LoadTableResultFromJson(json));
-  return load_result;
+  auto result = FromJsonString(response.body()).and_then(LoadTableResultFromJson);
+  if (stage_create) {
+    return result;
+  } else {
+    return UnknownIfResponseInvalid(std::move(result), "table creation", identifier);
+  }
 }
 
 Result<std::shared_ptr<Table>> RestCatalog::CreateTable(
@@ -1035,8 +1052,11 @@ Result<std::shared_ptr<Table>> RestCatalog::RegisterTable(
       client_->Post(path, json_request, /*headers=*/{}, *TableErrorHandler::Instance(),
                     *contextual_session));
 
-  ICEBERG_ASSIGN_OR_RAISE(auto json, FromJsonString(response.body()));
-  ICEBERG_ASSIGN_OR_RAISE(auto load_result, LoadTableResultFromJson(json));
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto load_result,
+      UnknownIfResponseInvalid(
+          FromJsonString(response.body()).and_then(LoadTableResultFromJson),
+          "table registration", identifier));
   return MakeTableFromLoadResult(identifier, std::move(load_result), context,
                                  std::move(contextual_session));
 }

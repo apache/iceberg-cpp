@@ -682,6 +682,101 @@ TEST_P(RestCatalogScanLifetimeTest, ScanKeepsCredentialRefreshAlive) {
 
 INSTANTIATE_TEST_SUITE_P(ScanModes, RestCatalogScanLifetimeTest, ::testing::Bool());
 
+static std::string ResponseWithSnapshotAheadOfLastSequence(std::string_view response) {
+  auto json = nlohmann::json::parse(response);
+  json["metadata"]["snapshots"] = nlohmann::json::parse(R"([
+    {"snapshot-id":1,"sequence-number":1,"timestamp-ms":0,
+     "manifest-list":"s3://bucket/metadata/snap-1.avro"}
+  ])");
+  return json.dump();
+}
+
+TEST_F(RestCatalogLoadTableTest, RejectsInvalidLoadedMetadata) {
+  auto invalid_metadata =
+      ResponseWithSnapshotAheadOfLastSequence(kLoadTableDefaultResponse);
+  EXPECT_CALL(*mock_client_, Get(::testing::EndsWith("/tables/my_table"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, invalid_metadata)));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, MakeCatalog(all_plan_endpoints_));
+  ICEBERG_UNWRAP_OR_FAIL(auto as_catalog, catalog->AsCatalog());
+  auto result = as_catalog->LoadTable(identifier_);
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("last-sequence-number"));
+}
+
+TEST_F(RestCatalogLoadTableTest, TableExistsFallbackRejectsInvalidMetadata) {
+  auto invalid_metadata =
+      ResponseWithSnapshotAheadOfLastSequence(kLoadTableDefaultResponse);
+  EXPECT_CALL(*mock_client_, Get(::testing::EndsWith("/tables/my_table"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, invalid_metadata)));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, MakeCatalog(all_plan_endpoints_));
+  ICEBERG_UNWRAP_OR_FAIL(auto as_catalog, catalog->AsCatalog());
+  auto result = as_catalog->TableExists(identifier_);
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("last-sequence-number"));
+}
+
+TEST_F(RestCatalogLoadTableTest, SuccessfulCommitWithInvalidSnapshotSequenceIsUnknown) {
+  auto invalid_metadata = ResponseWithSnapshotAheadOfLastSequence(kCommitTableResponse);
+  EXPECT_CALL(*mock_client_, Get(::testing::EndsWith("/tables/my_table"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, kLoadTableDefaultResponse)));
+  EXPECT_CALL(*mock_client_, Post(::testing::EndsWith("/tables/my_table"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, invalid_metadata)));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, MakeCatalog(all_plan_endpoints_));
+  ICEBERG_UNWRAP_OR_FAIL(auto as_catalog, catalog->AsCatalog());
+  ICEBERG_UNWRAP_OR_FAIL(auto table, as_catalog->LoadTable(identifier_));
+  ICEBERG_UNWRAP_OR_FAIL(auto transaction, table->NewTransaction());
+  ICEBERG_UNWRAP_OR_FAIL(auto update, transaction->NewUpdateProperties());
+  update->Set("test-property", "value");
+  ASSERT_THAT(update->Commit(), IsOk());
+
+  auto result = transaction->Commit();
+  EXPECT_THAT(result, IsError(ErrorKind::kCommitStateUnknown));
+  EXPECT_THAT(result, HasErrorMessage("is below retained"));
+  EXPECT_EQ(transaction->state(), TransactionState::kCommitStateUnknown);
+}
+
+TEST_F(RestCatalogLoadTableTest, InvalidMetadataAfterCreateAndStageCreate) {
+  auto endpoints = all_plan_endpoints_;
+  endpoints.insert(Endpoint::CreateTable());
+  auto invalid_metadata =
+      ResponseWithSnapshotAheadOfLastSequence(kLoadTableDefaultResponse);
+  EXPECT_CALL(*mock_client_, Post(::testing::EndsWith("/tables"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, invalid_metadata)))
+      .WillOnce(Return(HttpResponse(200, invalid_metadata)));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, MakeCatalog(endpoints));
+  ICEBERG_UNWRAP_OR_FAIL(auto as_catalog, catalog->AsCatalog());
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeRequired(1, "id", int32())}, 1);
+
+  auto created = as_catalog->CreateTable(identifier_, schema, nullptr, nullptr, "", {});
+  EXPECT_THAT(created, IsError(ErrorKind::kCommitStateUnknown));
+  EXPECT_THAT(created, HasErrorMessage("last-sequence-number"));
+
+  auto staged =
+      as_catalog->StageCreateTable(identifier_, schema, nullptr, nullptr, "", {});
+  EXPECT_THAT(staged, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(staged, HasErrorMessage("last-sequence-number"));
+}
+
+TEST_F(RestCatalogLoadTableTest, SuccessfulRegisterWithInvalidMetadataIsUnknown) {
+  auto endpoints = all_plan_endpoints_;
+  endpoints.insert(Endpoint::RegisterTable());
+  auto invalid_metadata =
+      ResponseWithSnapshotAheadOfLastSequence(kLoadTableDefaultResponse);
+  EXPECT_CALL(*mock_client_, Post(::testing::EndsWith("/register"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, invalid_metadata)));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, MakeCatalog(endpoints));
+  ICEBERG_UNWRAP_OR_FAIL(auto as_catalog, catalog->AsCatalog());
+  auto result = as_catalog->RegisterTable(identifier_, "s3://bucket/metadata/v1.json");
+  EXPECT_THAT(result, IsError(ErrorKind::kCommitStateUnknown));
+  EXPECT_THAT(result, HasErrorMessage("last-sequence-number"));
+}
+
 class RestCatalogOAuth2UriTest : public RestCatalogLoadTableTest {
  protected:
   void SetUp() override {

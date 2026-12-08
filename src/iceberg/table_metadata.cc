@@ -321,6 +321,19 @@ Result<std::shared_ptr<Snapshot>> TableMetadata::SnapshotById(int64_t snapshot_i
   return *iter;
 }
 
+Status TableMetadata::Validate() const {
+  ICEBERG_CHECK(format_version > 1 || last_sequence_number == kInitialSequenceNumber,
+                "last-sequence-number must be 0 in v1: {}", last_sequence_number);
+  for (const auto& snapshot : snapshots) {
+    ICEBERG_CHECK(snapshot != nullptr, "Cannot validate a null snapshot");
+    ICEBERG_CHECK(
+        snapshot->sequence_number <= last_sequence_number,
+        "last-sequence-number {} is below retained snapshot {} sequence-number {}",
+        last_sequence_number, snapshot->snapshot_id, snapshot->sequence_number);
+  }
+  return {};
+}
+
 int64_t TableMetadata::NextSequenceNumber() const {
   return format_version > 1 ? last_sequence_number + 1 : kInitialSequenceNumber;
 }
@@ -498,7 +511,9 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataUtil::Read(
   }
 
   ICEBERG_ASSIGN_OR_RAISE(auto json, FromJsonString(content));
-  return TableMetadataFromJson(json);
+  ICEBERG_ASSIGN_OR_RAISE(auto metadata, TableMetadataFromJson(json));
+  ICEBERG_RETURN_UNEXPECTED(metadata->Validate());
+  return metadata;
 }
 
 Result<std::string> TableMetadataUtil::Write(FileIO& io, const TableMetadata* base,
@@ -514,6 +529,7 @@ Result<std::string> TableMetadataUtil::Write(FileIO& io, const TableMetadata* ba
 Status TableMetadataUtil::Write(FileIO& io, const std::string& location,
                                 const TableMetadata& metadata) {
   ICEBERG_ASSIGN_OR_RAISE(auto codec_type, Codec::FromFileName(location));
+  ICEBERG_RETURN_UNEXPECTED(metadata.Validate());
   ICEBERG_ASSIGN_OR_RAISE(auto json, ToJson(metadata));
   ICEBERG_ASSIGN_OR_RAISE(auto json_string, ToJsonString(json));
 
@@ -1448,6 +1464,7 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataBuilder::Impl::Build() {
                           UpdateSnapshotLog(metadata_.current_snapshot_id));
 
   // 5. Create and return the TableMetadata
+  ICEBERG_RETURN_UNEXPECTED(metadata_.Validate());
   return std::make_unique<TableMetadata>(std::move(metadata_));
 }
 

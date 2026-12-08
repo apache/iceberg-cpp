@@ -1463,6 +1463,50 @@ TEST(TableMetadataBuilderTest, RemoveSnapshotRef) {
   EXPECT_TRUE(metadata->refs.contains("ref1"));
 }
 
+TEST(TableMetadataBuilderTest, ValidatesSnapshotSequencesAtAddAndBuild) {
+  auto base = CreateBaseMetadata();
+  base->last_sequence_number = 3;
+  base->snapshots.push_back(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1, .sequence_number = 3}));
+
+  auto equal_sequence = TableMetadataBuilder::BuildFrom(base.get());
+  equal_sequence->AddSnapshot(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 2, .sequence_number = 3}));
+  EXPECT_THAT(equal_sequence->Build(), IsOk());
+
+  auto lower_sequence = TableMetadataBuilder::BuildFrom(base.get());
+  lower_sequence->AddSnapshot(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 2, .sequence_number = 2}));
+  auto result = lower_sequence->Build();
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("is below retained snapshot 1 sequence-number"));
+
+  auto stale_child = TableMetadataBuilder::BuildFrom(base.get());
+  stale_child->AddSnapshot(std::make_shared<Snapshot>(
+      Snapshot{.snapshot_id = 2, .parent_snapshot_id = 1, .sequence_number = 3}));
+  EXPECT_THAT(stale_child->Build(), IsError(ErrorKind::kRetryableValidationFailed));
+}
+
+TEST(TableMetadataBuilderTest, ValidatesFinalRetainedSnapshotSequence) {
+  auto base = CreateBaseMetadata();
+  base->snapshots.push_back(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1, .sequence_number = 1}));
+  EXPECT_THAT(TableMetadataBuilder::BuildFrom(base.get())->Build(),
+              HasErrorMessage("is below retained snapshot 1 sequence-number"));
+  base->last_sequence_number = 1;
+  EXPECT_THAT(TableMetadataBuilder::BuildFrom(base.get())->Build(), IsOk());
+}
+
+TEST(TableMetadataBuilderTest, DoesNotCompareRetainedRowIdToNextRowId) {
+  auto base = CreateBaseMetadata();
+  base->format_version = 3;
+  base->last_sequence_number = 1;
+  base->next_row_id = 10;
+  base->snapshots.push_back(std::make_shared<Snapshot>(Snapshot{
+      .snapshot_id = 1, .sequence_number = 1, .first_row_id = 15, .added_rows = 100}));
+  EXPECT_THAT(TableMetadataBuilder::BuildFrom(base.get())->Build(), IsOk());
+}
+
 TEST(TableMetadataBuilderTest, SetRefRejectsTagForMainBranch) {
   auto base = CreateBaseMetadata();
   auto builder = TableMetadataBuilder::BuildFrom(base.get());
