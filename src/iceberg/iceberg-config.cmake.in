@@ -46,6 +46,7 @@ set(ICEBERG_SYSTEM_DEPENDENCIES "@ICEBERG_SYSTEM_DEPENDENCIES@")
 set(ICEBERG_FIND_EXTRA_ARGS_AWSSDK "@ICEBERG_FIND_EXTRA_ARGS_AWSSDK@")
 set(ICEBERG_FIND_EXTRA_ARGS_Arrow "@ICEBERG_ARROW_BUILD_VERSION@;CONFIG")
 set(ICEBERG_FIND_EXTRA_ARGS_Parquet "@ICEBERG_ARROW_BUILD_VERSION@;CONFIG")
+set(ICEBERG_FIND_EXTRA_ARGS_zstd "@ICEBERG_ZSTD_MIN_VERSION@;CONFIG")
 
 include(CMakeFindDependencyMacro)
 
@@ -80,22 +81,18 @@ iceberg_find_dependencies("${ICEBERG_SYSTEM_DEPENDENCIES}")
 
 include("${CMAKE_CURRENT_LIST_DIR}/iceberg-targets.cmake")
 
-# Vendored Arrow and Avro link zstd by the target names that zstd's package config
-# defines. Point them at the vendored zstd, so that a zstd package that the
-# consumer finds is not linked as well.
-if(TARGET iceberg::libzstd_static)
-  foreach(_iceberg_target iceberg::arrow_static iceberg::avrocpp_s)
-    if(TARGET ${_iceberg_target})
-      get_target_property(_iceberg_libs ${_iceberg_target} INTERFACE_LINK_LIBRARIES)
-      string(REGEX REPLACE "zstd::libzstd(_shared|_static)?" "iceberg::libzstd_static"
-                           _iceberg_libs "${_iceberg_libs}")
-      set_target_properties(${_iceberg_target} PROPERTIES INTERFACE_LINK_LIBRARIES
-                                                          "${_iceberg_libs}")
+# The vendored upstream targets export their own zstd references. Use the
+# same install-side selection as core, including for a system zstd package.
+block()
+  foreach(_target IN ITEMS iceberg::arrow_static iceberg::avrocpp_s)
+    if(TARGET ${_target})
+      get_target_property(_libs ${_target} INTERFACE_LINK_LIBRARIES)
+      string(REGEX REPLACE "zstd::libzstd(_shared|_static)?" "@ICEBERG_ZSTD_INSTALL_TARGET@"
+                           _libs "${_libs}")
+      set_property(TARGET ${_target} PROPERTY INTERFACE_LINK_LIBRARIES "${_libs}")
     endif()
   endforeach()
-  unset(_iceberg_libs)
-  unset(_iceberg_target)
-endif()
+endblock()
 
 if(TARGET iceberg::arrow_static)
   add_library(Arrow::arrow_static ALIAS iceberg::arrow_static)

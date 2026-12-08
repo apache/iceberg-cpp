@@ -189,6 +189,17 @@ set(ICEBERG_SHARED_BUILD_INTERFACE_LIBS)
 set(ICEBERG_STATIC_INSTALL_INTERFACE_LIBS)
 set(ICEBERG_SHARED_INSTALL_INTERFACE_LIBS)
 
+if(ZSTD_VENDORED)
+  set(ICEBERG_ZSTD_INSTALL_TARGET iceberg::libzstd_static)
+else()
+  # Prefer the build-time target when the consumer's package provides it.
+  string(CONCAT ICEBERG_ZSTD_INSTALL_TARGET
+                "$<IF:$<TARGET_EXISTS:${ICEBERG_ZSTD_TARGET}>,${ICEBERG_ZSTD_TARGET},"
+                "$<IF:$<TARGET_EXISTS:zstd::libzstd_shared>,zstd::libzstd_shared,"
+                "$<IF:$<TARGET_EXISTS:zstd::libzstd_static>,zstd::libzstd_static,zstd::libzstd>>>"
+  )
+endif()
+
 list(APPEND
      ICEBERG_STATIC_BUILD_INTERFACE_LIBS
      "$<IF:$<BOOL:${NANOARROW_VENDORED}>,nanoarrow::nanoarrow_static,$<IF:$<TARGET_EXISTS:nanoarrow::nanoarrow_static>,nanoarrow::nanoarrow_static,nanoarrow::nanoarrow_shared>>"
@@ -211,16 +222,14 @@ list(APPEND
      "$<IF:$<BOOL:${NLOHMANN_JSON_VENDORED}>,iceberg::nlohmann_json,$<IF:$<TARGET_EXISTS:nlohmann_json::nlohmann_json>,nlohmann_json::nlohmann_json,nlohmann_json::nlohmann_json>>"
      "$<IF:$<BOOL:${UTF8PROC_VENDORED}>,iceberg::utf8proc,utf8proc::utf8proc>"
      "$<IF:$<BOOL:${CROARING_VENDORED}>,iceberg::roaring,roaring::roaring>"
-     "$<IF:$<BOOL:${ZSTD_VENDORED}>,iceberg::libzstd_static,$<IF:$<TARGET_EXISTS:${ICEBERG_ZSTD_TARGET}>,${ICEBERG_ZSTD_TARGET},$<IF:$<TARGET_EXISTS:zstd::libzstd_shared>,zstd::libzstd_shared,$<IF:$<TARGET_EXISTS:zstd::libzstd_static>,zstd::libzstd_static,zstd::libzstd>>>>"
-)
+     ${ICEBERG_ZSTD_INSTALL_TARGET})
 list(APPEND
      ICEBERG_SHARED_INSTALL_INTERFACE_LIBS
      "$<IF:$<BOOL:${NANOARROW_VENDORED}>,iceberg::nanoarrow_static,$<IF:$<TARGET_EXISTS:nanoarrow::nanoarrow_shared>,nanoarrow::nanoarrow_shared,nanoarrow::nanoarrow_static>>"
      "$<IF:$<BOOL:${NLOHMANN_JSON_VENDORED}>,iceberg::nlohmann_json,$<IF:$<TARGET_EXISTS:nlohmann_json::nlohmann_json>,nlohmann_json::nlohmann_json,nlohmann_json::nlohmann_json>>"
      "$<IF:$<BOOL:${UTF8PROC_VENDORED}>,iceberg::utf8proc,utf8proc::utf8proc>"
      "$<IF:$<BOOL:${CROARING_VENDORED}>,iceberg::roaring,roaring::roaring>"
-     "$<IF:$<BOOL:${ZSTD_VENDORED}>,iceberg::libzstd_static,$<IF:$<TARGET_EXISTS:${ICEBERG_ZSTD_TARGET}>,${ICEBERG_ZSTD_TARGET},$<IF:$<TARGET_EXISTS:zstd::libzstd_shared>,zstd::libzstd_shared,$<IF:$<TARGET_EXISTS:zstd::libzstd_static>,zstd::libzstd_static,zstd::libzstd>>>>"
-)
+     ${ICEBERG_ZSTD_INSTALL_TARGET})
 
 if(ICEBERG_SPDLOG)
   set(ICEBERG_HAS_SPDLOG ON)
