@@ -777,6 +777,101 @@ TEST_F(RestCatalogLoadTableTest, SuccessfulRegisterWithInvalidMetadataIsUnknown)
   EXPECT_THAT(result, HasErrorMessage("last-sequence-number"));
 }
 
+std::string ResponseWithoutMetadataLocation(std::string_view response) {
+  auto json = nlohmann::json::parse(response);
+  json.erase("metadata-location");
+  return json.dump();
+}
+
+// Regression for issue 1221: in client-side scan planning mode, Table::Make rejects an
+// empty metadata-location after HTTP 200. Immediate CreateTable and RegisterTable must
+// report CommitStateUnknown (retaining the underlying error) because the table may
+// already exist, while StageCreateTable may legitimately omit metadata-location per the
+// Iceberg REST LoadTableResult spec.
+TEST_F(RestCatalogLoadTableTest, MissingMetadataLocationAfterCreateRegisterAndStage) {
+  auto endpoints = all_plan_endpoints_;
+  endpoints.insert(Endpoint::CreateTable());
+  endpoints.insert(Endpoint::RegisterTable());
+  auto missing_location = ResponseWithoutMetadataLocation(kLoadTableDefaultResponse);
+  EXPECT_CALL(*mock_client_, Post(::testing::EndsWith("/tables"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, missing_location)))
+      .WillOnce(Return(HttpResponse(200, missing_location)));
+  EXPECT_CALL(*mock_client_, Post(::testing::EndsWith("/register"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, missing_location)));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, MakeCatalog(endpoints));
+  ICEBERG_UNWRAP_OR_FAIL(auto as_catalog, catalog->AsCatalog());
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeRequired(1, "id", int32())}, 1);
+
+  auto created = as_catalog->CreateTable(identifier_, schema, nullptr, nullptr, "", {});
+  EXPECT_THAT(created, IsError(ErrorKind::kCommitStateUnknown));
+  EXPECT_THAT(created, HasErrorMessage("Metadata location cannot be empty"));
+
+  auto registered =
+      as_catalog->RegisterTable(identifier_, "s3://bucket/metadata/v1.json");
+  EXPECT_THAT(registered, IsError(ErrorKind::kCommitStateUnknown));
+  EXPECT_THAT(registered, HasErrorMessage("Metadata location cannot be empty"));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto staged, as_catalog->StageCreateTable(
+                                          identifier_, schema, nullptr, nullptr, "", {}));
+  ASSERT_NE(staged, nullptr);
+  EXPECT_TRUE(staged->table()->metadata_file_location().empty());
+}
+
+// Regression for issue 1221: any client-side table construction failure after HTTP 200
+// on immediate CreateTable or RegisterTable (such as server-side scan planning requested
+// without an advertised PlanTableScan endpoint) must report CommitStateUnknown.
+TEST_F(RestCatalogLoadTableTest,
+       TableConstructionFailureAfterCreateAndRegisterIsUnknown) {
+  auto endpoints = no_plan_endpoint_set_;
+  endpoints.insert(Endpoint::CreateTable());
+  endpoints.insert(Endpoint::RegisterTable());
+  EXPECT_CALL(*mock_client_, Post(::testing::EndsWith("/tables"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, kLoadTableServerScanResponse)));
+  EXPECT_CALL(*mock_client_, Post(::testing::EndsWith("/register"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, kLoadTableServerScanResponse)));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, MakeCatalog(endpoints));
+  ICEBERG_UNWRAP_OR_FAIL(auto as_catalog, catalog->AsCatalog());
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeRequired(1, "id", int32())}, 1);
+
+  auto created = as_catalog->CreateTable(identifier_, schema, nullptr, nullptr, "", {});
+  EXPECT_THAT(created, IsError(ErrorKind::kCommitStateUnknown));
+  EXPECT_THAT(created, HasErrorMessage("PlanTableScan"));
+
+  auto registered =
+      as_catalog->RegisterTable(identifier_, "s3://bucket/metadata/v1.json");
+  EXPECT_THAT(registered, IsError(ErrorKind::kCommitStateUnknown));
+  EXPECT_THAT(registered, HasErrorMessage("PlanTableScan"));
+}
+
+// Regression for issue 1221: a response transfer failure (IOError from HttpClient::Post,
+// matching HttpClientTest.PostReportsTransferFailureAfterSuccessfulStatus) on
+// RegisterTable must report CommitStateUnknown with the underlying error preserved,
+// while definite server rejections like AlreadyExists are propagated unchanged.
+TEST_F(RestCatalogLoadTableTest, InterruptedRegisterResponseIsUnknown) {
+  auto endpoints = all_plan_endpoints_;
+  endpoints.insert(Endpoint::RegisterTable());
+  EXPECT_CALL(*mock_client_, Post(::testing::EndsWith("/register"), _, _, _, _))
+      .WillOnce(Return(IOError("HTTP request failed after status 200: transfer closed")))
+      .WillOnce(Return(AlreadyExists("Table already exists")));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, MakeCatalog(endpoints));
+  ICEBERG_UNWRAP_OR_FAIL(auto as_catalog, catalog->AsCatalog());
+
+  auto interrupted =
+      as_catalog->RegisterTable(identifier_, "s3://bucket/metadata/v1.json");
+  EXPECT_THAT(interrupted, IsError(ErrorKind::kCommitStateUnknown));
+  EXPECT_THAT(interrupted,
+              HasErrorMessage("HTTP request failed after status 200: transfer closed"));
+
+  auto rejected = as_catalog->RegisterTable(identifier_, "s3://bucket/metadata/v1.json");
+  EXPECT_THAT(rejected, IsError(ErrorKind::kAlreadyExists));
+  EXPECT_THAT(rejected, HasErrorMessage("Table already exists"));
+}
+
 class RestCatalogOAuth2UriTest : public RestCatalogLoadTableTest {
  protected:
   void SetUp() override {
