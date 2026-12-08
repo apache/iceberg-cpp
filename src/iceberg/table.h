@@ -275,6 +275,7 @@ class ICEBERG_EXPORT Table : public std::enable_shared_from_this<Table> {
   friend class Transaction;
   friend const std::shared_ptr<FileIO>& internal::ManifestIO(const Table& table);
   Status InitializeManifestCache();
+  bool CanReuseManifestCache(const Table& source) const;
   void ReuseManifestCache(const Table& source);
 };
 

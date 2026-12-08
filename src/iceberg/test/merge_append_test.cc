@@ -58,6 +58,28 @@ namespace {
 // RollingManifestWriter checks whether to roll every 250 rows.
 constexpr size_t kManifestFileGroupSizeForTest = 250;
 
+class ExpiringFileIO : public FileIOWithProperties<arrow::ArrowFileSystemFileIO> {
+ public:
+  using FileIOWithProperties::FileIOWithProperties;
+
+  Result<std::unique_ptr<InputFile>> NewInputFile(std::string path) override {
+    if (expired) {
+      return IOError("Storage credentials expired");
+    }
+    return ArrowFileSystemFileIO::NewInputFile(std::move(path));
+  }
+
+  Result<std::unique_ptr<InputFile>> NewInputFile(std::string path,
+                                                  size_t length) override {
+    if (expired) {
+      return IOError("Storage credentials expired");
+    }
+    return ArrowFileSystemFileIO::NewInputFile(std::move(path), length);
+  }
+
+  bool expired = false;
+};
+
 }  // namespace
 
 class MergeAppendTestBase : public MinimalUpdateTestBase {
@@ -458,6 +480,42 @@ class MergeAppendTest
   int8_t format_version() const override { return std::get<0>(GetParam()); }
   std::string branch() const override { return std::get<1>(GetParam()); }
 };
+
+TEST_F(MergeAppendTestBase, RetryMergesManifestsFromRefreshedStorage) {
+  SetManifestMinMergeCount(1);
+  SetCommitRetryProperties(1);
+  auto original_io = std::make_shared<ExpiringFileIO>(
+      static_cast<arrow::ArrowFileSystemFileIO&>(*file_io_).fs());
+  original_io->config["io.manifest.cache-enabled"] = "true";
+  auto mock = std::make_shared<::testing::NiceMock<MockCatalog>>();
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto original,
+      Table::Make(table_->name(), table_->metadata(),
+                  std::string(table_->metadata_file_location()), original_io, mock));
+  ICEBERG_UNWRAP_OR_FAIL(auto txn, original->NewTransaction());
+  ICEBERG_UNWRAP_OR_FAIL(auto merge, txn->NewMergeAppend());
+  merge->AppendFile(file_a_);
+  ASSERT_THAT(merge->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto competing, table_->NewFastAppend());
+  competing->AppendFile(file_b_);
+  ASSERT_THAT(competing->Commit(), IsOk());
+  ASSERT_THAT(table_->Refresh(), IsOk());
+  original_io->expired = true;
+  EXPECT_CALL(*mock, UpdateTable(::testing::_, ::testing::_, ::testing::_))
+      .WillOnce(::testing::Return(CommitFailed("competing append")))
+      .WillRepeatedly(
+          [&](const auto& name, const auto& requirements, const auto& updates) {
+            return catalog_->UpdateTable(name, requirements, updates);
+          });
+  EXPECT_CALL(*mock, LoadTable(::testing::_)).WillOnce(::testing::Return(table_));
+  ICEBERG_UNWRAP_OR_FAIL(auto committed, txn->Commit());
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, committed->current_snapshot());
+  SnapshotReader reader(snapshot.get());
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests, reader.DataManifests(file_io_));
+  ASSERT_EQ(manifests.size(), 1);
+  ExpectAllEntryPathsAcrossManifests(manifests, {file_a_, file_b_});
+}
 
 TEST_F(MergeAppendTestBase, AppendNullFile) {
   ICEBERG_UNWRAP_OR_FAIL(auto append, NewBranchMergeAppend());
