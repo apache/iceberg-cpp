@@ -1287,12 +1287,28 @@ INSTANTIATE_TEST_SUITE_P(
                                         R"([{"prefix":"","config":{"k":"v"}}])"),
                                     .expected_error_kind = ErrorKind::kValidationFailed,
                                     .expected_error_message = "prefix must be non-empty"},
+        LoadTableResultInvalidParam{.test_name = "CredentialEmptyConfig",
+                                    .invalid_json_str = LoadTableJsonWithCredentials(
+                                        R"([{"prefix":"s3","config":{}}])"),
+                                    .expected_error_kind = ErrorKind::kValidationFailed,
+                                    .expected_error_message = "config must be non-empty"},
+        // Per the Iceberg table metadata spec and Java
+        // TableMetadata::validateCurrentSnapshot, LoadTableResultFromJson rejects a
+        // dangling current-snapshot-id.
         LoadTableResultInvalidParam{
-            .test_name = "CredentialEmptyConfig",
+            .test_name = "DanglingCurrentSnapshotId",
             .invalid_json_str =
-                LoadTableJsonWithCredentials(R"([{"prefix":"s3","config":{}}])"),
+                R"({"metadata":{"format-version":2,"table-uuid":"test","location":"s3://test","last-sequence-number":0,"last-column-id":1,"last-updated-ms":0,"schemas":[{"type":"struct","schema-id":1,"fields":[{"id":1,"name":"id","type":"int","required":true}]}],"current-schema-id":1,"partition-specs":[{"spec-id":0,"fields":[]}],"default-spec-id":0,"last-partition-id":0,"sort-orders":[{"order-id":0,"fields":[]}],"default-sort-order-id":0,"current-snapshot-id":99,"snapshots":[]}})",
             .expected_error_kind = ErrorKind::kValidationFailed,
-            .expected_error_message = "config must be non-empty"}),
+            .expected_error_message = "does not exist in snapshots"},
+        // Per the Iceberg table metadata spec and Java TableMetadata::validateRefs,
+        // LoadTableResultFromJson rejects current-snapshot-id / refs.main disagreement.
+        LoadTableResultInvalidParam{
+            .test_name = "MainBranchMismatch",
+            .invalid_json_str =
+                R"({"metadata":{"format-version":2,"table-uuid":"test","location":"s3://test","last-sequence-number":2,"last-column-id":1,"last-updated-ms":0,"schemas":[{"type":"struct","schema-id":1,"fields":[{"id":1,"name":"id","type":"int","required":true}]}],"current-schema-id":1,"partition-specs":[{"spec-id":0,"fields":[]}],"default-spec-id":0,"last-partition-id":0,"sort-orders":[{"order-id":0,"fields":[]}],"default-sort-order-id":0,"current-snapshot-id":1,"refs":{"main":{"snapshot-id":2,"type":"branch"}},"snapshots":[{"snapshot-id":1,"sequence-number":1,"timestamp-ms":1,"manifest-list":"s3://test/s1.avro"},{"snapshot-id":2,"sequence-number":2,"timestamp-ms":2,"manifest-list":"s3://test/s2.avro"}]}})",
+            .expected_error_kind = ErrorKind::kValidationFailed,
+            .expected_error_message = "does not match main branch"}),
     [](const ::testing::TestParamInfo<LoadTableResultInvalidParam>& info) {
       return info.param.test_name;
     });
@@ -1539,7 +1555,25 @@ INSTANTIATE_TEST_SUITE_P(
         CommitTableResponseInvalidParam{
             .test_name = "EmptyJson",
             .invalid_json_str = R"({})",
-            .expected_error_message = "Missing 'metadata-location'"}),
+            .expected_error_message = "Missing 'metadata-location'"},
+        // Per the Iceberg table metadata spec and Java
+        // TableMetadata::validateCurrentSnapshot, CommitTableResponseFromJson rejects a
+        // dangling current-snapshot-id.
+        CommitTableResponseInvalidParam{
+            .test_name = "DanglingCurrentSnapshotId",
+            .invalid_json_str =
+                R"({"metadata-location":"s3://bucket/metadata/v2.json","metadata":{"format-version":2,"table-uuid":"test","location":"s3://test","last-sequence-number":0,"last-column-id":1,"last-updated-ms":0,"schemas":[{"type":"struct","schema-id":1,"fields":[{"id":1,"name":"id","type":"int","required":true}]}],"current-schema-id":1,"partition-specs":[{"spec-id":0,"fields":[]}],"default-spec-id":0,"last-partition-id":0,"sort-orders":[{"order-id":0,"fields":[]}],"default-sort-order-id":0,"current-snapshot-id":99,"snapshots":[]}})",
+            .expected_error_kind = ErrorKind::kValidationFailed,
+            .expected_error_message = "does not exist in snapshots"},
+        // Per the Iceberg table metadata spec and Java TableMetadata::validateRefs,
+        // CommitTableResponseFromJson rejects current-snapshot-id / refs.main
+        // disagreement.
+        CommitTableResponseInvalidParam{
+            .test_name = "MainBranchMismatch",
+            .invalid_json_str =
+                R"({"metadata-location":"s3://bucket/metadata/v2.json","metadata":{"format-version":2,"table-uuid":"test","location":"s3://test","last-sequence-number":2,"last-column-id":1,"last-updated-ms":0,"schemas":[{"type":"struct","schema-id":1,"fields":[{"id":1,"name":"id","type":"int","required":true}]}],"current-schema-id":1,"partition-specs":[{"spec-id":0,"fields":[]}],"default-spec-id":0,"last-partition-id":0,"sort-orders":[{"order-id":0,"fields":[]}],"default-sort-order-id":0,"current-snapshot-id":1,"refs":{"main":{"snapshot-id":2,"type":"branch"}},"snapshots":[{"snapshot-id":1,"sequence-number":1,"timestamp-ms":1,"manifest-list":"s3://test/s1.avro"},{"snapshot-id":2,"sequence-number":2,"timestamp-ms":2,"manifest-list":"s3://test/s2.avro"}]}})",
+            .expected_error_kind = ErrorKind::kValidationFailed,
+            .expected_error_message = "does not match main branch"}),
     [](const ::testing::TestParamInfo<CommitTableResponseInvalidParam>& info) {
       return info.param.test_name;
     });

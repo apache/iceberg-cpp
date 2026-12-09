@@ -19,6 +19,8 @@
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
+#include <format>
 #include <limits>
 #include <memory>
 #include <ranges>
@@ -41,6 +43,8 @@
 #include "iceberg/table_properties.h"
 #include "iceberg/table_update.h"
 #include "iceberg/test/matchers.h"
+#include "iceberg/test/std_io.h"
+#include "iceberg/test/temp_file_test_base.h"
 #include "iceberg/transform.h"
 #include "iceberg/type.h"
 #include "iceberg/util/timepoint.h"
@@ -1505,6 +1509,273 @@ TEST(TableMetadataBuilderTest, DoesNotCompareRetainedRowIdToNextRowId) {
   base->snapshots.push_back(std::make_shared<Snapshot>(Snapshot{
       .snapshot_id = 1, .sequence_number = 1, .first_row_id = 15, .added_rows = 100}));
   EXPECT_THAT(TableMetadataBuilder::BuildFrom(base.get())->Build(), IsOk());
+}
+
+// Per the Iceberg table metadata spec (`current-snapshot-id` and `refs`) and Java
+// `TableMetadata::validateCurrentSnapshot` / `validateRefs`, `current-snapshot-id` must
+// exist in `snapshots` when set, `refs.main` must be a branch matching it (or absent),
+// and `refs.main` must not exist when no current snapshot is set.
+TEST(TableMetadataTest, ValidateCurrentSnapshotAndMainBranchConsistency) {
+  auto make_snapshot = [](int64_t snapshot_id, int64_t sequence_number) {
+    return std::make_shared<Snapshot>(Snapshot{
+        .snapshot_id = snapshot_id,
+        .sequence_number = sequence_number,
+        .timestamp_ms = TimePointMsFromUnixMs(1000 + snapshot_id),
+        .manifest_list = std::format("s3://bucket/snap-{}.avro", snapshot_id),
+        .summary = {{"operation", "append"}},
+    });
+  };
+
+  // Empty table without a current snapshot is valid.
+  {
+    auto metadata = CreateBaseMetadata();
+    EXPECT_THAT(metadata->Validate(), IsOk());
+    EXPECT_THAT(TableMetadataBuilder::BuildFrom(metadata.get())->Build(), IsOk());
+  }
+
+  // Table without a current snapshot but with retained snapshots and a non-main ref is
+  // valid.
+  {
+    auto metadata = CreateBaseMetadata();
+    metadata->last_sequence_number = 1;
+    metadata->snapshots.push_back(make_snapshot(1, 1));
+    ICEBERG_UNWRAP_OR_FAIL(auto dev_branch, SnapshotRef::MakeBranch(1));
+    metadata->refs["dev"] = std::move(dev_branch);
+    EXPECT_THAT(metadata->Validate(), IsOk());
+    EXPECT_THAT(TableMetadataBuilder::BuildFrom(metadata.get())->Build(), IsOk());
+  }
+
+  // Table without a current snapshot cannot have a main branch ref.
+  {
+    auto metadata = CreateBaseMetadata();
+    metadata->last_sequence_number = 1;
+    metadata->snapshots.push_back(make_snapshot(1, 1));
+    ICEBERG_UNWRAP_OR_FAIL(auto main_branch, SnapshotRef::MakeBranch(1));
+    metadata->refs[std::string(SnapshotRef::kMainBranch)] = std::move(main_branch);
+    auto status = metadata->Validate();
+    EXPECT_THAT(status, IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(status, HasErrorMessage("Current snapshot is not set, but main branch"));
+    auto build_result = TableMetadataBuilder::BuildFrom(metadata.get())->Build();
+    EXPECT_THAT(build_result, IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(build_result,
+                HasErrorMessage("Current snapshot is not set, but main branch"));
+  }
+
+  // Dangling current-snapshot-id is rejected whether snapshots is empty, contains other
+  // snapshots, or uses a negative ID other than kInvalidSnapshotId (-1).
+  for (bool has_other_snapshots : {false, true}) {
+    for (int64_t dangling_id : {int64_t{99}, int64_t{-2}}) {
+      SCOPED_TRACE(std::format("has_other_snapshots={}, dangling_id={}",
+                               has_other_snapshots, dangling_id));
+      auto metadata = CreateBaseMetadata();
+      if (has_other_snapshots) {
+        metadata->last_sequence_number = 1;
+        metadata->snapshots.push_back(make_snapshot(1, 1));
+      }
+      metadata->current_snapshot_id = dangling_id;
+      auto status = metadata->Validate();
+      EXPECT_THAT(status, IsError(ErrorKind::kValidationFailed));
+      EXPECT_THAT(status, HasErrorMessage("does not exist in snapshots"));
+      auto build_result = TableMetadataBuilder::BuildFrom(metadata.get())->Build();
+      EXPECT_THAT(build_result, IsError(ErrorKind::kValidationFailed));
+      EXPECT_THAT(build_result, HasErrorMessage("does not exist in snapshots"));
+    }
+  }
+
+  // Disagreement between two existing snapshots in current-snapshot-id and refs.main is
+  // rejected.
+  {
+    auto metadata = CreateBaseMetadata();
+    metadata->last_sequence_number = 2;
+    metadata->snapshots.push_back(make_snapshot(1, 1));
+    metadata->snapshots.push_back(make_snapshot(2, 2));
+    metadata->current_snapshot_id = 1;
+    ICEBERG_UNWRAP_OR_FAIL(auto main_branch, SnapshotRef::MakeBranch(2));
+    metadata->refs[std::string(SnapshotRef::kMainBranch)] = std::move(main_branch);
+    auto status = metadata->Validate();
+    EXPECT_THAT(status, IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(status, HasErrorMessage("does not match main branch"));
+    auto build_result = TableMetadataBuilder::BuildFrom(metadata.get())->Build();
+    EXPECT_THAT(build_result, IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(build_result, HasErrorMessage("does not match main branch"));
+  }
+
+  // refs.main must be a branch (never a tag or null).
+  {
+    auto metadata = CreateBaseMetadata();
+    metadata->last_sequence_number = 1;
+    metadata->snapshots.push_back(make_snapshot(1, 1));
+    metadata->current_snapshot_id = 1;
+    ICEBERG_UNWRAP_OR_FAIL(auto main_tag, SnapshotRef::MakeTag(1));
+    metadata->refs[std::string(SnapshotRef::kMainBranch)] = std::move(main_tag);
+    auto tag_status = metadata->Validate();
+    EXPECT_THAT(tag_status, IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(tag_status, HasErrorMessage("must be a branch"));
+
+    metadata->refs[std::string(SnapshotRef::kMainBranch)] = nullptr;
+    auto null_status = metadata->Validate();
+    EXPECT_THAT(null_status, IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(null_status, HasErrorMessage("null main branch"));
+  }
+
+  // Existing current-snapshot-id with matching refs.main branch or empty refs (matching
+  // Java `validateRefs` and legacy v1 metadata) is valid.
+  {
+    auto metadata = CreateBaseMetadata();
+    metadata->last_sequence_number = 1;
+    metadata->snapshots.push_back(make_snapshot(1, 1));
+    metadata->current_snapshot_id = 1;
+    EXPECT_THAT(metadata->Validate(), IsOk());
+
+    ICEBERG_UNWRAP_OR_FAIL(auto main_branch, SnapshotRef::MakeBranch(1));
+    metadata->refs[std::string(SnapshotRef::kMainBranch)] = std::move(main_branch);
+    EXPECT_THAT(metadata->Validate(), IsOk());
+    EXPECT_THAT(TableMetadataBuilder::BuildFrom(metadata.get())->Build(), IsOk());
+  }
+}
+
+class TableMetadataUtilValidationTest : public TempFileTestBase {
+ protected:
+  void SetUp() override {
+    TempFileTestBase::SetUp();
+    location_ = CreateTempDirectory();
+    metadata_path_ = std::format("{}/00000-test.metadata.json", location_);
+  }
+
+  test::StdFileIO io_;
+  std::string location_;
+  std::string metadata_path_;
+};
+
+// Per the Iceberg spec (`current-snapshot-id` / `refs`) and Java
+// `TableMetadataParser::fromJson` + `TableMetadata::validateRefs`, metadata file
+// Read/Write enforces snapshot and main-branch consistency outside JSON serde while
+// preserving omitted-`refs` derivation and tables without a current snapshot.
+TEST_F(TableMetadataUtilValidationTest, ReadAndWriteValidateCurrentSnapshotAndMain) {
+  auto base = CreateBaseMetadata();
+  base->location = location_;
+  base->last_sequence_number = 2;
+  base->snapshots.push_back(std::make_shared<Snapshot>(Snapshot{
+      .snapshot_id = 1,
+      .sequence_number = 1,
+      .timestamp_ms = TimePointMsFromUnixMs(1001),
+      .manifest_list = "s3://bucket/snap-1.avro",
+      .summary = {{"operation", "append"}},
+  }));
+  base->snapshots.push_back(std::make_shared<Snapshot>(Snapshot{
+      .snapshot_id = 2,
+      .sequence_number = 2,
+      .timestamp_ms = TimePointMsFromUnixMs(1002),
+      .manifest_list = "s3://bucket/snap-2.avro",
+      .summary = {{"operation", "append"}},
+  }));
+  base->current_snapshot_id = 1;
+  ICEBERG_UNWRAP_OR_FAIL(auto base_json, ToJson(*base));
+
+  // Omitted `refs` with an existing `current-snapshot-id`: reader derives `main` and
+  // succeeds.
+  {
+    auto json = base_json;
+    json.erase("refs");
+    ASSERT_THAT(io_.WriteFile(metadata_path_, json.dump()), IsOk());
+    ICEBERG_UNWRAP_OR_FAIL(auto parsed, TableMetadataUtil::Read(io_, metadata_path_));
+    EXPECT_EQ(parsed->current_snapshot_id, 1);
+    auto main_it = parsed->refs.find(std::string(SnapshotRef::kMainBranch));
+    ASSERT_NE(main_it, parsed->refs.end());
+    EXPECT_EQ(main_it->second->type(), SnapshotRefType::kBranch);
+    EXPECT_EQ(main_it->second->snapshot_id, 1);
+  }
+
+  // Omitted `refs` with a dangling `current-snapshot-id`: JSON serde succeeds, Read
+  // rejects.
+  {
+    auto json = base_json;
+    json.erase("refs");
+    json["current-snapshot-id"] = 999;
+    EXPECT_THAT(TableMetadataFromJson(json), IsOk());
+    ASSERT_THAT(io_.WriteFile(metadata_path_, json.dump()), IsOk());
+    auto result = TableMetadataUtil::Read(io_, metadata_path_);
+    EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(result, HasErrorMessage("does not exist in snapshots"));
+  }
+
+  // Disagreement between two existing snapshots in `current-snapshot-id` and `refs.main`.
+  {
+    auto json = base_json;
+    json["current-snapshot-id"] = 1;
+    json["refs"] = {{"main", {{"snapshot-id", 2}, {"type", "branch"}}}};
+    EXPECT_THAT(TableMetadataFromJson(json), IsOk());
+    ASSERT_THAT(io_.WriteFile(metadata_path_, json.dump()), IsOk());
+    auto result = TableMetadataUtil::Read(io_, metadata_path_);
+    EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(result, HasErrorMessage("does not match main branch"));
+  }
+
+  // Table without a current snapshot succeeds when `refs.main` is absent (with `null`,
+  // omitted, or `-1` `current-snapshot-id`, including omitted `refs`) and fails when
+  // `refs.main` is present.
+  {
+    auto json = base_json;
+    json["current-snapshot-id"] = nullptr;
+    json["refs"] = nlohmann::json::object();
+    ASSERT_THAT(io_.WriteFile(metadata_path_, json.dump()), IsOk());
+    EXPECT_THAT(TableMetadataUtil::Read(io_, metadata_path_), IsOk());
+
+    auto omitted_json = base_json;
+    omitted_json.erase("current-snapshot-id");
+    omitted_json.erase("refs");
+    omitted_json["snapshots"] = nlohmann::json::array();
+    ASSERT_THAT(io_.WriteFile(metadata_path_, omitted_json.dump()), IsOk());
+    ICEBERG_UNWRAP_OR_FAIL(auto parsed_omitted,
+                           TableMetadataUtil::Read(io_, metadata_path_));
+    EXPECT_EQ(parsed_omitted->current_snapshot_id, kInvalidSnapshotId);
+    EXPECT_TRUE(parsed_omitted->refs.empty());
+
+    auto legacy_unset_json = omitted_json;
+    legacy_unset_json["current-snapshot-id"] = kInvalidSnapshotId;
+    ASSERT_THAT(io_.WriteFile(metadata_path_, legacy_unset_json.dump()), IsOk());
+    ICEBERG_UNWRAP_OR_FAIL(auto parsed_legacy,
+                           TableMetadataUtil::Read(io_, metadata_path_));
+    EXPECT_EQ(parsed_legacy->current_snapshot_id, kInvalidSnapshotId);
+    EXPECT_TRUE(parsed_legacy->refs.empty());
+
+    json["refs"] = {{"main", {{"snapshot-id", 1}, {"type", "branch"}}}};
+    ASSERT_THAT(io_.WriteFile(metadata_path_, json.dump()), IsOk());
+    auto result = TableMetadataUtil::Read(io_, metadata_path_);
+    EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(result, HasErrorMessage("Current snapshot is not set, but main branch"));
+  }
+
+  // `refs.main` encoded as a tag is rejected on read.
+  {
+    auto json = base_json;
+    json["current-snapshot-id"] = 1;
+    json["refs"] = {{"main", {{"snapshot-id", 1}, {"type", "tag"}}}};
+    ASSERT_THAT(io_.WriteFile(metadata_path_, json.dump()), IsOk());
+    auto result = TableMetadataUtil::Read(io_, metadata_path_);
+    EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(result, HasErrorMessage("must be a branch"));
+  }
+
+  // Write rejects dangling `current_snapshot_id` and `refs.main` mismatch before writing.
+  {
+    const auto rejected_path = std::format("{}/00001-rejected.metadata.json", location_);
+
+    auto dangling = *base;
+    dangling.current_snapshot_id = 999;
+    auto write_dangling = TableMetadataUtil::Write(io_, rejected_path, dangling);
+    EXPECT_THAT(write_dangling, IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(write_dangling, HasErrorMessage("does not exist in snapshots"));
+    EXPECT_FALSE(std::filesystem::exists(rejected_path));
+
+    auto mismatch = *base;
+    ICEBERG_UNWRAP_OR_FAIL(auto main_branch, SnapshotRef::MakeBranch(2));
+    mismatch.refs[std::string(SnapshotRef::kMainBranch)] = std::move(main_branch);
+    auto write_mismatch = TableMetadataUtil::Write(io_, rejected_path, mismatch);
+    EXPECT_THAT(write_mismatch, IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(write_mismatch, HasErrorMessage("does not match main branch"));
+    EXPECT_FALSE(std::filesystem::exists(rejected_path));
+  }
 }
 
 TEST(TableMetadataBuilderTest, SetRefRejectsTagForMainBranch) {
