@@ -85,6 +85,7 @@ endfunction()
 # ICEBERG_CROARING_URL       - CRoaring git repository URL
 # ICEBERG_UTF8PROC_URL       - utf8proc tarball URL
 # ICEBERG_NLOHMANN_JSON_URL  - nlohmann-json tarball URL
+# ICEBERG_ZSTD_URL           - zstd tarball URL
 # ICEBERG_SPDLOG_URL         - spdlog git repository URL
 # ICEBERG_CPR_URL            - cpr git repository URL
 # ICEBERG_SQLPP23_URL        - sqlpp23 git repository URL
@@ -136,6 +137,19 @@ else()
   )
 endif()
 
+set(ICEBERG_ZSTD_MIN_VERSION "1.4")
+set(ICEBERG_ZSTD_BUILD_VERSION "1.5.7")
+set(ICEBERG_ZSTD_BUILD_SHA256_CHECKSUM
+    "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3")
+
+if(DEFINED ENV{ICEBERG_ZSTD_URL})
+  set(ZSTD_SOURCE_URL "$ENV{ICEBERG_ZSTD_URL}")
+else()
+  set(ZSTD_SOURCE_URL
+      "https://github.com/facebook/zstd/releases/download/v${ICEBERG_ZSTD_BUILD_VERSION}/zstd-${ICEBERG_ZSTD_BUILD_VERSION}.tar.gz"
+  )
+endif()
+
 # ----------------------------------------------------------------------
 # FetchContent
 
@@ -182,10 +196,6 @@ macro(resolve_openssl_for_encryption)
 endmacro()
 
 function(resolve_arrow_dependency)
-  if(ICEBERG_ENCRYPTION)
-    resolve_openssl_for_encryption()
-  endif()
-
   prepare_fetchcontent()
 
   # Prevent Arrow from injecting -Werror into CMAKE_CXX_FLAGS_DEBUG via
@@ -219,6 +229,13 @@ function(resolve_arrow_dependency)
     set(AWSSDK_SOURCE "SYSTEM")
   endif()
   set(ZLIB_SOURCE "SYSTEM")
+  # Use the same zstd library as Iceberg core.
+  set(zstd_SOURCE "SYSTEM")
+  if(ICEBERG_ZSTD_TARGET STREQUAL "zstd::libzstd_shared")
+    set(ARROW_ZSTD_USE_SHARED ON)
+  else()
+    set(ARROW_ZSTD_USE_SHARED OFF)
+  endif()
   set(ARROW_VERBOSE_THIRDPARTY_BUILD OFF)
   set(CMAKE_CXX_STANDARD 20)
 
@@ -900,14 +917,82 @@ endfunction()
 # Zstd
 
 function(resolve_zstd_dependency)
-  find_package(zstd CONFIG)
-  if(zstd_FOUND)
+  prepare_fetchcontent()
+
+  set(ZSTD_BUILD_PROGRAMS OFF)
+  set(ZSTD_BUILD_TESTS OFF)
+  set(ZSTD_BUILD_SHARED OFF)
+  set(ZSTD_BUILD_STATIC ON)
+  set(ZSTD_MULTITHREAD_SUPPORT OFF)
+  # zstd creates an "uninstall" target unless one exists, and the Thrift that vendored
+  # Arrow builds later creates one unconditionally. Define a placeholder that only
+  # zstd's directories can see, so that zstd skips its own.
+  set(ICEBERG_ZSTD_PROJECT_INCLUDE
+      "${CMAKE_CURRENT_BINARY_DIR}/iceberg_zstd_project.cmake")
+  file(WRITE "${ICEBERG_ZSTD_PROJECT_INCLUDE}"
+       "if(NOT TARGET uninstall)\n  add_library(uninstall INTERFACE IMPORTED)\nendif()\n")
+  set(CMAKE_PROJECT_zstd_INCLUDE "${ICEBERG_ZSTD_PROJECT_INCLUDE}")
+
+  fetchcontent_declare(zstd
+                       ${FC_DECLARE_COMMON_OPTIONS}
+                       URL ${ZSTD_SOURCE_URL}
+                       URL_HASH "SHA256=${ICEBERG_ZSTD_BUILD_SHA256_CHECKSUM}"
+                       SOURCE_SUBDIR
+                       build/cmake
+                       FIND_PACKAGE_ARGS
+                       ${ICEBERG_ZSTD_MIN_VERSION}
+                       CONFIG)
+  fetchcontent_makeavailable(zstd)
+
+  if(zstd_SOURCE_DIR)
+    set(ZSTD_VENDORED TRUE)
+    # FetchContent supports EXCLUDE_FROM_ALL only since CMake 3.28. Exclude the zstd
+    # directory here as well, so that older CMake versions skip zstd's own install
+    # rules.
+    set_property(DIRECTORY "${zstd_SOURCE_DIR}/build/cmake" PROPERTY EXCLUDE_FROM_ALL
+                                                                     TRUE)
+    set_target_properties(libzstd_static PROPERTIES OUTPUT_NAME "iceberg_vendored_zstd"
+                                                    POSITION_INDEPENDENT_CODE ON)
+    install(TARGETS libzstd_static
+            EXPORT iceberg_targets
+            RUNTIME DESTINATION "${ICEBERG_INSTALL_BINDIR}"
+            ARCHIVE DESTINATION "${ICEBERG_INSTALL_LIBDIR}"
+            LIBRARY DESTINATION "${ICEBERG_INSTALL_LIBDIR}")
+    install(FILES "${zstd_SOURCE_DIR}/LICENSE"
+            DESTINATION "${ICEBERG_INSTALL_DOCDIR}"
+            RENAME "LICENSE.zstd")
+    # Arrow and Avro link zstd::libzstd_static. Unlike an ALIAS, an imported target
+    # is exported by name, so Arrow's exports do not depend on libzstd_static, which
+    # zstd also adds to its own export set.
+    if(NOT TARGET zstd::libzstd_static)
+      add_library(zstd::libzstd_static INTERFACE IMPORTED)
+      target_link_libraries(zstd::libzstd_static INTERFACE libzstd_static)
+    endif()
+    # Let find_package(zstd) in Arrow and Avro find this build. FetchContent does not
+    # write this redirect with FETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER.
+    if(NOT EXISTS "${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/zstd-config.cmake"
+       AND NOT EXISTS "${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/zstdConfig.cmake")
+      file(WRITE "${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/zstd-config.cmake" "")
+    endif()
+    configure_file("${zstd_BINARY_DIR}/zstdConfigVersion.cmake"
+                   "${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/zstd-config-version.cmake"
+                   COPYONLY)
+    set(ICEBERG_ZSTD_TARGET zstd::libzstd_static)
+  else()
+    set(ZSTD_VENDORED FALSE)
     list(APPEND ICEBERG_SYSTEM_DEPENDENCIES zstd)
     message(STATUS "Found zstd, version: ${zstd_VERSION}")
-    set(ICEBERG_SYSTEM_DEPENDENCIES
-        ${ICEBERG_SYSTEM_DEPENDENCIES}
-        PARENT_SCOPE)
+    # Match Avro's shared-first preference. Some packages expose only libzstd.
+    if(TARGET zstd::libzstd_shared)
+      set(ICEBERG_ZSTD_TARGET zstd::libzstd_shared)
+    elseif(TARGET zstd::libzstd_static)
+      set(ICEBERG_ZSTD_TARGET zstd::libzstd_static)
+    else()
+      set(ICEBERG_ZSTD_TARGET zstd::libzstd)
+    endif()
   endif()
+
+  return(PROPAGATE ICEBERG_SYSTEM_DEPENDENCIES ZSTD_VENDORED ICEBERG_ZSTD_TARGET)
 endfunction()
 
 # ----------------------------------------------------------------------
@@ -966,6 +1051,28 @@ resolve_nanoarrow_dependency()
 resolve_croaring_dependency()
 resolve_utf8proc_dependency()
 resolve_nlohmann_json_dependency()
+if(ICEBERG_BUILD_BUNDLE AND ICEBERG_ENCRYPTION)
+  resolve_openssl_for_encryption()
+endif()
+
+# A provided Arrow can discover a system zstd via pkg-config. Load it before
+# FetchContent installs any redirects, and reuse the target from FindzstdAlt.
+set(ICEBERG_ZSTD_TARGET "")
+if(ICEBERG_BUILD_BUNDLE
+   AND NOT FETCHCONTENT_SOURCE_DIR_ARROW
+   AND NOT FETCHCONTENT_TRY_FIND_PACKAGE_MODE STREQUAL "NEVER")
+  find_package(Arrow ${ICEBERG_ARROW_BUILD_VERSION} QUIET CONFIG)
+  if(Arrow_FOUND
+     AND zstdAlt IN_LIST ARROW_SYSTEM_DEPENDENCIES
+     AND TARGET "${zstd_TARGET}"
+     AND NOT FETCHCONTENT_SOURCE_DIR_ZSTD)
+    set(ICEBERG_ZSTD_TARGET ${zstd_TARGET})
+    set(ZSTD_VENDORED FALSE)
+  endif()
+endif()
+if(NOT ICEBERG_ZSTD_TARGET)
+  resolve_zstd_dependency()
+endif()
 
 # Scan scheduling needs threading primitives even when spdlog is disabled.
 find_package(Threads REQUIRED)
@@ -993,7 +1100,6 @@ if(ICEBERG_BUILD_BUNDLE)
     resolve_aws_sdk_dependency()
   endif()
   resolve_avro_dependency()
-  resolve_zstd_dependency()
 endif()
 
 if(ICEBERG_BUILD_REST)

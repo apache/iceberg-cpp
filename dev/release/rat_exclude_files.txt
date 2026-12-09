@@ -24,7 +24,7 @@ build/**
 dist/**
 .git/**
 requirements.txt
-test/resources/**
 *.json
 src/iceberg/util/murmurhash3_internal.*
+src/iceberg/test/resources/puffin/v1/*.bin
 src/iceberg/test/resources/encryption/**
