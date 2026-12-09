@@ -23,6 +23,7 @@
 
 #include <avro/Node.hh>
 
+#include "iceberg/iceberg_avro_export.h"
 #include "iceberg/name_mapping.h"
 #include "iceberg/result.h"
 #include "iceberg/schema_util.h"
@@ -146,7 +147,7 @@ class HasIdVisitor {
 Result<SchemaProjection> Project(const Schema& expected_schema,
                                  const ::avro::NodePtr& avro_node, bool prune_source);
 
-std::string ToString(const ::avro::NodePtr& node);
+ICEBERG_AVRO_EXPORT std::string ToString(const ::avro::NodePtr& node);
 std::string ToString(const ::avro::LogicalType& logical_type);
 std::string ToString(const ::avro::LogicalType::Type& logical_type);
 

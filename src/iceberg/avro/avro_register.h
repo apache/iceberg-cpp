@@ -22,20 +22,21 @@
 /// \file iceberg/avro/avro_register.h
 /// \brief Provide functions to register Avro implementations.
 
+#include "iceberg/iceberg_avro_export.h"
 #include "iceberg/iceberg_bundle_export.h"
 
 namespace iceberg::avro {
 
 /// \brief Register all the logical types.
-ICEBERG_BUNDLE_EXPORT void RegisterLogicalTypes();
+ICEBERG_AVRO_EXPORT void RegisterLogicalTypes();
 
-/// \brief Register Avro reader implementation.
-ICEBERG_BUNDLE_EXPORT void RegisterReader();
+/// \brief Register the Avro reader and its logical types.
+ICEBERG_AVRO_EXPORT void RegisterReader();
 
-/// \brief Register Avro writer implementation.
+/// \brief Register the Avro writer from iceberg_bundle.
 ICEBERG_BUNDLE_EXPORT void RegisterWriter();
 
-/// \brief Register all the logical types, Avro reader, and Avro writer.
+/// \brief Register the Avro reader and writer from iceberg_bundle.
 ICEBERG_BUNDLE_EXPORT void RegisterAll();
 
 }  // namespace iceberg::avro

@@ -15,4 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 
-iceberg_install_all_headers(iceberg/avro)
+iceberg_install_all_headers(iceberg/avro
+                            PATTERN
+                            avro_constants.h
+                            avro_reader.h
+                            avro_register.h)
+if(ICEBERG_BUILD_BUNDLE)
+  iceberg_install_all_headers(iceberg/avro PATTERN avro_metrics.h avro_writer.h)
+endif()

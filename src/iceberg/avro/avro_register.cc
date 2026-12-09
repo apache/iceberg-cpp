@@ -19,19 +19,9 @@
 
 #include "iceberg/avro/avro_register.h"
 
-#include "iceberg/avro/avro_schema_util_internal.h"
-
 namespace iceberg::avro {
 
-void RegisterLogicalTypes() {
-  // Register the map logical type with the avro custom logical type registry.
-  // See https://github.com/apache/avro/pull/3326 for details.
-  ::avro::CustomLogicalTypeRegistry::instance().registerType(
-      "map", [](const std::string&) { return std::make_shared<MapLogicalType>(); });
-}
-
 void RegisterAll() {
-  RegisterLogicalTypes();
   RegisterReader();
   RegisterWriter();
 }

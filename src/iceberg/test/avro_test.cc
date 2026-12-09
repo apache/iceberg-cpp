@@ -567,6 +567,25 @@ class AvroReaderParameterizedTest : public AvroReaderTest,
   }
 };
 
+TEST_P(AvroReaderParameterizedTest, RejectsMismatchedDecimalDefault) {
+  ASSERT_NO_FATAL_FAILURE(CreateSimpleAvroFile());
+  auto schema = std::make_shared<Schema>(std::vector<SchemaField>{
+      SchemaField::MakeRequired(1, "id", int32()),
+      SchemaField::MakeRequired(3, "amount", decimal(9, 3))
+          .WithInitialDefault(std::make_shared<Literal>(Literal::Decimal(123, 9, 2))),
+  });
+  ReaderProperties properties;
+  properties.Set(ReaderProperties::kAvroSkipDatum, skip_datum_);
+
+  auto reader = ReaderFactoryRegistry::Open(FileFormatType::kAvro,
+                                            {.path = temp_avro_file_,
+                                             .io = file_io_,
+                                             .projection = schema,
+                                             .properties = std::move(properties)});
+  ASSERT_THAT(reader, IsError(ErrorKind::kInvalidSchema));
+  EXPECT_THAT(reader, HasErrorMessage("initial-default of field amount"));
+}
+
 TEST_P(AvroReaderParameterizedTest, AvroWriterBasicType) {
   auto schema = std::make_shared<iceberg::Schema>(std::vector<SchemaField>{
       SchemaField::MakeRequired(1, "name", std::make_shared<StringType>())});
@@ -1120,8 +1139,9 @@ class AvroWriterTest : public ::testing::Test,
   }
 
   ::avro::ValidSchema PhysicalAvroSchema() {
-    auto& mock_io = internal::checked_cast<arrow::ArrowFileSystemFileIO&>(*file_io_);
-    auto input = mock_io.fs()->OpenInputFile(temp_avro_file_).ValueOrDie();
+    auto input = file_io_->NewInputFile(temp_avro_file_)
+                     .and_then([](auto file) { return file->Open(); })
+                     .value();
     auto input_stream = std::make_unique<AvroInputStream>(std::move(input), 1024 * 1024);
     ::avro::DataFileReader<::avro::GenericDatum> avro_reader(std::move(input_stream));
     return avro_reader.dataSchema();
@@ -1706,8 +1726,9 @@ TEST_P(AvroWriterTest, MultipleAvroBlocks) {
     VerifyWrittenData(json_data);
 
     // Use raw avro-cpp reader to count blocks by tracking previousSync() changes
-    auto mock_io = internal::checked_pointer_cast<arrow::ArrowFileSystemFileIO>(file_io_);
-    auto input = mock_io->fs()->OpenInputFile(temp_avro_file_).ValueOrDie();
+    auto input = file_io_->NewInputFile(temp_avro_file_)
+                     .and_then([](auto file) { return file->Open(); })
+                     .value();
     auto input_stream = std::make_unique<AvroInputStream>(std::move(input), 1024 * 1024);
     ::avro::DataFileReader<::avro::GenericDatum> avro_reader(std::move(input_stream));
     ::avro::GenericDatum datum(avro_reader.dataSchema());

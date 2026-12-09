@@ -354,64 +354,74 @@ endfunction()
 # Apache Avro
 
 function(resolve_avro_dependency)
-  prepare_fetchcontent()
-
-  set(AVRO_USE_BOOST
-      OFF
-      CACHE BOOL "" FORCE)
-
-  set(AVRO_BUILD_EXECUTABLES
-      OFF
-      CACHE BOOL "" FORCE)
-
-  set(AVRO_BUILD_TESTS
-      OFF
-      CACHE BOOL "" FORCE)
-
-  if(DEFINED ENV{ICEBERG_AVRO_URL})
-    # Support custom tarball URL
-    fetchcontent_declare(avro-cpp
-                         ${FC_DECLARE_COMMON_OPTIONS}
-                         URL $ENV{ICEBERG_AVRO_URL}
-                             SOURCE_SUBDIR
-                             lang/c++
-                             FIND_PACKAGE_ARGS
-                             NAMES
-                             avro-cpp
-                             CONFIG)
-  else()
-    if(DEFINED ENV{ICEBERG_AVRO_GIT_URL})
-      set(AVRO_GIT_REPOSITORY "$ENV{ICEBERG_AVRO_GIT_URL}")
-    else()
-      set(AVRO_GIT_REPOSITORY "https://github.com/apache/avro.git")
-    endif()
-    fetchcontent_declare(avro-cpp
-                         ${FC_DECLARE_COMMON_OPTIONS}
-                         GIT_REPOSITORY ${AVRO_GIT_REPOSITORY}
-                         GIT_TAG 3a207fa6e87c535b95eafca4cf5a6ef524d77df2
-                         SOURCE_SUBDIR
-                         lang/c++
-                         FIND_PACKAGE_ARGS
-                         NAMES
-                         avro-cpp
-                         CONFIG)
+  if(NOT FETCHCONTENT_SOURCE_DIR_AVRO-CPP AND NOT FETCHCONTENT_TRY_FIND_PACKAGE_MODE
+                                              STREQUAL "NEVER")
+    find_package(avro-cpp CONFIG QUIET)
   endif()
 
-  fetchcontent_makeavailable(avro-cpp)
-
-  if(avro-cpp_SOURCE_DIR)
+  if(TARGET avro-cpp::avrocpp_shared
+     OR (TARGET avro-cpp::avrocpp_static AND NOT (ICEBERG_BUILD_BUNDLE
+                                                  AND ICEBERG_BUILD_SHARED)))
+    set(ICEBERG_AVRO_STATIC_LINK avro-cpp::avrocpp_static)
+    set(ICEBERG_AVRO_SHARED_LINK avro-cpp::avrocpp_shared)
     if(NOT TARGET avro-cpp::avrocpp_static)
-      add_library(avro-cpp::avrocpp_static INTERFACE IMPORTED)
-      target_link_libraries(avro-cpp::avrocpp_static INTERFACE avrocpp_s)
-      target_include_directories(avro-cpp::avrocpp_static
-                                 INTERFACE ${avro-cpp_BINARY_DIR}
-                                           ${avro-cpp_SOURCE_DIR}/lang/c++)
+      set(ICEBERG_AVRO_STATIC_LINK avro-cpp::avrocpp_shared)
+    elseif(NOT TARGET avro-cpp::avrocpp_shared)
+      set(ICEBERG_AVRO_SHARED_LINK avro-cpp::avrocpp_static)
+    endif()
+    set(ICEBERG_AVRO_STATIC_INSTALL_LINK ${ICEBERG_AVRO_STATIC_LINK})
+    set(ICEBERG_AVRO_SHARED_INSTALL_LINK ${ICEBERG_AVRO_SHARED_LINK})
+    list(APPEND ICEBERG_SYSTEM_DEPENDENCIES avro-cpp)
+  else()
+    if(TARGET avro-cpp::avrocpp_static)
+      # Both shared Iceberg libraries must use the same Avro runtime and registry.
+      message(STATUS "Using vendored Avro for the shared bundle (system Avro is static-only)"
+      )
+    endif()
+    set(FETCHCONTENT_TRY_FIND_PACKAGE_MODE NEVER)
+    prepare_fetchcontent()
+    set(AVRO_USE_BOOST OFF)
+    set(AVRO_BUILD_EXECUTABLES OFF)
+    set(AVRO_BUILD_TESTS OFF)
+    set(AVRO_BUILD_STATIC ${ICEBERG_BUILD_STATIC})
+    set(AVRO_BUILD_SHARED ${ICEBERG_BUILD_SHARED})
+
+    if(DEFINED ENV{ICEBERG_AVRO_URL})
+      fetchcontent_declare(avro-cpp
+                           ${FC_DECLARE_COMMON_OPTIONS}
+                           URL $ENV{ICEBERG_AVRO_URL} SOURCE_SUBDIR lang/c++)
+    else()
+      if(DEFINED ENV{ICEBERG_AVRO_GIT_URL})
+        set(AVRO_GIT_REPOSITORY "$ENV{ICEBERG_AVRO_GIT_URL}")
+      else()
+        set(AVRO_GIT_REPOSITORY "https://github.com/apache/avro.git")
+      endif()
+      fetchcontent_declare(avro-cpp
+                           ${FC_DECLARE_COMMON_OPTIONS}
+                           GIT_REPOSITORY ${AVRO_GIT_REPOSITORY}
+                           GIT_TAG 3a207fa6e87c535b95eafca4cf5a6ef524d77df2
+                           SOURCE_SUBDIR
+                           lang/c++)
     endif()
 
-    set(AVRO_VENDORED TRUE)
-    set_target_properties(avrocpp_s PROPERTIES OUTPUT_NAME "iceberg_vendored_avrocpp")
-    set_target_properties(avrocpp_s PROPERTIES POSITION_INDEPENDENT_CODE ON)
-    install(TARGETS avrocpp_s
+    fetchcontent_makeavailable(avro-cpp)
+
+    set(ICEBERG_AVRO_STATIC_LINK avrocpp_s)
+    set(ICEBERG_AVRO_SHARED_LINK avrocpp)
+    set(ICEBERG_AVRO_STATIC_INSTALL_LINK iceberg::avrocpp_s)
+    set(ICEBERG_AVRO_SHARED_INSTALL_LINK iceberg::avrocpp)
+
+    set(AVRO_TARGETS)
+    if(ICEBERG_BUILD_STATIC)
+      set_target_properties(avrocpp_s PROPERTIES OUTPUT_NAME "iceberg_vendored_avrocpp")
+      list(APPEND AVRO_TARGETS avrocpp_s)
+    endif()
+    if(ICEBERG_BUILD_SHARED)
+      set_target_properties(avrocpp PROPERTIES OUTPUT_NAME
+                                               "iceberg_vendored_avrocpp_shared")
+      list(APPEND AVRO_TARGETS avrocpp)
+    endif()
+    install(TARGETS ${AVRO_TARGETS}
             EXPORT iceberg_targets
             RUNTIME DESTINATION "${ICEBERG_INSTALL_BINDIR}"
             ARCHIVE DESTINATION "${ICEBERG_INSTALL_LIBDIR}"
@@ -422,17 +432,14 @@ function(resolve_avro_dependency)
     if(Snappy_FOUND)
       list(APPEND ICEBERG_SYSTEM_DEPENDENCIES Snappy)
     endif()
-  else()
-    set(AVRO_VENDORED FALSE)
-    list(APPEND ICEBERG_SYSTEM_DEPENDENCIES avro-cpp)
   endif()
 
-  set(ICEBERG_SYSTEM_DEPENDENCIES
-      ${ICEBERG_SYSTEM_DEPENDENCIES}
-      PARENT_SCOPE)
-  set(AVRO_VENDORED
-      ${AVRO_VENDORED}
-      PARENT_SCOPE)
+  return(PROPAGATE
+         ICEBERG_SYSTEM_DEPENDENCIES
+         ICEBERG_AVRO_STATIC_LINK
+         ICEBERG_AVRO_SHARED_LINK
+         ICEBERG_AVRO_STATIC_INSTALL_LINK
+         ICEBERG_AVRO_SHARED_INSTALL_LINK)
 endfunction()
 
 # ----------------------------------------------------------------------
@@ -991,6 +998,9 @@ if(ICEBERG_BUILD_BUNDLE)
     set(ICEBERG_AWSSDK_COMPONENTS core)
     resolve_aws_sdk_dependency()
   endif()
+endif()
+
+if(ICEBERG_BUILD_BUNDLE OR ICEBERG_BUILD_AVRO)
   resolve_avro_dependency()
   resolve_zstd_dependency()
 endif()

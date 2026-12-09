@@ -21,7 +21,10 @@
 #include <arrow/result.h>
 #include <gtest/gtest.h>
 
+#include "iceberg/arrow/arrow_io_util.h"
+#include "iceberg/avro/avro_output_stream_internal.h"
 #include "iceberg/avro/avro_stream_internal.h"
+#include "iceberg/file_io.h"
 #include "iceberg/test/temp_file_test_base.h"
 
 namespace iceberg::avro {
@@ -31,6 +34,7 @@ class AVROStreamTest : public TempFileTestBase {
   void SetUp() override {
     TempFileTestBase::SetUp();
     temp_filepath_ = CreateNewTempFilePath();
+    file_io_ = arrow::MakeLocalFileIO();
     local_fs_ = std::make_shared<::arrow::fs::LocalFileSystem>();
   }
 
@@ -47,13 +51,12 @@ class AVROStreamTest : public TempFileTestBase {
 
   std::shared_ptr<AvroInputStream> CreateInputStream(const std::string& path,
                                                      int64_t buffer_size) {
-    auto arrow_in_ret = local_fs_->OpenInputFile(path);
-    if (!arrow_in_ret.ok()) {
-      throw std::runtime_error("Failed to open input stream: " +
-                               arrow_in_ret.status().message());
+    auto input =
+        file_io_->NewInputFile(path).and_then([](auto file) { return file->Open(); });
+    if (!input.has_value()) {
+      throw std::runtime_error("Failed to open input stream: " + input.error().message);
     }
-    return std::make_shared<AvroInputStream>(std::move(arrow_in_ret.ValueUnsafe()),
-                                             buffer_size);
+    return std::make_shared<AvroInputStream>(std::move(input.value()), buffer_size);
   }
 
   void WriteDataToStream(const std::shared_ptr<AvroOutputStream>& avro_output_stream,
@@ -81,6 +84,7 @@ class AVROStreamTest : public TempFileTestBase {
   }
 
   int64_t buffer_size_ = 1024;
+  std::unique_ptr<FileIO> file_io_;
   std::shared_ptr<::arrow::fs::LocalFileSystem> local_fs_;
   std::string temp_filepath_;
 };

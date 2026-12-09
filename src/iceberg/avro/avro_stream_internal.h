@@ -19,14 +19,20 @@
 
 #pragma once
 
-#include <arrow/io/interfaces.h>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
 #include <avro/Stream.hh>
+
+#include "iceberg/file_io.h"
 
 namespace iceberg::avro {
 
+/// \brief Adapts a FileIO input stream to the Avro input stream interface.
 class AvroInputStream : public ::avro::SeekableInputStream {
  public:
-  explicit AvroInputStream(std::shared_ptr<::arrow::io::RandomAccessFile> input_stream,
+  explicit AvroInputStream(std::unique_ptr<::iceberg::SeekableInputStream> input_stream,
                            int64_t buffer_size);
 
   ~AvroInputStream() override;
@@ -54,47 +60,12 @@ class AvroInputStream : public ::avro::SeekableInputStream {
   void seek(int64_t position) override;
 
  private:
-  std::shared_ptr<::arrow::io::RandomAccessFile> input_stream_;
+  std::unique_ptr<::iceberg::SeekableInputStream> input_stream_;
   const int64_t buffer_size_;
   std::vector<uint8_t> buffer_;
   size_t byte_count_ = 0;       // bytes read from the input stream
   size_t buffer_pos_ = 0;       // next position to read in the buffer
   size_t available_bytes_ = 0;  // bytes available in the buffer
-};
-
-class AvroOutputStream : public ::avro::OutputStream {
- public:
-  explicit AvroOutputStream(std::shared_ptr<::arrow::io::OutputStream> output_stream,
-                            int64_t buffer_size);
-
-  ~AvroOutputStream() override;
-
-  /// \brief Returns a buffer that can be written into.
-  /// On successful return, data has the pointer to the buffer
-  /// and len has the number of bytes available at data.
-  bool next(uint8_t** data, size_t* len) override;
-
-  /// \brief "Returns" back to the stream some of the buffer obtained
-  /// from in the last call to next().
-  void backup(size_t len) override;
-
-  /// \brief Number of bytes written so far into this stream. The whole buffer
-  /// returned by next() is assumed to be written unless some of
-  /// it was returned using backup().
-  uint64_t byteCount() const override;
-
-  /// \brief Flushes any data remaining in the buffer to the stream's underlying
-  /// store, if any.
-  void flush() override;
-
-  const std::shared_ptr<::arrow::io::OutputStream>& arrow_output_stream() const;
-
- private:
-  std::shared_ptr<::arrow::io::OutputStream> output_stream_;
-  const int64_t buffer_size_;
-  std::vector<uint8_t> buffer_;
-  size_t buffer_pos_ = 0;       // position in the buffer
-  uint64_t flushed_bytes_ = 0;  // bytes flushed to the output stream
 };
 
 }  // namespace iceberg::avro

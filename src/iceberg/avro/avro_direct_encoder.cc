@@ -25,8 +25,8 @@
 #include <arrow/type.h>
 #include <avro/Specific.hh>
 
-#include "iceberg/avro/avro_data_util_internal.h"
 #include "iceberg/avro/avro_direct_encoder_internal.h"
+#include "iceberg/avro/avro_writer_util_internal.h"
 #include "iceberg/type.h"
 #include "iceberg/util/checked_cast.h"
 #include "iceberg/util/macros.h"

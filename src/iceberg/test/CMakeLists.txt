@@ -47,7 +47,7 @@ if(WIN32 AND CMAKE_GENERATOR MATCHES "Ninja")
 endif()
 
 function(add_iceberg_test test_name)
-  set(options USE_BUNDLE USE_DATA)
+  set(options USE_AVRO USE_BUNDLE USE_DATA)
   set(oneValueArgs)
   set(multiValueArgs SOURCES)
   cmake_parse_arguments(ARG
@@ -64,6 +64,10 @@ function(add_iceberg_test test_name)
   if(ARG_USE_BUNDLE)
     target_link_libraries(${test_name}
                           PRIVATE "$<IF:$<TARGET_EXISTS:iceberg_bundle_static>,iceberg_bundle_static,iceberg_bundle_shared>"
+                                  GTest::gmock_main)
+  elseif(ARG_USE_AVRO)
+    target_link_libraries(${test_name}
+                          PRIVATE "$<IF:$<TARGET_EXISTS:iceberg_avro_static>,iceberg_avro_static,iceberg_avro_shared>"
                                   GTest::gmock_main)
   elseif(ARG_USE_DATA)
     target_link_libraries(${test_name}
@@ -205,6 +209,10 @@ add_iceberg_test(puffin_test
                  puffin_format_test.cc
                  puffin_json_test.cc
                  puffin_reader_writer_test.cc)
+
+if(ICEBERG_BUILD_BUNDLE OR ICEBERG_BUILD_AVRO)
+  add_iceberg_test(avro_reader_test USE_AVRO SOURCES avro_reader_test.cc)
+endif()
 
 if(ICEBERG_BUILD_BUNDLE)
   add_iceberg_test(avro_test
