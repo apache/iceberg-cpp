@@ -28,7 +28,8 @@ struct SqlViewRepresentation;
 struct UnknownViewRepresentation;
 struct ViewHistoryEntry;
 struct ViewMetadata;
-class ViewProperties;
 struct ViewVersion;
+
+class ViewProperties;
 
 }  // namespace iceberg

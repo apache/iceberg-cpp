@@ -31,13 +31,12 @@
 
 namespace iceberg {
 
-/// \brief Serialize a representation, preserving unknown representation fields.
+/// \brief Serialize a SQL representation. Unknown types return kNotSupported.
 ICEBERG_EXPORT Result<nlohmann::json> ToJson(const ViewRepresentation& representation);
 ICEBERG_EXPORT Result<ViewRepresentation> ViewRepresentationFromJson(
     const nlohmann::json& json);
 
 /// \brief Serialize the fields of a view version.
-/// Metadata validation checks schema references and per-version dialect uniqueness.
 ICEBERG_EXPORT Result<nlohmann::json> ToJson(const ViewVersion& version);
 ICEBERG_EXPORT Result<ViewVersion> ViewVersionFromJson(const nlohmann::json& json);
 
@@ -45,21 +44,20 @@ ICEBERG_EXPORT nlohmann::json ToJson(const ViewHistoryEntry& entry);
 ICEBERG_EXPORT Result<ViewHistoryEntry> ViewHistoryEntryFromJson(
     const nlohmann::json& json);
 
-/// \brief Serialize view metadata using the same structural checks as parsing.
-/// Does not enforce the stricter ViewMetadata::Validate() creation checks.
+/// \brief Serialize view metadata.
+/// \pre The caller supplies valid schema fields and defaults.
 ICEBERG_EXPORT Result<nlohmann::json> ToJson(const ViewMetadata& metadata);
 ICEBERG_EXPORT Result<std::string> ToJsonString(const ViewMetadata& metadata);
 
 /// \brief Parse view metadata, checking supported format, schema structure and IDs.
 /// Missing references and duplicate dialects are accepted for compatibility with
-/// existing metadata. Use ViewMetadata::Validate() for strict creation checks.
+/// existing metadata.
 /// Structural JSON errors return kJsonParseError; invalid schema structure and
 /// duplicate IDs return kValidationFailed.
 ICEBERG_EXPORT Result<std::unique_ptr<ViewMetadata>> ViewMetadataFromJson(
     const nlohmann::json& json);
 
-/// \brief Parse view metadata, rejecting integer literals outside the signed or
-/// unsigned 64-bit ranges rather than silently rounding unknown payload values.
+/// \brief Parse view metadata from JSON text.
 ICEBERG_EXPORT Result<std::unique_ptr<ViewMetadata>> ViewMetadataFromJsonString(
     std::string_view json_string);
 

@@ -25,7 +25,6 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include "iceberg/iceberg_export.h"
@@ -33,6 +32,7 @@
 #include "iceberg/type_fwd.h"
 #include "iceberg/util/timepoint.h"
 #include "iceberg/view/type_fwd.h"
+#include "iceberg/view/view_properties.h"
 #include "iceberg/view/view_version.h"
 
 namespace iceberg {
@@ -75,15 +75,11 @@ struct ICEBERG_EXPORT ViewMetadata {
   /// current version.
   std::vector<ViewHistoryEntry> version_log;
   /// A string to string map of view properties.
-  /// Use ViewProperties for typed access to known properties and their defaults.
-  std::unordered_map<std::string, std::string> properties;
+  ViewProperties properties;
 
-  /// \brief Validate view format v1 invariants for creation and updates.
+  /// \brief Validate the format version, schema structure and unique IDs.
   ///
-  /// Checks referential integrity, schema structure, required fields, and
-  /// uniqueness of SQL dialects. Never modifies the metadata.
-  /// JSON serde applies only structural checks so existing metadata with missing
-  /// references or duplicate SQL dialects can still be read and round-tripped.
+  /// Allows existing metadata with missing references or duplicate SQL dialects.
   /// Accessors report missing references when they are used.
   ///
   /// \return Status indicating success, or ErrorKind::kValidationFailed with
