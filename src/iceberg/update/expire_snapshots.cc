@@ -978,8 +978,9 @@ Result<ExpireSnapshots::ApplyResult> ExpireSnapshots::Apply() {
               std::unordered_set<int32_t> schema_ids;
               ICEBERG_ASSIGN_OR_RAISE(auto snapshot, base.SnapshotById(snapshot_id));
               SnapshotReader snapshot_reader(snapshot.get());
-              ICEBERG_ASSIGN_OR_RAISE(auto manifests,
-                                      snapshot_reader.Manifests(ctx_->table->io()));
+              ICEBERG_ASSIGN_OR_RAISE(
+                  auto manifests,
+                  snapshot_reader.Manifests(internal::ManifestIO(*ctx_->table)));
               for (const auto& manifest : manifests) {
                 spec_ids.insert(manifest.partition_spec_id);
               }

@@ -126,7 +126,9 @@ Result<std::unique_ptr<MetadataScanBuilder>> MetadataScanBuilder::Make(
   ICEBERG_PRECHECK(table.source_table() != nullptr, "Source table cannot be null");
   auto metadata = table.source_table()->metadata();
   ICEBERG_PRECHECK(metadata != nullptr, "Table metadata cannot be null");
-  auto io = table.source_table()->io();
+  auto io = table.kind() == MetadataTableKind::kManifests
+                ? internal::ManifestIO(*table.source_table())
+                : table.source_table()->io();
   ICEBERG_ASSIGN_OR_RAISE(auto schema, table.SchemaForScan(*metadata));
   internal::MetadataScanContext context{.kind = table.kind(),
                                         .table_metadata = std::move(metadata),

@@ -20,14 +20,20 @@
 #include "iceberg/table.h"
 
 #include <memory>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 
 #include "iceberg/catalog.h"
+#include "iceberg/content_cache_internal.h"
 #include "iceberg/data_table_scan.h"
+#include "iceberg/file_io.h"
 #include "iceberg/incremental_append_scan.h"
 #include "iceberg/incremental_changelog_scan.h"
 #include "iceberg/inspect/metadata_table.h"
 #include "iceberg/labels.h"
 #include "iceberg/location_provider.h"
+#include "iceberg/logging/log_macros.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/result.h"
 #include "iceberg/schema.h"
@@ -93,19 +99,70 @@ Table::Table(TableIdentifier identifier, std::shared_ptr<TableMetadata> metadata
       metadata_(std::move(metadata)),
       metadata_location_(std::move(metadata_location)),
       io_(std::move(io)),
+      manifest_io_(io_),
       catalog_(std::move(catalog)),
       reporter_(std::move(reporter)),
       metadata_cache_(std::make_unique<TableMetadataCache>(metadata_.get())),
-      labels_(labels && !labels->empty() ? std::move(labels) : nullptr) {}
+      labels_(labels && !labels->empty() ? std::move(labels) : nullptr) {
+  if (auto status = InitializeManifestCache(); !status.has_value()) {
+    // A catalog may already have committed the metadata before constructing its table.
+    ICEBERG_LOG_WARN("Manifest cache disabled for table {}: {}", full_name_,
+                     status.error().message);
+  }
+}
+
+Status Table::InitializeManifestCache() {
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto options, internal::ContentCacheOptions::FromProperties(io_->properties()));
+  if (options) {
+    ICEBERG_ASSIGN_OR_RAISE(content_cache_, internal::ContentCache::Make(io_, *options));
+    manifest_io_ = content_cache_->Wrap();
+  }
+  return {};
+}
+
+const std::shared_ptr<FileIO>& internal::ManifestIO(const Table& table) {
+  return table.manifest_io_;
+}
+
+void Table::ClearManifestCache() {
+  if (content_cache_) content_cache_->Clear();
+}
+
+Status Table::SetManifestCacheLimit(int32_t max_caches) {
+  ICEBERG_RETURN_UNEXPECTED(internal::ContentCache::SetGlobalCapacity(max_caches));
+  return {};
+}
+
+bool Table::CanReuseManifestCache(const Table& source) const {
+  return content_cache_ && source.content_cache_ && io_ == source.io_ &&
+         uuid() == source.uuid() &&
+         content_cache_->options() == source.content_cache_->options();
+}
+
+void Table::ReuseManifestCache(const Table& source) {
+  if (CanReuseManifestCache(source)) {
+    content_cache_ = source.content_cache_;
+    manifest_io_ = source.manifest_io_;
+  }
+}
 
 const std::string& Table::uuid() const { return metadata_->table_uuid; }
 
 Status Table::Refresh() {
   ICEBERG_ASSIGN_OR_RAISE(auto refreshed_table, catalog_->LoadTable(identifier_));
+  if (!CanReuseManifestCache(*refreshed_table)) {
+    content_cache_ = refreshed_table->content_cache_;
+    manifest_io_ = refreshed_table->manifest_io_;
+  }
+  // A table-scoped catalog may carry new storage credentials for subsequent commits.
+  if (io_ != refreshed_table->io_) {
+    io_ = refreshed_table->io_;
+    catalog_ = refreshed_table->catalog_;
+  }
   if (metadata_location_ != refreshed_table->metadata_file_location()) {
-    metadata_ = std::move(refreshed_table->metadata_);
-    metadata_location_ = std::string(refreshed_table->metadata_file_location());
-    io_ = std::move(refreshed_table->io_);
+    metadata_ = refreshed_table->metadata_;
+    metadata_location_ = refreshed_table->metadata_location_;
     metadata_cache_ = std::make_unique<TableMetadataCache>(metadata_.get());
   }
   return {};

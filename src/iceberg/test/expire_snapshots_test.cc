@@ -30,6 +30,9 @@
 #include <gmock/gmock.h>
 
 #include "iceberg/avro/avro_register.h"
+#include "iceberg/inspect/metadata_scan.h"
+#include "iceberg/inspect/metadata_scan_task.h"
+#include "iceberg/inspect/metadata_table.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/manifest/manifest_writer.h"
 #include "iceberg/partition_spec.h"
@@ -1089,6 +1092,48 @@ TEST_F(ExpireSnapshotsCleanupTest, CommitIgnoresMalformedSourceSnapshotIdCleanup
   EXPECT_EQ(committed_metadata->snapshots.at(0)->snapshot_id, kCurrentSnapshotId);
 }
 
+TEST_F(ExpireSnapshotsCleanupTest, PlannedManifestsTaskReadsExpiredListUntilClear) {
+  const auto expired_list = table_location_ + "/metadata/expired-list.avro";
+  const auto current_list = table_location_ + "/metadata/current-list.avro";
+  const auto manifest_path = table_location_ + "/metadata/expired.avro";
+  auto file = MakeDataFile(table_location_ + "/data/expired.parquet");
+  auto manifest = WriteDataManifest(manifest_path, kExpiredSnapshotId,
+                                    {MakeEntry(ManifestStatus::kAdded, kExpiredSnapshotId,
+                                               kExpiredSequenceNumber, file)});
+  WriteManifestList(expired_list, kExpiredSnapshotId, 0, kExpiredSequenceNumber,
+                    {manifest});
+  WriteManifestList(current_list, kCurrentSnapshotId, kExpiredSnapshotId,
+                    kCurrentSequenceNumber, {});
+  auto& io = static_cast<FileIOWithProperties<arrow::ArrowFileSystemFileIO>&>(*file_io_);
+  io.config["io.manifest.cache-enabled"] = "true";
+  RewriteTableWithManifestLists(expired_list, current_list);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests, table_->Inspect(MetadataTableKind::kManifests));
+  ICEBERG_UNWRAP_OR_FAIL(auto builder, manifests->NewScan());
+  ICEBERG_UNWRAP_OR_FAIL(auto scan, builder->UseSnapshot(kExpiredSnapshotId).Build());
+  ICEBERG_UNWRAP_OR_FAIL(auto tasks, scan->PlanTasks());
+  ASSERT_EQ(tasks.size(), 1);
+  auto task = std::dynamic_pointer_cast<SnapshotMetadataTask>(tasks.front());
+  ASSERT_NE(task, nullptr);
+  ASSERT_THAT(internal::ManifestIO(*table_)->ReadFile(expired_list, std::nullopt),
+              IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto expire, table_->NewExpireSnapshots());
+  expire->ExpireSnapshotId(kExpiredSnapshotId).CleanupLevel(CleanupLevel::kMetadataOnly);
+  ASSERT_THAT(expire->Commit(), IsOk());
+  ASSERT_FALSE(file_io_->ReadFile(expired_list, std::nullopt).has_value());
+  ICEBERG_UNWRAP_OR_FAIL(auto rows, task->Open(128));
+  ArrowArray batch{};
+  ASSERT_EQ(rows.get_next(&rows, &batch), 0);
+  ASSERT_NE(batch.release, nullptr);
+  EXPECT_EQ(batch.length, 1);
+  batch.release(&batch);
+  rows.release(&rows);
+
+  table_->ClearManifestCache();
+  EXPECT_FALSE(task->Open(128).has_value());
+}
+
 class ExpirationLifecycleTest
     : public ExpireSnapshotsCleanupTest,
       public ::testing::WithParamInterface<std::tuple<CleanupLevel, bool, bool, bool>> {};
@@ -1109,10 +1154,17 @@ TEST_P(ExpirationLifecycleTest, LaterReferencesSuppressPhysicalDeletion) {
                     {manifest});
   WriteManifestList(current_list, kCurrentSnapshotId, kExpiredSnapshotId,
                     kCurrentSequenceNumber, {});
+  auto& io = static_cast<FileIOWithProperties<arrow::ArrowFileSystemFileIO>&>(*file_io_);
+  io.config["io.manifest.cache-enabled"] = "true";
   RewriteTableWithManifestLists(expired_list, current_list);
   if (retry) {
     FailCommits(1);
   }
+  const auto& manifest_io = internal::ManifestIO(*table_);
+  ICEBERG_UNWRAP_OR_FAIL(auto manifest_bytes,
+                         manifest_io->ReadFile(manifest_path, std::nullopt));
+  ICEBERG_UNWRAP_OR_FAIL(auto list_bytes,
+                         manifest_io->ReadFile(expired_list, std::nullopt));
   ICEBERG_UNWRAP_OR_FAIL(auto txn, table_->NewTransaction());
   ICEBERG_UNWRAP_OR_FAIL(auto expire, txn->NewExpireSnapshots());
   expire->ExpireSnapshotId(kExpiredSnapshotId).CleanupLevel(cleanup_level);
@@ -1140,6 +1192,13 @@ TEST_P(ExpirationLifecycleTest, LaterReferencesSuppressPhysicalDeletion) {
             reattach || cleanup_level == CleanupLevel::kMetadataOnly);
   EXPECT_FALSE(file_io_->ReadFile(manifest_path, std::nullopt).has_value());
   EXPECT_FALSE(file_io_->ReadFile(expired_list, std::nullopt).has_value());
+  EXPECT_THAT(manifest_io->ReadFile(manifest_path, std::nullopt),
+              HasValue(::testing::Eq(manifest_bytes)));
+  EXPECT_THAT(manifest_io->ReadFile(expired_list, std::nullopt),
+              HasValue(::testing::Eq(list_bytes)));
+  table_->ClearManifestCache();
+  EXPECT_FALSE(manifest_io->ReadFile(manifest_path, std::nullopt).has_value());
+  EXPECT_FALSE(manifest_io->ReadFile(expired_list, std::nullopt).has_value());
   if (custom_delete) {
     EXPECT_GT(deletes, 0);
   }

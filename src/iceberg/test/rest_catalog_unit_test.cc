@@ -429,6 +429,36 @@ TEST_F(RestCatalogLoadTableTest, InitializationUsesMergedServerConfig) {
   EXPECT_TRUE(tasks.empty());
 }
 
+TEST_F(RestCatalogLoadTableTest, CommitKeepsRefreshedTableIO) {
+  ICEBERG_UNWRAP_OR_FAIL(auto root,
+                         MakeCatalog(all_plan_endpoints_, "", {{"io-impl", ""}}));
+  auto response = nlohmann::json::parse(kLoadTableDefaultResponse);
+  response["config"]["io.manifest.cache-enabled"] = "true";
+  const auto initial_response = response.dump();
+  response["config"]["io.manifest.cache-enabled"] = "false";
+  EXPECT_CALL(*mock_client_, Get(::testing::EndsWith("/tables/my_table"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, initial_response)))
+      .WillOnce(Return(HttpResponse(200, response.dump())));
+  EXPECT_CALL(*mock_client_, Post(::testing::EndsWith("/tables/my_table"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, kCommitTableResponse)));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, root->AsCatalog());
+  ICEBERG_UNWRAP_OR_FAIL(auto table, catalog->LoadTable(identifier_));
+  const auto original_io = table->io();
+  ASSERT_TRUE(table->ManifestCacheEnabled());
+  ASSERT_THAT(table->Refresh(), IsOk());
+  ASSERT_NE(table->io(), original_io);
+  ASSERT_FALSE(table->ManifestCacheEnabled());
+
+  std::vector<std::unique_ptr<TableUpdate>> updates;
+  updates.push_back(std::make_unique<table::SetProperties>(
+      std::unordered_map<std::string, std::string>{{"owner", "analytics"}}));
+  ICEBERG_UNWRAP_OR_FAIL(auto committed,
+                         table->catalog()->UpdateTable(identifier_, {}, updates));
+  EXPECT_EQ(committed->io(), table->io());
+  EXPECT_FALSE(committed->ManifestCacheEnabled());
+}
+
 // --------------------------------------------------------------------------
 // "scan-planning-mode":"server" but PlanTableScan endpoint missing →
 // LoadTable returns NotSupported.

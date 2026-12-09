@@ -409,7 +409,7 @@ MergingSnapshotUpdate::MergingSnapshotUpdate(std::string table_name,
     : SnapshotUpdate(std::move(ctx)),
       table_name_(std::move(table_name)),
       delete_expression_(Expressions::AlwaysFalse()) {
-  auto file_io = ctx_->table->io();
+  auto file_io = internal::ManifestIO(*ctx_->table);
   auto data_filter_manager = ManifestFilterManager::Make(
       ManifestContent::kData, file_io, [this](const std::string& location) {
         RegisterStagedFile(location);
@@ -689,8 +689,8 @@ Result<ManifestFile> MergingSnapshotUpdate::CopyManifest(const ManifestFile& man
   SnapshotSummaryBuilder summary;
   ICEBERG_ASSIGN_OR_RAISE(
       auto copied,
-      CopyAppendManifest(manifest, ctx_->table->io(), schema, spec, SnapshotId(), path,
-                         current.format_version, &summary));
+      CopyAppendManifest(manifest, internal::ManifestIO(*ctx_->table), schema, spec,
+                         SnapshotId(), path, current.format_version, &summary));
   copied_manifests_summary_.Merge(summary);
   return copied;
 }
@@ -934,6 +934,15 @@ Result<std::vector<ManifestFile>> MergingSnapshotUpdate::Apply(
   }
 
   ICEBERG_RETURN_UNEXPECTED(ManagersReady());
+  // Refresh may replace the FileIO between staging and replay.
+  const auto& manifest_io = internal::ManifestIO(*ctx_->table);
+  if (data_filter_manager_->file_io_ != manifest_io) {
+    ICEBERG_RETURN_UNEXPECTED(CleanUncommittedManagers({}));
+    data_filter_manager_->file_io_ = manifest_io;
+    delete_filter_manager_->file_io_ = manifest_io;
+    data_merge_manager_->file_io_ = manifest_io;
+    delete_merge_manager_->file_io_ = manifest_io;
+  }
 
   // Re-validate buffered delete files against the current format version. A format
   // upgrade between staging and commit could make previously-valid files invalid.

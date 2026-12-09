@@ -42,6 +42,18 @@
 
 namespace iceberg {
 
+template <typename Base>
+class FileIOWithProperties : public Base {
+ public:
+  using Base::Base;
+
+  const std::unordered_map<std::string, std::string>& properties() const override {
+    return config;
+  }
+
+  std::unordered_map<std::string, std::string> config;
+};
+
 class MockFileIO : public FileIO {
  public:
   MockFileIO() = default;
@@ -83,6 +95,8 @@ class MockFileIO : public FileIO {
     AddFile(std::move(file_location),
             std::as_bytes(std::span<const char>(data.data(), data.size())));
   }
+
+  void RemoveFile(const std::string& file_location) { files_->erase(file_location); }
 
   std::vector<std::byte>& FileData(const std::string& file_location) {
     return *GetOrCreateFile(file_location);
