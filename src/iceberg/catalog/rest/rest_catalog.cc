@@ -863,8 +863,10 @@ Result<std::shared_ptr<Table>> RestCatalog::CreateTable(
       auto result,
       CreateTableInternal(identifier, schema, spec, order, location, properties,
                           /*stage_create=*/false, *contextual_session));
-  return MakeTableFromLoadResult(identifier, std::move(result), context,
-                                 std::move(contextual_session));
+  return UnknownIfResponseInvalid(
+      MakeTableFromLoadResult(identifier, std::move(result), context,
+                              std::move(contextual_session)),
+      "table creation", identifier);
 }
 
 Result<CommitTableResponse> RestCatalog::UpdateTableInternal(
@@ -1049,16 +1051,19 @@ Result<std::shared_ptr<Table>> RestCatalog::RegisterTable(
   ICEBERG_ASSIGN_OR_RAISE(auto json_request, ToJsonString(ToJson(request)));
   ICEBERG_ASSIGN_OR_RAISE(
       const auto response,
-      client_->Post(path, json_request, /*headers=*/{}, *TableErrorHandler::Instance(),
-                    *contextual_session));
+      UnknownIfTransferFailed(
+          client_->Post(path, json_request, /*headers=*/{},
+                        *TableErrorHandler::Instance(), *contextual_session),
+          "Register table", "table"));
 
-  ICEBERG_ASSIGN_OR_RAISE(
-      auto load_result,
-      UnknownIfResponseInvalid(
-          FromJsonString(response.body()).and_then(LoadTableResultFromJson),
-          "table registration", identifier));
-  return MakeTableFromLoadResult(identifier, std::move(load_result), context,
-                                 std::move(contextual_session));
+  auto result =
+      FromJsonString(response.body())
+          .and_then(LoadTableResultFromJson)
+          .and_then([&](LoadTableResult load_result) {
+            return MakeTableFromLoadResult(identifier, std::move(load_result), context,
+                                           std::move(contextual_session));
+          });
+  return UnknownIfResponseInvalid(std::move(result), "table registration", identifier);
 }
 
 Result<std::shared_ptr<Table>> RestCatalog::MakeTableFromLoadResult(
