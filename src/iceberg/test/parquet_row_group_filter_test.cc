@@ -1665,35 +1665,29 @@ TEST_F(ParquetDictionaryFilterTest, CompressedDictionaryPages) {
   }
 }
 
-TEST_F(ParquetDictionaryFilterTest, SignedZeroComparisonsRetainGroups) {
+TEST_F(ParquetDictionaryFilterTest, SignedZerosRemainDistinct) {
   for (const auto& type : std::vector<std::shared_ptr<Type>>{float32(), float64()}) {
     SetKeyType(type);
-    ASSERT_THAT(Write(true, "[[-0.0,0],[-0.0,1],[-2.0,2],[-1.0,3]]"), IsOk());
+    ASSERT_THAT(Write(true, "[[-0.0,0],[-0.0,1]]"), IsOk());
     auto positive =
         type->type_id() == TypeId::kFloat ? Literal::Float(0.0F) : Literal::Double(0.0);
     auto negative =
         type->type_id() == TypeId::kFloat ? Literal::Float(-0.0F) : Literal::Double(-0.0);
-    CheckDictionaries(Expressions::Equal("key", positive), {true, false});
-    CheckDictionaries(Expressions::Equal("key", negative), {true, false});
-    CheckDictionaries(Expressions::NotEqual("key", positive), {true, true});
-    CheckDictionaries(Expressions::NotEqual("key", negative), {false, true});
+    CheckDictionaries(Expressions::Equal("key", positive), {false});
+    CheckDictionaries(Expressions::Equal("key", negative), {true});
+    CheckDictionaries(Expressions::NotEqual("key", positive), {true});
+    CheckDictionaries(Expressions::NotEqual("key", negative), {false});
     CheckDictionaries(Expressions::In("key", {positive, type->type_id() == TypeId::kFloat
                                                             ? Literal::Float(1)
                                                             : Literal::Double(1)}),
-                      {true, false});
-    Check(Options(Expressions::Equal("key", positive)), {0, 1});
-    Check(Options(Expressions::LessThan("key", positive)), {0, 1, 2, 3});
-    Check(Options(Expressions::GreaterThanOrEqual("key", positive)), {0, 1});
-    Check(Options(Expressions::Not(Expressions::LessThan("key", positive))), {0, 1});
-
-    ASSERT_THAT(Write(true, "[[0.0,0],[0.0,1]]"), IsOk());
+                      {false});
+    Check(Options(Expressions::Equal("key", positive)), {});
     Check(Options(Expressions::Equal("key", negative)), {0, 1});
-    Check(Options(Expressions::LessThanOrEqual("key", negative)), {0, 1});
   }
 }
 
-TEST_F(ParquetDictionaryFilterTest, NegativeNaNRetainsGroupForFiniteRange) {
-  auto check = [&](const std::shared_ptr<Type>& type, auto negative_nan) {
+TEST_F(ParquetDictionaryFilterTest, NaNComparisons) {
+  auto check = [&](const std::shared_ptr<Type>& type, auto literal, auto negative_nan) {
     SCOPED_TRACE(type->ToString());
     SetKeyType(type);
     ArrowSchema c_schema;
@@ -1705,18 +1699,18 @@ TEST_F(ParquetDictionaryFilterTest, NegativeNaNRetainsGroupForFiniteRange) {
         ::arrow::json::ArrayFromJSONString(::arrow::int64(), "[0,1]").ValueOrDie();
     ASSERT_THAT(Write(::arrow::Table::Make(schema, {keys, positions})), IsOk());
 
-    auto predicate = Expressions::GreaterThan("key", Literal::Float(5.0F));
-    CheckDictionaries(predicate, {true});
-    auto positive_nan = type->type_id() == TypeId::kFloat
-                            ? Literal::Float(std::numeric_limits<float>::quiet_NaN())
-                            : Literal::Double(std::numeric_limits<double>::quiet_NaN());
-    auto one = type->type_id() == TypeId::kFloat ? Literal::Float(1) : Literal::Double(1);
-    CheckDictionaries(Expressions::In("key", {positive_nan, one}), {true});
-    CheckDictionaries(Expressions::NotIn("key", {positive_nan, one}), {true});
-    Check(Options(predicate), {0, 1});
+    auto gt = Expressions::GreaterThan("key", literal(5));
+    auto lt = Expressions::LessThan("key", literal(5));
+    auto positive_nan = literal(-negative_nan);
+    CheckDictionaries(gt, {true});
+    CheckDictionaries(lt, {false});
+    CheckDictionaries(Expressions::In("key", {positive_nan, literal(1)}), {true});
+    CheckDictionaries(Expressions::NotIn("key", {positive_nan, literal(1)}), {false});
+    Check(Options(gt), {0, 1});
+    Check(Options(lt), {});
   };
-  check(float32(), -std::numeric_limits<float>::quiet_NaN());
-  check(float64(), -std::numeric_limits<double>::quiet_NaN());
+  check(float32(), Literal::Float, -std::numeric_limits<float>::quiet_NaN());
+  check(float64(), Literal::Double, -std::numeric_limits<double>::quiet_NaN());
 }
 
 }  // namespace

@@ -33,6 +33,7 @@
 #include "iceberg/expression/binder.h"
 #include "iceberg/expression/expression_visitor.h"
 #include "iceberg/expression/predicate.h"
+#include "iceberg/expression/predicate_value_internal.h"
 #include "iceberg/expression/term.h"
 #include "iceberg/row/struct_like.h"
 #include "iceberg/schema.h"
@@ -91,27 +92,27 @@ class EvalVisitor : public BoundVisitor<bool> {
 
   Result<bool> Lt(const std::shared_ptr<Bound>& expr, const Literal& lit) override {
     ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(row_));
-    return value < lit;
+    return internal::PredicateValue(value) < lit;
   }
 
   Result<bool> LtEq(const std::shared_ptr<Bound>& expr, const Literal& lit) override {
     ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(row_));
-    return value <= lit;
+    return internal::PredicateValue(value) <= lit;
   }
 
   Result<bool> Gt(const std::shared_ptr<Bound>& expr, const Literal& lit) override {
     ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(row_));
-    return value > lit;
+    return internal::PredicateValue(value) > lit;
   }
 
   Result<bool> GtEq(const std::shared_ptr<Bound>& expr, const Literal& lit) override {
     ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(row_));
-    return value >= lit;
+    return internal::PredicateValue(value) >= lit;
   }
 
   Result<bool> Eq(const std::shared_ptr<Bound>& expr, const Literal& lit) override {
     ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(row_));
-    return value == lit;
+    return internal::PredicateValue(value) == lit;
   }
 
   Result<bool> NotEq(const std::shared_ptr<Bound>& expr, const Literal& lit) override {
@@ -122,7 +123,7 @@ class EvalVisitor : public BoundVisitor<bool> {
   Result<bool> In(const std::shared_ptr<Bound>& expr,
                   const BoundSetPredicate::LiteralSet& literal_set) override {
     ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(row_));
-    return literal_set.contains(value);
+    return literal_set.contains(internal::PredicateValue(value));
   }
 
   Result<bool> NotIn(const std::shared_ptr<Bound>& expr,
@@ -291,10 +292,7 @@ int32_t DecimalScale(const Type& type) {
 }
 
 // A literal or unary predicate on a field reference, evaluated on the field's raw
-// scalar instead of a Literal built for each row. Matches Literal ordering: null
-// and out-of-range literals are unordered, floats use the total order, decimals
-// compare across scales, and strings and bytes compare as unsigned bytes. Any
-// value it cannot compare that way is evaluated by the fallback.
+// scalar. The fallback evaluates values without a compatible raw representation.
 class ReferencePredicateNode : public EvaluatorNode {
  public:
   ReferencePredicateNode(const BoundReference& reference, Operation op,
@@ -396,7 +394,7 @@ class ReferencePredicateNode : public EvaluatorNode {
   }
 
  private:
-  // Orders `value` against the literal like Literal::operator<=>, or returns
+  // Orders `value` against the bound predicate literal, or returns
   // std::nullopt when the scalar does not hold the field type's representation.
   std::optional<std::partial_ordering> Compare(const Scalar& value) const {
     const auto& literal = literal_->value();
@@ -416,8 +414,8 @@ class ReferencePredicateNode : public EvaluatorNode {
     auto three_way = [](const auto& lhs, const auto& rhs) -> std::partial_ordering {
       return lhs <=> rhs;
     };
-    auto total_order = [](auto lhs, auto rhs) -> std::partial_ordering {
-      return std::strong_order(lhs, rhs);
+    auto float_order = [](auto lhs, auto rhs) -> std::partial_ordering {
+      return std::strong_order(internal::PredicateFloat(lhs), rhs);
     };
     auto bytes = [](std::string_view lhs, const auto& rhs) -> std::partial_ordering {
       return CompareBytes(lhs, rhs.data(), rhs.size());
@@ -437,9 +435,9 @@ class ReferencePredicateNode : public EvaluatorNode {
       case TypeId::kTimestampTzNs:
         return compare.template operator()<int64_t, int64_t>(three_way);
       case TypeId::kFloat:
-        return compare.template operator()<float, float>(total_order);
+        return compare.template operator()<float, float>(float_order);
       case TypeId::kDouble:
-        return compare.template operator()<double, double>(total_order);
+        return compare.template operator()<double, double>(float_order);
       case TypeId::kDecimal:
         return compare.template operator()<Decimal, Decimal>(
             [this](const Decimal& lhs, const Decimal& rhs) {

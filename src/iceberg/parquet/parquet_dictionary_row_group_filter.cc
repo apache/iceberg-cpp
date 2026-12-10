@@ -31,6 +31,7 @@
 
 #include "iceberg/arrow/arrow_status_internal.h"
 #include "iceberg/expression/expression_visitor.h"
+#include "iceberg/expression/predicate_value_internal.h"
 #include "iceberg/expression/rewrite_not.h"
 #include "iceberg/metadata_columns.h"
 #include "iceberg/parquet/parquet_dictionary_row_group_filter_internal.h"
@@ -111,28 +112,6 @@ Result<std::vector<Literal>> DecodeDictionary(const ::parquet::DictionaryPage& p
   return values;
 }
 
-// Opposite signed zeros compare equal in SQL and distinct in Literal's total order.
-std::optional<Literal> OppositeSignedZero(const Literal& value) {
-  if (const auto* f = std::get_if<float>(&value.value()); f && *f == 0.0F) {
-    return Literal::Float(-*f);
-  }
-  if (const auto* d = std::get_if<double>(&value.value()); d && *d == 0.0) {
-    return Literal::Double(-*d);
-  }
-  return std::nullopt;
-}
-
-// A range comparison cannot exclude a row when consumers can order the pair differently.
-std::partial_ordering CompareForPruning(const Literal& item, const Literal& value) {
-  if (item.IsNaN() || value.IsNaN()) {
-    return std::partial_ordering::unordered;
-  }
-  if (auto other = OppositeSignedZero(item); other && *other == value) {
-    return std::partial_ordering::unordered;
-  }
-  return item <=> value;
-}
-
 class DictionaryVisitor : public BoundVisitor<bool> {
  public:
   DictionaryVisitor(const ::parquet::arrow::SchemaManifest& manifest,
@@ -183,7 +162,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
     return AnyMatch(
         expr,
         [&](const Literal& item) {
-          const auto order = CompareForPruning(item, value);
+          const auto order = item <=> value;
           return order == std::partial_ordering::unordered || order < 0;
         },
         /*nulls_match=*/false);
@@ -193,7 +172,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
     return AnyMatch(
         expr,
         [&](const Literal& item) {
-          const auto order = CompareForPruning(item, value);
+          const auto order = item <=> value;
           return order == std::partial_ordering::unordered || order <= 0;
         },
         /*nulls_match=*/false);
@@ -203,7 +182,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
     return AnyMatch(
         expr,
         [&](const Literal& item) {
-          const auto order = CompareForPruning(item, value);
+          const auto order = item <=> value;
           return order == std::partial_ordering::unordered || order > 0;
         },
         /*nulls_match=*/false);
@@ -213,20 +192,18 @@ class DictionaryVisitor : public BoundVisitor<bool> {
     return AnyMatch(
         expr,
         [&](const Literal& item) {
-          const auto order = CompareForPruning(item, value);
+          const auto order = item <=> value;
           return order == std::partial_ordering::unordered || order >= 0;
         },
         /*nulls_match=*/false);
   }
 
   Result<bool> Eq(const std::shared_ptr<Bound>& expr, const Literal& value) override {
-    const auto other_zero = OppositeSignedZero(value);
     return AnyMatch(
         expr,
         [&](const Literal& item) {
           const auto order = item <=> value;
-          return order == std::partial_ordering::unordered || order == 0 ||
-                 (other_zero && item == *other_zero) || (item.IsNaN() && value.IsNaN());
+          return order == std::partial_ordering::unordered || order == 0;
         },
         /*nulls_match=*/false);
   }
@@ -239,22 +216,8 @@ class DictionaryVisitor : public BoundVisitor<bool> {
 
   Result<bool> In(const std::shared_ptr<Bound>& expr,
                   const BoundSetPredicate::LiteralSet& values) override {
-    std::optional<bool> contains_nan;
     return AnyMatch(
-        expr,
-        [&](const Literal& item) {
-          if (values.contains(item)) {
-            return true;
-          }
-          if (item.IsNaN()) {
-            if (!contains_nan.has_value()) {
-              contains_nan = std::ranges::any_of(values, &Literal::IsNaN);
-            }
-            return *contains_nan;
-          }
-          auto other = OppositeSignedZero(item);
-          return other && values.contains(*other);
-        },
+        expr, [&](const Literal& item) { return values.contains(item); },
         /*nulls_match=*/false);
   }
 
@@ -296,7 +259,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
     if (!dictionary) {
       return kRowsMightMatch;
     }
-    return std::ranges::any_of(*dictionary, predicate);
+    return std::ranges::any_of(*dictionary, predicate, internal::PredicateValue);
   }
 
   static bool MayContainNull(const ::parquet::ColumnChunkMetaData& column) {
