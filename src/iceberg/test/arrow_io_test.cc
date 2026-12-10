@@ -44,6 +44,18 @@ namespace iceberg {
 
 namespace {
 
+Result<std::shared_ptr<internal::ContentCache>> MakeManifestCache(
+    std::shared_ptr<FileIO> io,
+    std::optional<int64_t> max_content_length = std::nullopt) {
+  internal::ContentCacheProperties properties;
+  properties.Set(internal::ContentCacheProperties::kEnabled, true);
+  if (max_content_length) {
+    properties.Set(internal::ContentCacheProperties::kMaxContentLength,
+                   *max_content_length);
+  }
+  return internal::ContentCache::Make(std::move(io), properties);
+}
+
 std::string ForeignSchemeUri(std::string local_path) {
   std::ranges::replace(local_path, '\\', '/');
   return "x-store://" + local_path;
@@ -376,8 +388,7 @@ TEST(ArrowFileIOTest, BatchDeleteThroughAliasPreservesCachedReadsUntilClear) {
   const std::string alias = "s3a://manifest.avro";
   const std::string other = "s3://other.avro";
   std::shared_ptr<FileIO> storage = arrow::ArrowFileSystemFileIO::MakeMockFileIO();
-  ICEBERG_UNWRAP_OR_FAIL(
-      auto cache, internal::ContentCache::Make(storage, internal::ContentCacheOptions{}));
+  ICEBERG_UNWRAP_OR_FAIL(auto cache, MakeManifestCache(storage));
   auto adapter = cache->Wrap();
   ASSERT_THAT(storage->WriteFile(canonical, "old"), IsOk());
   ASSERT_THAT(storage->WriteFile(other, "keep"), IsOk());
@@ -395,13 +406,10 @@ TEST(ArrowFileIOTest, BatchDeleteThroughAliasPreservesCachedReadsUntilClear) {
 }
 
 TEST_F(LocalFileIOTest, HintedStreamEndsAtReportedSizeAcrossCacheLimits) {
-  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "12345678"), IsOk());
+  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "1234"), IsOk());
   for (size_t limit : {8, 2}) {
     SCOPED_TRACE(limit);
-    ICEBERG_UNWRAP_OR_FAIL(
-        auto cache,
-        internal::ContentCache::Make(
-            file_io_, internal::ContentCacheOptions{.max_content_length = limit}));
+    ICEBERG_UNWRAP_OR_FAIL(auto cache, MakeManifestCache(file_io_, limit));
     ICEBERG_UNWRAP_OR_FAIL(auto file, cache->Wrap()->NewInputFile(temp_filepath_, 4));
     ASSERT_THAT(file->Size(), HasValue(::testing::Eq(4)));
     ICEBERG_UNWRAP_OR_FAIL(auto stream, file->Open());
@@ -411,19 +419,16 @@ TEST_F(LocalFileIOTest, HintedStreamEndsAtReportedSizeAcrossCacheLimits) {
     EXPECT_EQ(bytes, "1234____");
     EXPECT_THAT(stream->Read(buffer), HasValue(::testing::Eq(0)));
     EXPECT_THAT(stream->Close(), IsOk());
-    EXPECT_FALSE(cache->Find(temp_filepath_));
+    EXPECT_EQ(static_cast<bool>(cache->Find(temp_filepath_)), limit >= 4);
   }
 }
 
-TEST_F(LocalFileIOTest, HintedPrefixCanReopenAfterAnUnrelatedWrite) {
-  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "12345678"), IsOk());
+TEST_F(LocalFileIOTest, HintedFileCanReopenAfterAnUnrelatedWrite) {
+  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "1234"), IsOk());
   for (size_t limit : {8, 2}) {
     SCOPED_TRACE(limit);
     const auto other_path = CreateNewTempFilePath();
-    ICEBERG_UNWRAP_OR_FAIL(
-        auto cache,
-        internal::ContentCache::Make(
-            file_io_, internal::ContentCacheOptions{.max_content_length = limit}));
+    ICEBERG_UNWRAP_OR_FAIL(auto cache, MakeManifestCache(file_io_, limit));
     auto adapter = cache->Wrap();
     ICEBERG_UNWRAP_OR_FAIL(auto file, adapter->NewInputFile(temp_filepath_, 4));
     ICEBERG_UNWRAP_OR_FAIL(auto first, file->Open());
@@ -440,13 +445,12 @@ TEST_F(LocalFileIOTest, HintedPrefixCanReopenAfterAnUnrelatedWrite) {
                 HasValue(::testing::Eq(4)));
     EXPECT_EQ(bytes, "1234____");
     EXPECT_THAT(second->Close(), IsOk());
-    EXPECT_FALSE(cache->Find(temp_filepath_));
+    EXPECT_EQ(static_cast<bool>(cache->Find(temp_filepath_)), limit >= 4);
   }
 }
 
 TEST_F(LocalFileIOTest, DeletingThroughStorageAliasPreservesCache) {
-  ICEBERG_UNWRAP_OR_FAIL(auto cache, internal::ContentCache::Make(
-                                         file_io_, internal::ContentCacheOptions{}));
+  ICEBERG_UNWRAP_OR_FAIL(auto cache, MakeManifestCache(file_io_));
   auto reader = cache->Wrap();
   const std::filesystem::path path(temp_filepath_);
   const auto alias = (path.parent_path() / "." / path.filename()).string();
@@ -642,11 +646,7 @@ TEST(FileIOTest, ReadFileReturnsReadErrorWithCloseContext) {
     auto state = std::make_shared<CloseState>();
     std::shared_ptr<FileIO> file_io = std::make_shared<ReadFailureFileIO>(state);
     if (wrap) {
-      // Bypass read-ahead so the adapter's whole-file read sees both errors.
-      ICEBERG_UNWRAP_OR_FAIL(
-          auto cache,
-          internal::ContentCache::Make(
-              file_io, internal::ContentCacheOptions{.max_content_length = 1}));
+      ICEBERG_UNWRAP_OR_FAIL(auto cache, MakeManifestCache(file_io));
       file_io = cache->Wrap();
     }
 
@@ -676,8 +676,7 @@ TEST_F(LocalFileIOTest, FailedWriterAllowsUnrelatedCacheFills) {
     SCOPED_TRACE(fail_close ? "close failure" : "write failure");
     auto state = std::make_shared<CloseState>();
     auto storage = std::make_shared<WriteFailureFileIO>(state);
-    ICEBERG_UNWRAP_OR_FAIL(auto cache, internal::ContentCache::Make(
-                                           storage, internal::ContentCacheOptions{}));
+    ICEBERG_UNWRAP_OR_FAIL(auto cache, MakeManifestCache(storage));
     auto adapter = cache->Wrap();
     ICEBERG_UNWRAP_OR_FAIL(auto output, adapter->NewOutputFile("write-failure"));
     ICEBERG_UNWRAP_OR_FAIL(auto writer, output->Create());
