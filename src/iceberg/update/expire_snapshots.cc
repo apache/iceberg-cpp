@@ -53,6 +53,12 @@ namespace iceberg {
 
 namespace {
 
+bool HasRootManifest(const TableMetadata& metadata) {
+  return std::ranges::any_of(metadata.snapshots, [](const auto& snapshot) {
+    return snapshot && snapshot->root_manifest.has_value();
+  });
+}
+
 Result<std::unique_ptr<ManifestReader>> MakeManifestReader(
     const ManifestFile& manifest, const std::shared_ptr<FileIO>& file_io,
     const TableMetadata& metadata) {
@@ -966,7 +972,26 @@ Result<ExpireSnapshots::ApplyResult> ExpireSnapshots::Apply() {
     }
   });
 
+  if (cleanup_level_ != CleanupLevel::kNone && !result.snapshot_ids_to_remove.empty() &&
+      HasRootManifest(base)) {
+    return NotSupported(
+        "Snapshot expiration file cleanup with root manifests "
+        "is not supported yet; use CleanupLevel::kNone");
+  }
+
   if (clean_expired_metadata_) {
+    // Explicit expiration also removes snapshots otherwise kept by age or count.
+    for (int64_t snapshot_id : explicit_snapshot_ids) {
+      ids_to_retain.erase(snapshot_id);
+    }
+    if (std::ranges::any_of(base.snapshots, [&](const auto& snapshot) {
+          return snapshot && snapshot->root_manifest.has_value() &&
+                 ids_to_retain.contains(snapshot->snapshot_id);
+        })) {
+      return NotSupported(
+          "Cleaning expired schemas and partition specs with retained root manifests "
+          "is not supported yet; disable CleanExpiredMetadata to expire snapshots");
+    }
     ICEBERG_ASSIGN_OR_RAISE(
         auto reachable_ids,
         ParallelCollect(
@@ -1025,6 +1050,17 @@ Status ExpireSnapshots::Finalize(const TableMetadata& metadata_after_expiration)
                    "Missing pre-expiration table metadata for cleanup");
   const TableMetadata& metadata_before_expiration =
       *apply_result->metadata_before_expiration;
+
+  // Later transaction updates or the catalog's committed result may introduce
+  // root manifests after Apply(). Never treat untraversable roots as empty.
+  // The commit has succeeded, so retain files and signal the skipped cleanup.
+  if (HasRootManifest(metadata_before_expiration) ||
+      HasRootManifest(metadata_after_expiration)) {
+    ICEBERG_LOG_WARN(
+        "Skipped snapshot expiration file cleanup: root manifests prevent "
+        "reachability checks; expired snapshot files were retained");
+    return {};
+  }
 
   // Pick incremental cleanup when the expiration is a simple linear-ancestry walk:
   // no explicit snapshot IDs, no removed snapshots outside main ancestry, and no
