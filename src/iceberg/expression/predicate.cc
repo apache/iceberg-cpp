@@ -24,7 +24,6 @@
 
 #include "iceberg/expression/expressions.h"
 #include "iceberg/expression/literal.h"
-#include "iceberg/expression/predicate_value_internal.h"
 #include "iceberg/result.h"
 #include "iceberg/schema.h"
 #include "iceberg/transform.h"
@@ -321,16 +320,6 @@ Result<std::shared_ptr<Expression>> BindNotNull(const Schema& schema,
   return BoundUnaryPredicate::Make(Expression::Operation::kNotNull, std::move(term));
 }
 
-template <typename Range>
-BoundSetPredicate::LiteralSet PredicateSet(const Range& values) {
-  BoundSetPredicate::LiteralSet result;
-  result.reserve(values.size());
-  for (const auto& value : values) {
-    result.insert(internal::PredicateValue(value));
-  }
-  return result;
-}
-
 }  // namespace
 
 template <typename B>
@@ -575,15 +564,11 @@ BoundLiteralPredicate::BoundLiteralPredicate(Expression::Operation op,
                                              Literal literal)
     : BoundPredicate(op, std::move(term)), literal_(std::move(literal)) {
   ICEBERG_DCHECK(term_ != nullptr, "BoundLiteralPredicate cannot have null term");
-  if (literal_.IsNaN()) {
-    literal_ = internal::PredicateValue(literal_);
-  }
 }
 
 BoundLiteralPredicate::~BoundLiteralPredicate() = default;
 
-Result<bool> BoundLiteralPredicate::Test(const Literal& input) const {
-  const auto& value = internal::PredicateValue(input);
+Result<bool> BoundLiteralPredicate::Test(const Literal& value) const {
   switch (op()) {
     case Expression::Operation::kLt:
       return value < literal_;
@@ -728,7 +713,7 @@ Result<std::unique_ptr<BoundSetPredicate>> BoundSetPredicate::Make(
 BoundSetPredicate::BoundSetPredicate(Expression::Operation op,
                                      std::shared_ptr<BoundTerm> term,
                                      std::span<const Literal> literals)
-    : BoundPredicate(op, std::move(term)), value_set_(PredicateSet(literals)) {
+    : BoundPredicate(op, std::move(term)), value_set_(literals.begin(), literals.end()) {
   ICEBERG_DCHECK(term_ != nullptr, "BoundSetPredicate cannot have null term");
 }
 
@@ -737,10 +722,6 @@ BoundSetPredicate::BoundSetPredicate(Expression::Operation op,
                                      LiteralSet value_set)
     : BoundPredicate(op, std::move(term)), value_set_(std::move(value_set)) {
   ICEBERG_DCHECK(term_ != nullptr, "BoundSetPredicate cannot have null term");
-  if (IsFloatingType(term_->type()->type_id()) &&
-      std::ranges::any_of(value_set_, &Literal::IsNaN)) {
-    value_set_ = PredicateSet(value_set_);
-  }
 }
 
 BoundSetPredicate::~BoundSetPredicate() = default;
@@ -748,9 +729,9 @@ BoundSetPredicate::~BoundSetPredicate() = default;
 Result<bool> BoundSetPredicate::Test(const Literal& value) const {
   switch (op()) {
     case Expression::Operation::kIn:
-      return value_set_.contains(internal::PredicateValue(value));
+      return value_set_.contains(value);
     case Expression::Operation::kNotIn:
-      return !value_set_.contains(internal::PredicateValue(value));
+      return !value_set_.contains(value);
     default:
       return InvalidExpression("Invalid operation for BoundSetPredicate: {}", op());
   }

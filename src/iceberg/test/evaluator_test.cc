@@ -20,7 +20,6 @@
 #include "iceberg/expression/evaluator.h"
 
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -1204,35 +1203,6 @@ TEST(EvaluatorRawComparisonTest, MatchesLiteralSemantics) {
     }
   }
   EXPECT_GT(checked, 1000);
-}
-
-TEST(EvaluatorRawComparisonTest, NaNOrderingAndMembership) {
-  auto check = [](auto value, auto other_nan, auto literal, const auto& type) {
-    Schema schema({SchemaField::MakeRequired(1, "x", type)});
-    ScalarRow row({value});
-    auto nan = literal(other_nan);
-    auto infinity = literal(std::numeric_limits<decltype(value)>::infinity());
-    auto check_result = [&](const auto& expr, bool expected) {
-      SCOPED_TRACE(expr->ToString());
-      ICEBERG_UNWRAP_OR_FAIL(auto evaluator, Evaluator::Make(schema, expr));
-      EXPECT_THAT(evaluator->Evaluate(row), HasValue(testing::Eq(expected)));
-      ICEBERG_UNWRAP_OR_FAIL(auto bound, Binder::Bind(schema, expr, true));
-      auto predicate = std::dynamic_pointer_cast<BoundPredicate>(bound);
-      ASSERT_NE(predicate, nullptr);
-      EXPECT_THAT(predicate->Test(literal(value)), HasValue(testing::Eq(expected)));
-    };
-    check_result(Expressions::GreaterThan("x", infinity), true);
-    check_result(Expressions::LessThan("x", infinity), false);
-    // Binding a singleton IN exercises equality, while two literals use a hash set.
-    check_result(Expressions::In("x", {nan}), true);
-    check_result(Expressions::NotIn("x", {nan}), false);
-    check_result(Expressions::In("x", {nan, infinity}), true);
-    check_result(Expressions::NotIn("x", {nan, infinity}), false);
-  };
-  check(std::bit_cast<float>(uint32_t{0xffc00001}),
-        std::bit_cast<float>(uint32_t{0x7fc00002}), Literal::Float, float32());
-  check(std::bit_cast<double>(uint64_t{0xfff8000000000001}),
-        std::bit_cast<double>(uint64_t{0x7ff8000000000002}), Literal::Double, float64());
 }
 
 TEST(EvaluatorRawComparisonTest, RejectsUnaryOperationOnLiteralPredicate) {

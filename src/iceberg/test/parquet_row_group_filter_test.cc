@@ -23,14 +23,12 @@
 #include <utility>
 
 #include <arrow/array.h>
-#include <arrow/array/util.h>
 #include <arrow/builder.h>
 #include <arrow/c/bridge.h>
 #include <arrow/extension/uuid.h>
 #include <arrow/io/memory.h>
 #include <arrow/json/from_string.h>
 #include <arrow/record_batch.h>
-#include <arrow/scalar.h>
 #include <arrow/table.h>
 #include <arrow/util/compression.h>
 #include <parquet/arrow/writer.h>
@@ -1686,31 +1684,40 @@ TEST_F(ParquetDictionaryFilterTest, SignedZerosRemainDistinct) {
   }
 }
 
-TEST_F(ParquetDictionaryFilterTest, NaNComparisons) {
-  auto check = [&](const std::shared_ptr<Type>& type, auto literal, auto negative_nan) {
+TEST_F(ParquetDictionaryFilterTest, NaNComparisonsRetainPossibleMatches) {
+  auto check = [&](const std::shared_ptr<Type>& type, auto& keys, auto literal,
+                   auto nan) {
     SCOPED_TRACE(type->ToString());
     SetKeyType(type);
+    // Write the signs explicitly. The Arrow JSON parser normalizes negative NaN.
+    ASSERT_TRUE(keys.AppendValues({-nan, -nan, nan, nan, 1, 1}).ok());
+    auto positions = ::arrow::json::ArrayFromJSONString(::arrow::int64(), "[0,1,2,3,4,5]")
+                         .ValueOrDie();
     ArrowSchema c_schema;
     ASSERT_THAT(ToArrowSchema(*schema_, &c_schema), IsOk());
     auto schema = ::arrow::ImportSchema(&c_schema).ValueOrDie();
-    auto keys =
-        ::arrow::MakeArrayFromScalar(*::arrow::MakeScalar(negative_nan), 2).ValueOrDie();
-    auto positions =
-        ::arrow::json::ArrayFromJSONString(::arrow::int64(), "[0,1]").ValueOrDie();
-    ASSERT_THAT(Write(::arrow::Table::Make(schema, {keys, positions})), IsOk());
+    ASSERT_THAT(
+        Write(::arrow::Table::Make(schema, {keys.Finish().ValueOrDie(), positions})),
+        IsOk());
 
     auto gt = Expressions::GreaterThan("key", literal(5));
-    auto lt = Expressions::LessThan("key", literal(5));
-    auto positive_nan = literal(-negative_nan);
-    CheckDictionaries(gt, {true});
-    CheckDictionaries(lt, {false});
-    CheckDictionaries(Expressions::In("key", {positive_nan, literal(1)}), {true});
-    CheckDictionaries(Expressions::NotIn("key", {positive_nan, literal(1)}), {false});
-    Check(Options(gt), {0, 1});
-    Check(Options(lt), {});
+    CheckDictionaries(gt, {true, true, false});
+    Check(Options(gt), {0, 1, 2, 3});
+    CheckDictionaries(Expressions::LessThan("key", literal(5)), {true, true, true});
+    CheckDictionaries(Expressions::Not(gt), {true, true, true});
+    // A singleton IN binds to equality.
+    CheckDictionaries(Expressions::In("key", {literal(nan)}), {true, true, false});
+    CheckDictionaries(Expressions::In("key", {literal(nan), literal(5)}),
+                      {true, true, false});
+    CheckDictionaries(Expressions::NotIn("key", {literal(nan), literal(5)}),
+                      {true, false, true});
+    CheckDictionaries(Expressions::IsNaN("key"), {true, true, false});
+    CheckDictionaries(Expressions::NotNaN("key"), {false, false, true});
   };
-  check(float32(), Literal::Float, -std::numeric_limits<float>::quiet_NaN());
-  check(float64(), Literal::Double, -std::numeric_limits<double>::quiet_NaN());
+  ::arrow::FloatBuilder floats;
+  ::arrow::DoubleBuilder doubles;
+  check(float32(), floats, Literal::Float, std::numeric_limits<float>::quiet_NaN());
+  check(float64(), doubles, Literal::Double, std::numeric_limits<double>::quiet_NaN());
 }
 
 }  // namespace

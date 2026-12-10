@@ -20,7 +20,6 @@
 #include "iceberg/expression/residual_evaluator.h"
 
 #include <cmath>
-#include <limits>
 #include <memory>
 #include <vector>
 
@@ -420,19 +419,6 @@ TEST_F(ResidualEvaluatorTest, IsNaN) {
   ICEBERG_UNWRAP_OR_FAIL(auto residual_float,
                          evaluator_float->ResidualFor(partition_data_float));
   EXPECT_EQ(residual_float->op(), Expression::Operation::kFalse);
-}
-
-TEST_F(ResidualEvaluatorTest, NegativeNaNInIdentityPartition) {
-  Schema schema({SchemaField::MakeOptional(1, "x", float64())});
-  PartitionField field(1, 1000, "x", Transform::Identity());
-  ICEBERG_UNWRAP_OR_FAIL(auto spec, PartitionSpec::Make(schema, 0, {field}, false));
-  PartitionValues partition(Literal::Double(-std::numeric_limits<double>::quiet_NaN()));
-  ICEBERG_UNWRAP_OR_FAIL(
-      auto evaluator,
-      ResidualEvaluator::Make(Expressions::GreaterThan("x", Literal::Double(5)), *spec,
-                              schema, true));
-  ICEBERG_UNWRAP_OR_FAIL(auto residual, evaluator->ResidualFor(partition));
-  EXPECT_EQ(residual->op(), Expression::Operation::kTrue);
 }
 
 TEST_F(ResidualEvaluatorTest, NotNaN) {

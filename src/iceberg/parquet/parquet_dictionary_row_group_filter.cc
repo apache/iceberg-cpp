@@ -31,7 +31,6 @@
 
 #include "iceberg/arrow/arrow_status_internal.h"
 #include "iceberg/expression/expression_visitor.h"
-#include "iceberg/expression/predicate_value_internal.h"
 #include "iceberg/expression/rewrite_not.h"
 #include "iceberg/metadata_columns.h"
 #include "iceberg/parquet/parquet_dictionary_row_group_filter_internal.h"
@@ -112,6 +111,15 @@ Result<std::vector<Literal>> DecodeDictionary(const ::parquet::DictionaryPage& p
   return values;
 }
 
+// Consumers disagree on the ordering of NaNs. A range cannot exclude a row
+// using that ordering alone.
+std::partial_ordering CompareForRangePruning(const Literal& item, const Literal& value) {
+  if (item.IsNaN() || value.IsNaN()) {
+    return std::partial_ordering::unordered;
+  }
+  return item <=> value;
+}
+
 class DictionaryVisitor : public BoundVisitor<bool> {
  public:
   DictionaryVisitor(const ::parquet::arrow::SchemaManifest& manifest,
@@ -162,7 +170,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
     return AnyMatch(
         expr,
         [&](const Literal& item) {
-          const auto order = item <=> value;
+          const auto order = CompareForRangePruning(item, value);
           return order == std::partial_ordering::unordered || order < 0;
         },
         /*nulls_match=*/false);
@@ -172,7 +180,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
     return AnyMatch(
         expr,
         [&](const Literal& item) {
-          const auto order = item <=> value;
+          const auto order = CompareForRangePruning(item, value);
           return order == std::partial_ordering::unordered || order <= 0;
         },
         /*nulls_match=*/false);
@@ -182,7 +190,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
     return AnyMatch(
         expr,
         [&](const Literal& item) {
-          const auto order = item <=> value;
+          const auto order = CompareForRangePruning(item, value);
           return order == std::partial_ordering::unordered || order > 0;
         },
         /*nulls_match=*/false);
@@ -192,7 +200,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
     return AnyMatch(
         expr,
         [&](const Literal& item) {
-          const auto order = item <=> value;
+          const auto order = CompareForRangePruning(item, value);
           return order == std::partial_ordering::unordered || order >= 0;
         },
         /*nulls_match=*/false);
@@ -203,7 +211,8 @@ class DictionaryVisitor : public BoundVisitor<bool> {
         expr,
         [&](const Literal& item) {
           const auto order = item <=> value;
-          return order == std::partial_ordering::unordered || order == 0;
+          return order == std::partial_ordering::unordered || order == 0 ||
+                 (item.IsNaN() && value.IsNaN());
         },
         /*nulls_match=*/false);
   }
@@ -216,9 +225,13 @@ class DictionaryVisitor : public BoundVisitor<bool> {
 
   Result<bool> In(const std::shared_ptr<Bound>& expr,
                   const BoundSetPredicate::LiteralSet& values) override {
-    return AnyMatch(
-        expr, [&](const Literal& item) { return values.contains(item); },
-        /*nulls_match=*/false);
+    bool saw_nan = false;
+    auto contains = [&](const Literal& item) {
+      saw_nan = saw_nan || item.IsNaN();
+      return values.contains(item);
+    };
+    ICEBERG_ASSIGN_OR_RAISE(auto match, AnyMatch(expr, contains, /*nulls_match=*/false));
+    return match || (saw_nan && std::ranges::any_of(values, &Literal::IsNaN));
   }
 
   Result<bool> NotIn(const std::shared_ptr<Bound>& expr,
@@ -259,7 +272,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
     if (!dictionary) {
       return kRowsMightMatch;
     }
-    return std::ranges::any_of(*dictionary, predicate, internal::PredicateValue);
+    return std::ranges::any_of(*dictionary, predicate);
   }
 
   static bool MayContainNull(const ::parquet::ColumnChunkMetaData& column) {
