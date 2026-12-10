@@ -505,7 +505,7 @@ TEST(ViewMetadataJsonTest, RejectsRequiredUnknownFieldsAndDuplicateNames) {
   auto value = ValidMetadataJson();
   value["schemas"][0]["fields"][0]["required"] = true;
   value["schemas"][0]["fields"][0]["type"] = "unknown";
-  EXPECT_THAT(ViewMetadataFromJson(value), IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(ViewMetadataFromJson(value), IsError(ErrorKind::kInvalidArgument));
   value = ValidMetadataJson();
   value["schemas"][0]["fields"][1]["name"] = value["schemas"][0]["fields"][0]["name"];
   EXPECT_THAT(ViewMetadataFromJson(value), IsError(ErrorKind::kValidationFailed));
