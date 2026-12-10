@@ -19,7 +19,9 @@
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,6 +33,7 @@
 
 #include "iceberg/arrow/arrow_io_internal.h"
 #include "iceberg/arrow/arrow_register.h"
+#include "iceberg/content_cache_internal.h"
 #include "iceberg/file_io_registry.h"
 #include "iceberg/resolving_file_io.h"
 #include "iceberg/test/matchers.h"
@@ -146,7 +149,7 @@ class WriteFailureOutputFile : public OutputFile {
   std::shared_ptr<CloseState> state_;
 };
 
-class WriteFailureFileIO : public FileIO {
+class WriteFailureFileIO : public test::StdFileIO {
  public:
   explicit WriteFailureFileIO(std::shared_ptr<CloseState> state)
       : state_(std::move(state)) {}
@@ -368,6 +371,95 @@ TEST_F(LocalFileIOTest, DeleteFile) {
   EXPECT_THAT(del_res, HasErrorMessage("Cannot delete file"));
 }
 
+TEST(ArrowFileIOTest, BatchDeleteThroughAliasPreservesCachedReadsUntilClear) {
+  const std::string canonical = "s3://manifest.avro";
+  const std::string alias = "s3a://manifest.avro";
+  const std::string other = "s3://other.avro";
+  std::shared_ptr<FileIO> storage = arrow::ArrowFileSystemFileIO::MakeMockFileIO();
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto cache, internal::ContentCache::Make(storage, internal::ContentCacheOptions{}));
+  auto adapter = cache->Wrap();
+  ASSERT_THAT(storage->WriteFile(canonical, "old"), IsOk());
+  ASSERT_THAT(storage->WriteFile(other, "keep"), IsOk());
+  ASSERT_THAT(adapter->ReadFile(other, std::nullopt), HasValue(::testing::Eq("keep")));
+  ASSERT_THAT(adapter->ReadFile(canonical, std::nullopt), HasValue(::testing::Eq("old")));
+  ASSERT_THAT(adapter->ReadFile(alias, std::nullopt), HasValue(::testing::Eq("old")));
+  ASSERT_THAT(storage->DeleteFiles({alias, other}), IsOk());
+  EXPECT_THAT(adapter->ReadFile(canonical, std::nullopt), HasValue(::testing::Eq("old")));
+  EXPECT_THAT(adapter->ReadFile(alias, std::nullopt), HasValue(::testing::Eq("old")));
+  EXPECT_THAT(adapter->ReadFile(other, std::nullopt), HasValue(::testing::Eq("keep")));
+  cache->Clear();
+  EXPECT_THAT(adapter->ReadFile(canonical, std::nullopt), IsError(ErrorKind::kIOError));
+  EXPECT_THAT(adapter->ReadFile(alias, std::nullopt), IsError(ErrorKind::kIOError));
+  EXPECT_THAT(adapter->ReadFile(other, std::nullopt), IsError(ErrorKind::kIOError));
+}
+
+TEST_F(LocalFileIOTest, HintedStreamEndsAtReportedSizeAcrossCacheLimits) {
+  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "12345678"), IsOk());
+  for (size_t limit : {8, 2}) {
+    SCOPED_TRACE(limit);
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto cache,
+        internal::ContentCache::Make(
+            file_io_, internal::ContentCacheOptions{.max_content_length = limit}));
+    ICEBERG_UNWRAP_OR_FAIL(auto file, cache->Wrap()->NewInputFile(temp_filepath_, 4));
+    ASSERT_THAT(file->Size(), HasValue(::testing::Eq(4)));
+    ICEBERG_UNWRAP_OR_FAIL(auto stream, file->Open());
+    std::string bytes(8, '_');
+    auto buffer = std::as_writable_bytes(std::span(bytes));
+    EXPECT_THAT(stream->Read(buffer), HasValue(::testing::Eq(4)));
+    EXPECT_EQ(bytes, "1234____");
+    EXPECT_THAT(stream->Read(buffer), HasValue(::testing::Eq(0)));
+    EXPECT_THAT(stream->Close(), IsOk());
+    EXPECT_FALSE(cache->Find(temp_filepath_));
+  }
+}
+
+TEST_F(LocalFileIOTest, HintedPrefixCanReopenAfterAnUnrelatedWrite) {
+  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "12345678"), IsOk());
+  for (size_t limit : {8, 2}) {
+    SCOPED_TRACE(limit);
+    const auto other_path = CreateNewTempFilePath();
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto cache,
+        internal::ContentCache::Make(
+            file_io_, internal::ContentCacheOptions{.max_content_length = limit}));
+    auto adapter = cache->Wrap();
+    ICEBERG_UNWRAP_OR_FAIL(auto file, adapter->NewInputFile(temp_filepath_, 4));
+    ICEBERG_UNWRAP_OR_FAIL(auto first, file->Open());
+    std::string bytes(8, '_');
+    auto buffer = std::as_writable_bytes(std::span(bytes));
+    ASSERT_THAT(first->Read(buffer), HasValue(::testing::Eq(4)));
+    ASSERT_EQ(bytes, "1234____");
+    ASSERT_THAT(first->Close(), IsOk());
+
+    ASSERT_THAT(adapter->WriteFile(other_path, "unrelated"), IsOk());
+    ICEBERG_UNWRAP_OR_FAIL(auto second, file->Open());
+    bytes.assign(8, '_');
+    EXPECT_THAT(second->Read(std::as_writable_bytes(std::span(bytes))),
+                HasValue(::testing::Eq(4)));
+    EXPECT_EQ(bytes, "1234____");
+    EXPECT_THAT(second->Close(), IsOk());
+    EXPECT_FALSE(cache->Find(temp_filepath_));
+  }
+}
+
+TEST_F(LocalFileIOTest, DeletingThroughStorageAliasPreservesCache) {
+  ICEBERG_UNWRAP_OR_FAIL(auto cache, internal::ContentCache::Make(
+                                         file_io_, internal::ContentCacheOptions{}));
+  auto reader = cache->Wrap();
+  const std::filesystem::path path(temp_filepath_);
+  const auto alias = (path.parent_path() / "." / path.filename()).string();
+  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "manifest"), IsOk());
+  ASSERT_THAT(reader->ReadFile(temp_filepath_, std::nullopt),
+              HasValue(::testing::Eq("manifest")));
+  ASSERT_THAT(file_io_->DeleteFile(alias), IsOk());
+  EXPECT_THAT(file_io_->ReadFile(temp_filepath_, std::nullopt),
+              IsError(ErrorKind::kIOError));
+  EXPECT_THAT(reader->ReadFile(temp_filepath_, std::nullopt),
+              HasValue(::testing::Eq("manifest")));
+}
+
 TEST_F(LocalFileIOTest, DeleteFiles) {
   auto first_path = CreateNewTempFilePath();
   auto second_path = CreateNewTempFilePath();
@@ -545,15 +637,25 @@ TEST(FileIOAdapterTest, OutputAdapterRejectsWritesAfterClose) {
 }
 
 TEST(FileIOTest, ReadFileReturnsReadErrorWithCloseContext) {
-  auto state = std::make_shared<CloseState>();
-  ReadFailureFileIO file_io(state);
+  for (bool wrap : {false, true}) {
+    SCOPED_TRACE(wrap);
+    auto state = std::make_shared<CloseState>();
+    std::shared_ptr<FileIO> file_io = std::make_shared<ReadFailureFileIO>(state);
+    if (wrap) {
+      // Bypass read-ahead so the adapter's whole-file read sees both errors.
+      ICEBERG_UNWRAP_OR_FAIL(
+          auto cache,
+          internal::ContentCache::Make(
+              file_io, internal::ContentCacheOptions{.max_content_length = 1}));
+      file_io = cache->Wrap();
+    }
 
-  auto result = file_io.ReadFile("read-failure", std::nullopt);
+    auto result = file_io->ReadFile("read-failure", std::nullopt);
 
-  EXPECT_TRUE(state->closed);
-  EXPECT_THAT(result, IsError(ErrorKind::kIOError));
-  EXPECT_THAT(result, HasErrorMessage("read failed"));
-  EXPECT_THAT(result, HasErrorMessage("close failed"));
+    EXPECT_TRUE(state->closed);
+    EXPECT_THAT(result, IsError(ErrorKind::kIOError));
+    EXPECT_THAT(result, HasErrorMessage("read failed; close also failed: close failed"));
+  }
 }
 
 TEST(FileIOTest, WriteFileReturnsWriteErrorWithCloseContext) {
@@ -566,6 +668,30 @@ TEST(FileIOTest, WriteFileReturnsWriteErrorWithCloseContext) {
   EXPECT_THAT(result, IsError(ErrorKind::kIOError));
   EXPECT_THAT(result, HasErrorMessage("write failed"));
   EXPECT_THAT(result, HasErrorMessage("close failed"));
+}
+
+TEST_F(LocalFileIOTest, FailedWriterAllowsUnrelatedCacheFills) {
+  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "manifest"), IsOk());
+  for (bool fail_close : {false, true}) {
+    SCOPED_TRACE(fail_close ? "close failure" : "write failure");
+    auto state = std::make_shared<CloseState>();
+    auto storage = std::make_shared<WriteFailureFileIO>(state);
+    ICEBERG_UNWRAP_OR_FAIL(auto cache, internal::ContentCache::Make(
+                                           storage, internal::ContentCacheOptions{}));
+    auto adapter = cache->Wrap();
+    ICEBERG_UNWRAP_OR_FAIL(auto output, adapter->NewOutputFile("write-failure"));
+    ICEBERG_UNWRAP_OR_FAIL(auto writer, output->Create());
+    if (fail_close) {
+      ASSERT_THAT(writer->Close(), IsError(ErrorKind::kIOError));
+      EXPECT_TRUE(state->closed);
+    } else {
+      ASSERT_THAT(writer->Write(std::as_bytes(std::span("data", 4))),
+                  IsError(ErrorKind::kIOError));
+    }
+    ASSERT_THAT(adapter->ReadFile(temp_filepath_, std::nullopt),
+                HasValue(::testing::Eq("manifest")));
+    EXPECT_TRUE(cache->Find(temp_filepath_));
+  }
 }
 
 }  // namespace iceberg
