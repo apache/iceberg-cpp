@@ -23,12 +23,14 @@
 #include <utility>
 
 #include <arrow/array.h>
+#include <arrow/array/util.h>
 #include <arrow/builder.h>
 #include <arrow/c/bridge.h>
 #include <arrow/extension/uuid.h>
 #include <arrow/io/memory.h>
 #include <arrow/json/from_string.h>
 #include <arrow/record_batch.h>
+#include <arrow/scalar.h>
 #include <arrow/table.h>
 #include <arrow/util/compression.h>
 #include <parquet/arrow/writer.h>
@@ -1099,7 +1101,7 @@ TEST_F(ParquetDictionaryFilterTest, OpenRejectsInvalidBoundPrefixOperands) {
   }
 }
 
-TEST_F(ParquetDictionaryFilterTest, FloatingPointNaNAndSignedZero) {
+TEST_F(ParquetDictionaryFilterTest, FloatingPointNaNPredicates) {
   for (const auto& type : std::vector<std::shared_ptr<Type>>{float32(), float64()}) {
     SetKeyType(type);
     ASSERT_THAT(
@@ -1107,21 +1109,17 @@ TEST_F(ParquetDictionaryFilterTest, FloatingPointNaNAndSignedZero) {
         IsOk());
     CheckDictionaries(Expressions::IsNaN("key"), {true, true, false, true});
     CheckDictionaries(Expressions::NotNaN("key"), {false, true, true, true});
-    auto zero =
-        type->type_id() == TypeId::kFloat ? Literal::Float(0) : Literal::Double(0);
-    CheckDictionaries(Expressions::Equal("key", zero), {false, false, true, false});
-    auto one = type->type_id() == TypeId::kFloat ? Literal::Float(1) : Literal::Double(1);
-    auto nan = type->type_id() == TypeId::kFloat
-                   ? Literal::Float(std::numeric_limits<float>::quiet_NaN())
-                   : Literal::Double(std::numeric_limits<double>::quiet_NaN());
-    CheckDictionaries(Expressions::In("key", {zero, one}), {false, false, true, true});
-    CheckDictionaries(Expressions::NotIn("key", {zero, one}), {true, true, true, true});
-    CheckDictionaries(Expressions::In("key", {nan, one}), {true, true, false, true});
-    CheckDictionaries(Expressions::NotIn("key", {nan, one}), {false, true, true, false});
-    Check(Options(Expressions::In("key", {nan, one})), {0, 1, 2, 3, 6, 7});
-    Check(Options(Expressions::NotIn("key", {nan, one})), {2, 3, 4, 5});
     CheckDictionaries(Expressions::Not(Expressions::IsNaN("key")),
                       {false, true, true, true});
+
+    auto nan = Literal::Float(std::numeric_limits<float>::quiet_NaN());
+    auto one = Literal::Float(1.0F);
+    Check(Options(Expressions::In("key", {nan, one})), {0, 1, 2, 3, 4, 5, 6, 7});
+    Check(Options(Expressions::NotIn("key", {nan, one})), {0, 1, 2, 3, 4, 5, 6, 7});
+
+    // A FLOAT dictionary can still answer IS NAN after promotion to DOUBLE.
+    SetKeyType(float64());
+    Check(Options(Expressions::IsNaN("key")), {0, 1, 2, 3, 6, 7});
   }
 }
 
@@ -1183,8 +1181,14 @@ TEST_F(ParquetDictionaryFilterTest, PhysicalTypesAndPromotions) {
         properties.enable_dictionary()->enable_store_decimal_as_integer()->build();
     ASSERT_THAT(Write(true, test.json), IsOk());
     SetKeyType(test.read_type);
-    CheckDictionaries(Expressions::Equal("key", test.value), {false, true, false});
-    Check(Options(Expressions::Equal("key", test.value)), {2, 3});
+    auto equal = Expressions::Equal("key", test.value);
+    if (test.read_type->type_id() == TypeId::kDouble) {
+      CheckDictionaries(equal, {true, true, true});
+      Check(Options(equal), {0, 1, 2, 3, 4, 5});
+    } else {
+      CheckDictionaries(equal, {false, true, false});
+      Check(Options(equal), {2, 3});
+    }
   }
 }
 
@@ -1335,7 +1339,7 @@ TEST_F(ParquetDictionaryFilterTest, MissingColumnWithDefaultRetainsGroups) {
 
 TEST_F(ParquetDictionaryFilterTest, RequiredLeafWithNullableParent) {
   SetKeyType(std::make_shared<StructType>(
-      std::vector<SchemaField>{SchemaField::MakeRequired(3, "nested", float64())}));
+      std::vector<SchemaField>{SchemaField::MakeRequired(3, "nested", int32())}));
   ASSERT_THAT(Write(true, "[[null,0],[null,1],[[10],2],[[11],3],[null,4],[null,5]]"),
               IsOk());
   auto is_null = Expressions::IsNull("key.nested");
@@ -1344,10 +1348,9 @@ TEST_F(ParquetDictionaryFilterTest, RequiredLeafWithNullableParent) {
   Check(Options(not_null), {2, 3});
   Check(Options(Expressions::Not(is_null)), {2, 3});
   Check(Options(Expressions::Not(not_null)), {0, 1, 4, 5});
-  // The footer filter skips floating-point bounds. The dictionary must rule out
-  // the non-null group, while the null parents keep the other groups.
   auto negated_range =
-      Expressions::Not(Expressions::LessThan("key.nested", Literal::Double(100)));
+      Expressions::Not(Expressions::LessThan("key.nested", Literal::Int(100)));
+  CheckDictionaries(negated_range, {true, false, true});
   Check(Options(negated_range), {0, 1, 4, 5});
 }
 
@@ -1663,25 +1666,48 @@ TEST_F(ParquetDictionaryFilterTest, CompressedDictionaryPages) {
   }
 }
 
-TEST_F(ParquetDictionaryFilterTest, SignedZerosRemainDistinct) {
+TEST_F(ParquetDictionaryFilterTest, SignedZeroComparisonsRetainGroups) {
   for (const auto& type : std::vector<std::shared_ptr<Type>>{float32(), float64()}) {
+    SCOPED_TRACE(type->ToString());
     SetKeyType(type);
-    ASSERT_THAT(Write(true, "[[-0.0,0],[-0.0,1]]"), IsOk());
-    auto positive =
-        type->type_id() == TypeId::kFloat ? Literal::Float(0.0F) : Literal::Double(0.0);
-    auto negative =
-        type->type_id() == TypeId::kFloat ? Literal::Float(-0.0F) : Literal::Double(-0.0);
-    CheckDictionaries(Expressions::Equal("key", positive), {false});
-    CheckDictionaries(Expressions::Equal("key", negative), {true});
-    CheckDictionaries(Expressions::NotEqual("key", positive), {true});
-    CheckDictionaries(Expressions::NotEqual("key", negative), {false});
-    CheckDictionaries(Expressions::In("key", {positive, type->type_id() == TypeId::kFloat
-                                                            ? Literal::Float(1)
-                                                            : Literal::Double(1)}),
-                      {false});
-    Check(Options(Expressions::Equal("key", positive)), {});
-    Check(Options(Expressions::Equal("key", negative)), {0, 1});
+    ASSERT_THAT(Write(true, "[[-0.0,0],[-0.0,1],[0.0,2],[0.0,3]]"), IsOk());
+    auto zero = Literal::Float(0.0F);
+    auto negative_zero = Literal::Float(-0.0F);
+    auto one = Literal::Float(1.0F);
+    for (const auto& predicate : std::vector<std::shared_ptr<Expression>>{
+             Expressions::Equal("key", zero), Expressions::Equal("key", negative_zero),
+             Expressions::NotEqual("key", zero), Expressions::In("key", {zero, one}),
+             Expressions::NotIn("key", {zero, one}),
+             Expressions::GreaterThanOrEqual("key", zero),
+             Expressions::LessThanOrEqual("key", negative_zero),
+             Expressions::Not(Expressions::LessThan("key", zero))}) {
+      Check(Options(predicate), {0, 1, 2, 3});
+    }
   }
+}
+
+TEST_F(ParquetDictionaryFilterTest, NegativeNaNRetainsGroupForFiniteRange) {
+  auto check = [&](const std::shared_ptr<Type>& type, auto negative_nan) {
+    SCOPED_TRACE(type->ToString());
+    SetKeyType(type);
+    ArrowSchema c_schema;
+    ASSERT_THAT(ToArrowSchema(*schema_, &c_schema), IsOk());
+    auto schema = ::arrow::ImportSchema(&c_schema).ValueOrDie();
+    auto keys =
+        ::arrow::MakeArrayFromScalar(*::arrow::MakeScalar(negative_nan), 2).ValueOrDie();
+    auto positions =
+        ::arrow::json::ArrayFromJSONString(::arrow::int64(), "[0,1]").ValueOrDie();
+    ASSERT_THAT(Write(::arrow::Table::Make(schema, {keys, positions})), IsOk());
+
+    auto predicate = Expressions::GreaterThan("key", Literal::Float(5.0F));
+    auto io = std::static_pointer_cast<DictionaryRecordingFileIO>(io_);
+    io->reads.clear();
+    CheckDictionaries(predicate, {true});
+    EXPECT_TRUE(io->reads.empty());
+    Check(Options(predicate), {0, 1});
+  };
+  check(float32(), -std::numeric_limits<float>::quiet_NaN());
+  check(float64(), -std::numeric_limits<double>::quiet_NaN());
 }
 
 }  // namespace

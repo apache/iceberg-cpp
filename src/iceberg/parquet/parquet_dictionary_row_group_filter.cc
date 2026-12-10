@@ -149,12 +149,12 @@ class DictionaryVisitor : public BoundVisitor<bool> {
   Result<bool> IsNaN(const std::shared_ptr<Bound>& expr) override {
     return AnyMatch(
         expr, [](const Literal& value) { return value.IsNaN(); },
-        /*nulls_match=*/false);
+        /*nulls_match=*/false, /*is_nan_predicate=*/true);
   }
   Result<bool> NotNaN(const std::shared_ptr<Bound>& expr) override {
     return AnyMatch(
         expr, [](const Literal& value) { return !value.IsNaN(); },
-        /*nulls_match=*/true);
+        /*nulls_match=*/true, /*is_nan_predicate=*/true);
   }
 
   Result<bool> Lt(const std::shared_ptr<Bound>& expr, const Literal& value) override {
@@ -252,8 +252,16 @@ class DictionaryVisitor : public BoundVisitor<bool> {
  private:
   template <typename Predicate>
   Result<bool> AnyMatch(const std::shared_ptr<Bound>& expr, Predicate predicate,
-                        bool nulls_match) {
+                        bool nulls_match, bool is_nan_predicate = false) {
     const auto* ref = dynamic_cast<const BoundReference*>(expr.get());
+    if (ref && !is_nan_predicate) {
+      // Literal's total order differs from Spark predicate semantics for signed zero
+      // and NaN. A floating-point comparison cannot safely rule out this group.
+      const auto type = ref->type()->type_id();
+      if (type == TypeId::kFloat || type == TypeId::kDouble) {
+        return kRowsMightMatch;
+      }
+    }
     ICEBERG_ASSIGN_OR_RAISE(auto dictionary, GetDictionary(ref, nulls_match));
     if (!dictionary) {
       return kRowsMightMatch;
