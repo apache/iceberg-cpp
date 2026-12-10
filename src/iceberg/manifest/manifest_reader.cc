@@ -443,11 +443,15 @@ Status ParsePartitionValues(ArrowArrayView* view, int64_t row_idx,
           Literal::Boolean(ArrowArrayViewGetUIntUnsafe(view, row_idx) != 0));
       break;
     case ArrowType::NANOARROW_TYPE_INT32:
-      partition.AddValue(Literal::Int(ArrowArrayViewGetIntUnsafe(view, row_idx)));
+    case ArrowType::NANOARROW_TYPE_INT64: {
+      const auto integer = ArrowArrayViewGetIntUnsafe(view, row_idx);
+      auto raw = view->storage_type == ArrowType::NANOARROW_TYPE_INT32
+                     ? Literal::Int(static_cast<int32_t>(integer))
+                     : Literal::Long(integer);
+      ICEBERG_ASSIGN_OR_RAISE(auto value, raw.CastTo(field_type));
+      partition.AddValue(std::move(value));
       break;
-    case ArrowType::NANOARROW_TYPE_INT64:
-      partition.AddValue(Literal::Long(ArrowArrayViewGetIntUnsafe(view, row_idx)));
-      break;
+    }
     case ArrowType::NANOARROW_TYPE_FLOAT:
       partition.AddValue(Literal::Float(ArrowArrayViewGetDoubleUnsafe(view, row_idx)));
       break;
