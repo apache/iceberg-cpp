@@ -434,9 +434,10 @@ TEST_P(TestManifestReader, DecimalPartitionValuesRoundTrip) {
   }
 }
 
-TEST_P(TestManifestReader, Int64PartitionValuesRoundTrip) {
-  std::vector<Literal> values{Literal::Long(1LL << 32), Literal::Time(123456),
-                              Literal::Timestamp(-1), Literal::TimestampTz(42)};
+TEST_P(TestManifestReader, IntegerPartitionValuesRoundTrip) {
+  std::vector<Literal> values{Literal::Int(17),         Literal::Date(-7),
+                              Literal::Long(1LL << 32), Literal::Time(123456),
+                              Literal::Timestamp(-1),   Literal::TimestampTz(42)};
   if (GetParam() >= 3) {
     values.push_back(Literal::TimestampNs(1001));
     values.push_back(Literal::TimestampTzNs(1001));
