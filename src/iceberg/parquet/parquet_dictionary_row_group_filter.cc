@@ -134,7 +134,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
   Result<bool> And(bool left, bool right) override { return left && right; }
   Result<bool> Or(bool left, bool right) override { return left || right; }
   Result<bool> IsNull(const std::shared_ptr<Bound>& expr) override {
-    auto index = FindColumn(dynamic_cast<const BoundReference*>(expr.get()));
+    auto index = FindColumn(AsBoundReference(expr));
     if (!index) {
       return kRowsMightMatch;
     }
@@ -148,17 +148,17 @@ class DictionaryVisitor : public BoundVisitor<bool> {
 
   Result<bool> IsNaN(const std::shared_ptr<Bound>& expr) override {
     return AnyMatch(
-        expr, [](const Literal& value) { return value.IsNaN(); },
-        /*nulls_match=*/false, /*is_nan_predicate=*/true);
+        AsBoundReference(expr), [](const Literal& value) { return value.IsNaN(); },
+        /*nulls_match=*/false);
   }
   Result<bool> NotNaN(const std::shared_ptr<Bound>& expr) override {
     return AnyMatch(
-        expr, [](const Literal& value) { return !value.IsNaN(); },
-        /*nulls_match=*/true, /*is_nan_predicate=*/true);
+        AsBoundReference(expr), [](const Literal& value) { return !value.IsNaN(); },
+        /*nulls_match=*/true);
   }
 
   Result<bool> Lt(const std::shared_ptr<Bound>& expr, const Literal& value) override {
-    return AnyMatch(
+    return CompareValues(
         expr,
         [&](const Literal& item) {
           const auto order = item <=> value;
@@ -168,7 +168,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
   }
 
   Result<bool> LtEq(const std::shared_ptr<Bound>& expr, const Literal& value) override {
-    return AnyMatch(
+    return CompareValues(
         expr,
         [&](const Literal& item) {
           const auto order = item <=> value;
@@ -178,7 +178,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
   }
 
   Result<bool> Gt(const std::shared_ptr<Bound>& expr, const Literal& value) override {
-    return AnyMatch(
+    return CompareValues(
         expr,
         [&](const Literal& item) {
           const auto order = item <=> value;
@@ -188,7 +188,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
   }
 
   Result<bool> GtEq(const std::shared_ptr<Bound>& expr, const Literal& value) override {
-    return AnyMatch(
+    return CompareValues(
         expr,
         [&](const Literal& item) {
           const auto order = item <=> value;
@@ -198,7 +198,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
   }
 
   Result<bool> Eq(const std::shared_ptr<Bound>& expr, const Literal& value) override {
-    return AnyMatch(
+    return CompareValues(
         expr,
         [&](const Literal& item) {
           const auto order = item <=> value;
@@ -208,21 +208,21 @@ class DictionaryVisitor : public BoundVisitor<bool> {
   }
 
   Result<bool> NotEq(const std::shared_ptr<Bound>& expr, const Literal& value) override {
-    return AnyMatch(
+    return CompareValues(
         expr, [&](const Literal& item) { return item != value; },
         /*nulls_match=*/true);
   }
 
   Result<bool> In(const std::shared_ptr<Bound>& expr,
                   const BoundSetPredicate::LiteralSet& values) override {
-    return AnyMatch(
+    return CompareValues(
         expr, [&](const Literal& item) { return values.contains(item); },
         /*nulls_match=*/false);
   }
 
   Result<bool> NotIn(const std::shared_ptr<Bound>& expr,
                      const BoundSetPredicate::LiteralSet& values) override {
-    return AnyMatch(
+    return CompareValues(
         expr, [&](const Literal& item) { return !values.contains(item); },
         /*nulls_match=*/true);
   }
@@ -230,7 +230,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
   Result<bool> StartsWith(const std::shared_ptr<Bound>& expr,
                           const Literal& value) override {
     return AnyMatch(
-        expr,
+        AsBoundReference(expr),
         [&](const Literal& item) {
           return std::get<std::string>(item.value())
               .starts_with(std::get<std::string>(value.value()));
@@ -241,7 +241,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
   Result<bool> NotStartsWith(const std::shared_ptr<Bound>& expr,
                              const Literal& value) override {
     return AnyMatch(
-        expr,
+        AsBoundReference(expr),
         [&](const Literal& item) {
           return !std::get<std::string>(item.value())
                       .starts_with(std::get<std::string>(value.value()));
@@ -250,18 +250,29 @@ class DictionaryVisitor : public BoundVisitor<bool> {
   }
 
  private:
+  static const BoundReference* AsBoundReference(const std::shared_ptr<Bound>& expr) {
+    return dynamic_cast<const BoundReference*>(expr.get());
+  }
+
   template <typename Predicate>
-  Result<bool> AnyMatch(const std::shared_ptr<Bound>& expr, Predicate predicate,
-                        bool nulls_match, bool is_nan_predicate = false) {
-    const auto* ref = dynamic_cast<const BoundReference*>(expr.get());
-    if (ref && !is_nan_predicate) {
-      // Literal's total order differs from Spark predicate semantics for signed zero
-      // and NaN. A floating-point comparison cannot safely rule out this group.
-      const auto type = ref->type()->type_id();
-      if (type == TypeId::kFloat || type == TypeId::kDouble) {
-        return kRowsMightMatch;
-      }
+  Result<bool> CompareValues(const std::shared_ptr<Bound>& expr, Predicate predicate,
+                             bool nulls_match) {
+    const auto* ref = AsBoundReference(expr);
+    if (!ref) {
+      return kRowsMightMatch;
     }
+    // Literal's total order differs from Spark predicate semantics for signed zero
+    // and NaN. A floating-point comparison cannot safely rule out this group.
+    const auto type = ref->type()->type_id();
+    if (type == TypeId::kFloat || type == TypeId::kDouble) {
+      return kRowsMightMatch;
+    }
+    return AnyMatch(ref, predicate, nulls_match);
+  }
+
+  template <typename Predicate>
+  Result<bool> AnyMatch(const BoundReference* ref, Predicate predicate,
+                        bool nulls_match) {
     ICEBERG_ASSIGN_OR_RAISE(auto dictionary, GetDictionary(ref, nulls_match));
     if (!dictionary) {
       return kRowsMightMatch;
