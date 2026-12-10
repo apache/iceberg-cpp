@@ -537,10 +537,18 @@ TEST(TableMetadataBuilderTest, UpgradeFormatVersion) {
   builder->SetCurrentSchema(schema, schema->HighestFieldId().value());
   builder->SetDefaultSortOrder(SortOrder::Unsorted());
   builder->SetDefaultPartitionSpec(PartitionSpec::Unpartitioned());
+  ICEBERG_UNWRAP_OR_FAIL(auto original, builder->Build());
+  ASSERT_TRUE(original->table_uuid.empty());
+
+  builder = TableMetadataBuilder::BuildFrom(original.get());
   builder->UpgradeFormatVersion(2);
 
   ICEBERG_UNWRAP_OR_FAIL(auto metadata, builder->Build());
   EXPECT_EQ(metadata->format_version, 2);
+  ASSERT_FALSE(metadata->table_uuid.empty());
+  ASSERT_EQ(builder->changes().back()->kind(), TableUpdate::Kind::kAssignUUID);
+  EXPECT_EQ(static_cast<const table::AssignUUID&>(*builder->changes().back()).uuid(),
+            metadata->table_uuid);
 
   // Unsupported format version should fail
   builder = TableMetadataBuilder::BuildFromEmpty(3);

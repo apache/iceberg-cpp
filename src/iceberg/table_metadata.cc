@@ -322,6 +322,8 @@ Result<std::shared_ptr<Snapshot>> TableMetadata::SnapshotById(int64_t snapshot_i
 }
 
 Status TableMetadata::Validate() const {
+  ICEBERG_CHECK(format_version == 1 || !table_uuid.empty(),
+                "table-uuid is required in format version {}", format_version);
   ICEBERG_CHECK(format_version > 1 || last_sequence_number == kInitialSequenceNumber,
                 "last-sequence-number must be 0 in v1: {}", last_sequence_number);
   for (const auto& snapshot : snapshots) {
@@ -1464,6 +1466,10 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataBuilder::Impl::Build() {
                           UpdateSnapshotLog(metadata_.current_snapshot_id));
 
   // 5. Create and return the TableMetadata
+  if (metadata_.format_version > 1 && !UUIDSet() &&
+      (base_ == nullptr || base_->format_version == 1)) {
+    ICEBERG_RETURN_UNEXPECTED(AssignUUID(Uuid::GenerateV4().ToString()));
+  }
   ICEBERG_RETURN_UNEXPECTED(metadata_.Validate());
   return std::make_unique<TableMetadata>(std::move(metadata_));
 }

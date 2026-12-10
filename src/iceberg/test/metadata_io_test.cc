@@ -100,6 +100,33 @@ TEST_F(MetadataIOTest, ReadWriteMetadata) {
   EXPECT_EQ(*metadata_read, metadata);
 }
 
+TEST_F(MetadataIOTest, MissingOrNullTableUuid) {
+  auto metadata = PrepareMetadata();
+  for (int8_t version : {1, 2, 3}) {
+    SCOPED_TRACE(static_cast<int>(version));
+    metadata.format_version = version;
+    ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(metadata));
+    for (bool explicit_null : {false, true}) {
+      SCOPED_TRACE(explicit_null);
+      if (explicit_null) {
+        json["table-uuid"] = nullptr;
+      } else {
+        json.erase("table-uuid");
+      }
+      ICEBERG_UNWRAP_OR_FAIL(auto decoded, TableMetadataFromJson(json));
+      EXPECT_TRUE(decoded->table_uuid.empty());
+      ASSERT_THAT(io_->WriteFile(temp_filepath_, json.dump()), IsOk());
+      auto read = TableMetadataUtil::Read(*io_, temp_filepath_);
+      if (version == 1) {
+        EXPECT_THAT(read, IsOk());
+      } else {
+        EXPECT_THAT(read, IsError(ErrorKind::kValidationFailed));
+        EXPECT_THAT(read, HasErrorMessage("table-uuid"));
+      }
+    }
+  }
+}
+
 TEST_F(MetadataIOTest, ValidatesMetadataOnReadAndWriteOutsideJsonSerde) {
   auto metadata = PrepareMetadata();
   metadata.format_version = 2;
