@@ -38,7 +38,8 @@ iceberg-cpp is a C++ implementation of [Apache Iceberg™](https://iceberg.apach
 
 - [Getting Started](getting-started.md) — Build and install the library
 - [Contributing](contributing.md) — Development setup and coding standards
-- [Releases](releases.md) — Download and release history
+- [Downloads](downloads.md) — Get the latest source release
+- [Release History](releases.md) — Browse release notes
 - [API Documentation](api/index.html) — Doxygen-generated API reference
 
 ## Community
