@@ -91,13 +91,13 @@ endfunction()
 # ICEBERG_SQLPP23_URL        - sqlpp23 git repository URL
 #
 # Example usage:
-#   export ICEBERG_ARROW_URL="https://your-mirror.com/apache-arrow-25.0.0.tar.gz"
+#   export ICEBERG_ARROW_URL="https://your-mirror.com/apache-arrow-26.0.1.tar.gz"
 #   cmake -S . -B build
 #
 
-set(ICEBERG_ARROW_BUILD_VERSION "25.0.0")
+set(ICEBERG_ARROW_BUILD_VERSION "26.0.1")
 set(ICEBERG_ARROW_BUILD_SHA256_CHECKSUM
-    "12afc2dc8137bdd4a68876cec939f664c9d55cfc7b75f55b45163ebb4e344d81")
+    "1dd1b6701d9de58a4ed82b107539682f46ef6b9e22747e18e03204125c05a987")
 
 if(DEFINED ENV{ICEBERG_ARROW_URL})
   set(ARROW_SOURCE_URL "$ENV{ICEBERG_ARROW_URL}")
@@ -138,15 +138,15 @@ else()
 endif()
 
 set(ICEBERG_ZSTD_MIN_VERSION "1.4")
-set(ICEBERG_ZSTD_BUILD_VERSION "1.5.7")
+set(ICEBERG_ZSTD_BUILD_VERSION "1.6.0")
 set(ICEBERG_ZSTD_BUILD_SHA256_CHECKSUM
-    "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3")
+    "2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8")
 
 if(DEFINED ENV{ICEBERG_ZSTD_URL})
   set(ZSTD_SOURCE_URL "$ENV{ICEBERG_ZSTD_URL}")
 else()
   set(ZSTD_SOURCE_URL
-      "https://github.com/facebook/zstd/releases/download/v${ICEBERG_ZSTD_BUILD_VERSION}/zstd-${ICEBERG_ZSTD_BUILD_VERSION}.tar.gz"
+      "https://github.com/meta/zstd/releases/download/v${ICEBERG_ZSTD_BUILD_VERSION}/zstd-${ICEBERG_ZSTD_BUILD_VERSION}.tar.gz"
   )
 endif()
 
@@ -241,14 +241,13 @@ function(resolve_arrow_dependency)
 
   # Arrow's bundled Thrift download (Parquet requires Thrift, so this fires even
   # for non-Hive builds) only lists the live Apache mirrors closer.lua / dlcdn,
-  # which drop older releases. Thrift 0.22.0 (Arrow 24.0.0's pinned version) has
-  # already been removed from them and now 404s, breaking every bundled build.
+  # which drop older releases.
   # Point Arrow at archive.apache.org, which retains all releases, mirroring the
   # archive fallback already used for ARROW_SOURCE_URL / NANOARROW_SOURCE_URL.
   # Keep the version in sync with Arrow's ARROW_THRIFT_BUILD_VERSION on upgrades.
   if(NOT DEFINED ENV{ARROW_THRIFT_URL})
     set(ENV{ARROW_THRIFT_URL}
-        "https://archive.apache.org/dist/thrift/0.22.0/thrift-0.22.0.tar.gz")
+        "https://archive.apache.org/dist/thrift/0.24.0/thrift-0.24.0.tar.gz")
   endif()
 
   # FetchContent sets arrow_SOURCE_DIR to the tarball root (SOURCE_SUBDIR is cpp)
@@ -924,14 +923,6 @@ function(resolve_zstd_dependency)
   set(ZSTD_BUILD_SHARED OFF)
   set(ZSTD_BUILD_STATIC ON)
   set(ZSTD_MULTITHREAD_SUPPORT OFF)
-  # zstd creates an "uninstall" target unless one exists, and the Thrift that vendored
-  # Arrow builds later creates one unconditionally. Define a placeholder that only
-  # zstd's directories can see, so that zstd skips its own.
-  set(ICEBERG_ZSTD_PROJECT_INCLUDE
-      "${CMAKE_CURRENT_BINARY_DIR}/iceberg_zstd_project.cmake")
-  file(WRITE "${ICEBERG_ZSTD_PROJECT_INCLUDE}"
-       "if(NOT TARGET uninstall)\n  add_library(uninstall INTERFACE IMPORTED)\nendif()\n")
-  set(CMAKE_PROJECT_zstd_INCLUDE "${ICEBERG_ZSTD_PROJECT_INCLUDE}")
 
   fetchcontent_declare(zstd
                        ${FC_DECLARE_COMMON_OPTIONS}
@@ -968,6 +959,9 @@ function(resolve_zstd_dependency)
       add_library(zstd::libzstd_static INTERFACE IMPORTED)
       target_link_libraries(zstd::libzstd_static INTERFACE libzstd_static)
     endif()
+    # zstd 1.6 exports its libzstd interface separately from libzstd_static.
+    # Use the imported name so CMake can resolve the static library in both exports.
+    set_property(TARGET libzstd PROPERTY INTERFACE_LINK_LIBRARIES zstd::libzstd_static)
     # Let find_package(zstd) in Arrow and Avro find this build. FetchContent does not
     # write this redirect with FETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER.
     if(NOT EXISTS "${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/zstd-config.cmake"
