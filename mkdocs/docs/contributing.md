@@ -19,7 +19,8 @@
 
 # Contributing
 
-We welcome contributions to Apache Iceberg C++. For general Iceberg contribution guidelines, see the [official guide](https://iceberg.apache.org/contribute/). Contributors using AI-assisted tools must follow the [AI-assisted contribution guidelines](https://iceberg.apache.org/contribute/#guidelines-for-ai-assisted-contributions).
+We welcome contributions to Apache Iceberg C++. For general Iceberg contribution guidelines, see the [official guide](https://iceberg.apache.org/contribute/).
+If you use AI to prepare a pull request, follow the [Iceberg C++ AI Policy](ai-policy.md).
 
 For build and installation instructions, see [Getting Started](getting-started.md).
 
