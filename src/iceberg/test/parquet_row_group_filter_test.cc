@@ -1684,7 +1684,7 @@ TEST_F(ParquetDictionaryFilterTest, SignedZerosRemainDistinct) {
   }
 }
 
-TEST_F(ParquetDictionaryFilterTest, NaNComparisonsRetainPossibleMatches) {
+TEST_F(ParquetDictionaryFilterTest, NaNComparisonsMatchRowPredicates) {
   auto check = [&](const std::shared_ptr<Type>& type, auto& keys, auto literal,
                    auto nan) {
     SCOPED_TRACE(type->ToString());
@@ -1703,14 +1703,16 @@ TEST_F(ParquetDictionaryFilterTest, NaNComparisonsRetainPossibleMatches) {
     auto gt = Expressions::GreaterThan("key", literal(5));
     CheckDictionaries(gt, {true, true, false});
     Check(Options(gt), {0, 1, 2, 3});
-    CheckDictionaries(Expressions::LessThan("key", literal(5)), {true, true, true});
-    CheckDictionaries(Expressions::Not(gt), {true, true, true});
+    auto lt = Expressions::LessThan("key", literal(5));
+    CheckDictionaries(lt, {false, false, true});
+    Check(Options(lt), {4, 5});
+    CheckDictionaries(Expressions::Not(gt), {false, false, true});
     // A singleton IN binds to equality.
     CheckDictionaries(Expressions::In("key", {literal(nan)}), {true, true, false});
     CheckDictionaries(Expressions::In("key", {literal(nan), literal(5)}),
                       {true, true, false});
     CheckDictionaries(Expressions::NotIn("key", {literal(nan), literal(5)}),
-                      {true, false, true});
+                      {false, false, true});
     CheckDictionaries(Expressions::IsNaN("key"), {true, true, false});
     CheckDictionaries(Expressions::NotNaN("key"), {false, false, true});
   };

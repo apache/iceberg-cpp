@@ -22,6 +22,7 @@
 #include "iceberg/expression/expression.h"
 #include "iceberg/expression/expression_visitor.h"
 #include "iceberg/expression/predicate.h"
+#include "iceberg/expression/predicate_value_internal.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/row/struct_like.h"
 #include "iceberg/schema.h"
@@ -98,42 +99,42 @@ class ResidualVisitor : public BoundVisitor<std::shared_ptr<Expression>> {
   Result<std::shared_ptr<Expression>> Lt(const std::shared_ptr<Bound>& expr,
                                          const Literal& lit) override {
     return expr->Evaluate(partition_data_).transform([&lit](const auto& value) {
-      return value < lit ? always_true() : always_false();
+      return internal::PredicateValue(value) < lit ? always_true() : always_false();
     });
   }
 
   Result<std::shared_ptr<Expression>> LtEq(const std::shared_ptr<Bound>& expr,
                                            const Literal& lit) override {
     return expr->Evaluate(partition_data_).transform([&lit](const auto& value) {
-      return value <= lit ? always_true() : always_false();
+      return internal::PredicateValue(value) <= lit ? always_true() : always_false();
     });
   }
 
   Result<std::shared_ptr<Expression>> Gt(const std::shared_ptr<Bound>& expr,
                                          const Literal& lit) override {
     return expr->Evaluate(partition_data_).transform([&lit](const auto& value) {
-      return value > lit ? always_true() : always_false();
+      return internal::PredicateValue(value) > lit ? always_true() : always_false();
     });
   }
 
   Result<std::shared_ptr<Expression>> GtEq(const std::shared_ptr<Bound>& expr,
                                            const Literal& lit) override {
     return expr->Evaluate(partition_data_).transform([&lit](const auto& value) {
-      return value >= lit ? always_true() : always_false();
+      return internal::PredicateValue(value) >= lit ? always_true() : always_false();
     });
   }
 
   Result<std::shared_ptr<Expression>> Eq(const std::shared_ptr<Bound>& expr,
                                          const Literal& lit) override {
     return expr->Evaluate(partition_data_).transform([&lit](const auto& value) {
-      return value == lit ? always_true() : always_false();
+      return internal::PredicateValue(value) == lit ? always_true() : always_false();
     });
   }
 
   Result<std::shared_ptr<Expression>> NotEq(const std::shared_ptr<Bound>& expr,
                                             const Literal& lit) override {
     return expr->Evaluate(partition_data_).transform([&lit](const auto& value) {
-      return value != lit ? always_true() : always_false();
+      return internal::PredicateValue(value) != lit ? always_true() : always_false();
     });
   }
 
@@ -169,7 +170,8 @@ class ResidualVisitor : public BoundVisitor<std::shared_ptr<Expression>> {
       const std::shared_ptr<Bound>& expr,
       const BoundSetPredicate::LiteralSet& literal_set) override {
     return expr->Evaluate(partition_data_).transform([&literal_set](const auto& value) {
-      return literal_set.contains(value) ? always_true() : always_false();
+      return literal_set.contains(internal::PredicateValue(value)) ? always_true()
+                                                                   : always_false();
     });
   }
 
@@ -177,7 +179,8 @@ class ResidualVisitor : public BoundVisitor<std::shared_ptr<Expression>> {
       const std::shared_ptr<Bound>& expr,
       const BoundSetPredicate::LiteralSet& literal_set) override {
     return expr->Evaluate(partition_data_).transform([&literal_set](const auto& value) {
-      return literal_set.contains(value) ? always_false() : always_true();
+      return literal_set.contains(internal::PredicateValue(value)) ? always_false()
+                                                                   : always_true();
     });
   }
 
