@@ -1101,7 +1101,7 @@ TEST_F(ParquetDictionaryFilterTest, OpenRejectsInvalidBoundPrefixOperands) {
   }
 }
 
-TEST_F(ParquetDictionaryFilterTest, FloatingPointNaNPredicates) {
+TEST_F(ParquetDictionaryFilterTest, FloatingPointNaNAndSignedZero) {
   for (const auto& type : std::vector<std::shared_ptr<Type>>{float32(), float64()}) {
     SetKeyType(type);
     ASSERT_THAT(
@@ -1109,15 +1109,22 @@ TEST_F(ParquetDictionaryFilterTest, FloatingPointNaNPredicates) {
         IsOk());
     CheckDictionaries(Expressions::IsNaN("key"), {true, true, false, true});
     CheckDictionaries(Expressions::NotNaN("key"), {false, true, true, true});
+    auto zero =
+        type->type_id() == TypeId::kFloat ? Literal::Float(0) : Literal::Double(0);
+    CheckDictionaries(Expressions::Equal("key", zero), {true, true, true, true});
+    auto one = type->type_id() == TypeId::kFloat ? Literal::Float(1) : Literal::Double(1);
+    auto nan = type->type_id() == TypeId::kFloat
+                   ? Literal::Float(std::numeric_limits<float>::quiet_NaN())
+                   : Literal::Double(std::numeric_limits<double>::quiet_NaN());
+    CheckDictionaries(Expressions::In("key", {zero, one}), {true, true, true, true});
+    CheckDictionaries(Expressions::NotIn("key", {zero, one}), {true, true, true, true});
+    CheckDictionaries(Expressions::In("key", {nan, one}), {true, true, true, true});
+    CheckDictionaries(Expressions::NotIn("key", {nan, one}), {true, true, true, true});
+    Check(Options(Expressions::In("key", {nan, one})), {0, 1, 2, 3, 4, 5, 6, 7});
+    Check(Options(Expressions::NotIn("key", {nan, one})), {0, 1, 2, 3, 4, 5, 6, 7});
     CheckDictionaries(Expressions::Not(Expressions::IsNaN("key")),
                       {false, true, true, true});
 
-    auto nan = Literal::Float(std::numeric_limits<float>::quiet_NaN());
-    auto one = Literal::Float(1.0F);
-    Check(Options(Expressions::In("key", {nan, one})), {0, 1, 2, 3, 4, 5, 6, 7});
-    Check(Options(Expressions::NotIn("key", {nan, one})), {0, 1, 2, 3, 4, 5, 6, 7});
-
-    // A FLOAT dictionary can still answer IS NAN after promotion to DOUBLE.
     SetKeyType(float64());
     Check(Options(Expressions::IsNaN("key")), {0, 1, 2, 3, 6, 7});
   }
@@ -1668,21 +1675,27 @@ TEST_F(ParquetDictionaryFilterTest, CompressedDictionaryPages) {
 
 TEST_F(ParquetDictionaryFilterTest, SignedZeroComparisonsRetainGroups) {
   for (const auto& type : std::vector<std::shared_ptr<Type>>{float32(), float64()}) {
-    SCOPED_TRACE(type->ToString());
     SetKeyType(type);
-    ASSERT_THAT(Write(true, "[[-0.0,0],[-0.0,1],[0.0,2],[0.0,3]]"), IsOk());
-    auto zero = Literal::Float(0.0F);
-    auto negative_zero = Literal::Float(-0.0F);
-    auto one = Literal::Float(1.0F);
-    for (const auto& predicate : std::vector<std::shared_ptr<Expression>>{
-             Expressions::Equal("key", zero), Expressions::Equal("key", negative_zero),
-             Expressions::NotEqual("key", zero), Expressions::In("key", {zero, one}),
-             Expressions::NotIn("key", {zero, one}),
-             Expressions::GreaterThanOrEqual("key", zero),
-             Expressions::LessThanOrEqual("key", negative_zero),
-             Expressions::Not(Expressions::LessThan("key", zero))}) {
-      Check(Options(predicate), {0, 1, 2, 3});
-    }
+    ASSERT_THAT(Write(true, "[[-0.0,0],[-0.0,1]]"), IsOk());
+    auto positive =
+        type->type_id() == TypeId::kFloat ? Literal::Float(0.0F) : Literal::Double(0.0);
+    auto negative =
+        type->type_id() == TypeId::kFloat ? Literal::Float(-0.0F) : Literal::Double(-0.0);
+    CheckDictionaries(Expressions::Equal("key", positive), {true});
+    CheckDictionaries(Expressions::Equal("key", negative), {true});
+    CheckDictionaries(Expressions::NotEqual("key", positive), {true});
+    CheckDictionaries(Expressions::NotEqual("key", negative), {true});
+    CheckDictionaries(Expressions::In("key", {positive, type->type_id() == TypeId::kFloat
+                                                            ? Literal::Float(1)
+                                                            : Literal::Double(1)}),
+                      {true});
+    Check(Options(Expressions::Equal("key", positive)), {0, 1});
+    Check(Options(Expressions::GreaterThanOrEqual("key", positive)), {0, 1});
+    Check(Options(Expressions::Not(Expressions::LessThan("key", positive))), {0, 1});
+
+    ASSERT_THAT(Write(true, "[[0.0,0],[0.0,1]]"), IsOk());
+    Check(Options(Expressions::Equal("key", negative)), {0, 1});
+    Check(Options(Expressions::LessThanOrEqual("key", negative)), {0, 1});
   }
 }
 
