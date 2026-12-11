@@ -422,7 +422,9 @@ TableScanBuilder<ScanType>& TableScanBuilder<ScanType>::PlanWith(Executor& execu
 }
 
 template <typename ScanType>
-TableScanBuilder<ScanType>& TableScanBuilder<ScanType>::UseSnapshot(int64_t snapshot_id) {
+TableScanBuilder<ScanType>& TableScanBuilder<ScanType>::UseSnapshot(int64_t snapshot_id)
+  requires(!IsIncrementalScan<ScanType>)
+{
   ICEBERG_BUILDER_CHECK(!context_.snapshot_id.has_value(),
                         "Cannot override snapshot, already set snapshot id={}",
                         context_.snapshot_id.value());
@@ -433,7 +435,9 @@ TableScanBuilder<ScanType>& TableScanBuilder<ScanType>::UseSnapshot(int64_t snap
 }
 
 template <typename ScanType>
-TableScanBuilder<ScanType>& TableScanBuilder<ScanType>::UseRef(const std::string& ref) {
+TableScanBuilder<ScanType>& TableScanBuilder<ScanType>::UseRef(const std::string& ref)
+  requires(!IsIncrementalScan<ScanType>)
+{
   if (ref == SnapshotRef::kMainBranch) {
     context_.snapshot_id.reset();
     context_.use_snapshot_schema = false;
@@ -455,8 +459,9 @@ TableScanBuilder<ScanType>& TableScanBuilder<ScanType>::UseRef(const std::string
 }
 
 template <typename ScanType>
-TableScanBuilder<ScanType>& TableScanBuilder<ScanType>::AsOfTime(
-    int64_t timestamp_millis) {
+TableScanBuilder<ScanType>& TableScanBuilder<ScanType>::AsOfTime(int64_t timestamp_millis)
+  requires(!IsIncrementalScan<ScanType>)
+{
   auto time_point_ms = TimePointMsFromUnixMs(timestamp_millis);
   ICEBERG_BUILDER_ASSIGN_OR_RETURN(
       auto snapshot_id, SnapshotUtil::SnapshotIdAsOfTime(*metadata_, time_point_ms));
