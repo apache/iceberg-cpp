@@ -295,8 +295,20 @@ bool Transform::SatisfiesOrderOf(const Transform& other) const {
 Result<std::unique_ptr<UnboundPredicate>> Transform::Project(
     std::string_view name, const std::shared_ptr<BoundPredicate>& predicate) {
   switch (transform_type_) {
-    case TransformType::kIdentity:
+    case TransformType::kIdentity: {
+      // A transform term cannot be treated as a plain reference on the raw
+      // partition value; only an identity transform term projects.
+      if (predicate->term()->kind() == Term::Kind::kTransform) {
+        const auto bound_transform =
+            internal::checked_pointer_cast<BoundTransform>(predicate->term());
+        if (*this == *bound_transform->transform()) {
+          return ProjectionUtil::RemoveTransform(name, predicate);
+        } else {
+          return nullptr;
+        }
+      }
       return ProjectionUtil::IdentityProject(name, predicate);
+    }
     case TransformType::kBucket: {
       // If the predicate has a transformed child that matches the given transform, return
       // a predicate.
@@ -355,8 +367,20 @@ Result<std::unique_ptr<UnboundPredicate>> Transform::Project(
 Result<std::unique_ptr<UnboundPredicate>> Transform::ProjectStrict(
     std::string_view name, const std::shared_ptr<BoundPredicate>& predicate) {
   switch (transform_type_) {
-    case TransformType::kIdentity:
+    case TransformType::kIdentity: {
+      // A transform term cannot be treated as a plain reference on the raw
+      // partition value; only an identity transform term projects.
+      if (predicate->term()->kind() == Term::Kind::kTransform) {
+        const auto bound_transform =
+            internal::checked_pointer_cast<BoundTransform>(predicate->term());
+        if (*this == *bound_transform->transform()) {
+          return ProjectionUtil::RemoveTransform(name, predicate);
+        } else {
+          return nullptr;
+        }
+      }
       return ProjectionUtil::IdentityProject(name, predicate);
+    }
     case TransformType::kBucket: {
       // If the predicate has a transformed child that matches the given transform, return
       // a predicate.
