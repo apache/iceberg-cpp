@@ -19,6 +19,9 @@
 
 # Release History
 
+<a id="downloads"></a>
+Visit [Downloads](downloads.md) for the latest source release.
+
 | Version | Date | Links |
 |---------|------|-------|
 | 0.4.0 | September 26, 2026 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.4.0) · [Source](https://dist.apache.org/repos/dist/release/iceberg/apache-iceberg-cpp-0.4.0/) · [Blog Post](https://iceberg.apache.org/blog/apache-iceberg-cpp-0.4.0-release/) |

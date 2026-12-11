@@ -57,6 +57,7 @@ nav:
   - Contributing: contributing.md
   - Releases:
     - Release History: releases.md
+    - Downloads: downloads.md
     - Release Process: release-process.md
     - Verify a Release Candidate: verify-rc.md
   - API Documentation: api/index.html
