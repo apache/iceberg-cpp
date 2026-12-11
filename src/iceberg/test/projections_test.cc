@@ -104,6 +104,9 @@ TEST_F(ProjectionsTest, IdentityProjectionIgnoresTransformTermInclusive) {
 }
 
 TEST_F(ProjectionsTest, IdentityProjectionIgnoresTransformTermStrict) {
+  // The raw-value rewrite id > 5 would accept partition id=7, although
+  // truncate(7, 10) = 0. A non-matching transform term contributes nothing to
+  // the strict projection, so the result is false.
   auto identity_transform = Transform::Identity();
   PartitionField pt_field(16, 1000, "id", identity_transform);
   ICEBERG_UNWRAP_OR_FAIL(auto spec, PartitionSpec::Make(0, {pt_field}));
