@@ -132,9 +132,8 @@ can post the corresponding command as a separate PR comment.
 | `/ci sql` | SQL Catalog |
 
 The command uses the workflow definition from the default branch to test the
-PR head commit. Each requested job appears in the PR's **Checks** tab with its
-status and a link to its logs. The command also posts the module result, commit
-SHA, and run link on the PR. To test a later commit, post the command again.
+PR head commit. It posts the result, commit SHA, and run link on the PR. To
+test a later commit, post the command again.
 
 ### Commit Messages
 
