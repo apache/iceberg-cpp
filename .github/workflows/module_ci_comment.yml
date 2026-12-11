@@ -21,7 +21,7 @@ on:
   issue_comment:  # zizmor: ignore[dangerous-triggers]
     types: [created]
   workflow_run:  # zizmor: ignore[dangerous-triggers]
-    workflows: [AWS Tests, Hive Tests, SQL Catalog Tests]
+    workflows: [AWS Tests (on demand), Hive Tests (on demand), SQL Catalog Tests (on demand)]
     types: [completed]
 
 permissions: {}
@@ -33,7 +33,7 @@ jobs:
       github.event_name == 'issue_comment' && github.event.issue.pull_request &&
       github.event.issue.state == 'open' && startsWith(github.event.comment.body, '/ci ')
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 5
     permissions:
       actions: write
       checks: read
@@ -47,9 +47,9 @@ jobs:
           COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
         run: |
           case "$(jq -r .comment.body "$GITHUB_EVENT_PATH")" in
-            '/ci aws') workflow=aws_test.yml ;;
-            '/ci hive') workflow=hive_test.yml ;;
-            '/ci sql') workflow=sql_catalog_test.yml ;;
+            '/ci aws') workflow=requested_aws.yml ;;
+            '/ci hive') workflow=requested_hive.yml ;;
+            '/ci sql') workflow=requested_sql.yml ;;
             *) exit 0 ;;
           esac
 
@@ -70,8 +70,8 @@ jobs:
           attempt=$(jq -r .run_attempt <<< "$run")
           if [[ $(jq -r .status <<< "$run") != completed ]]; then
             (( attempt == 1 )) || exit 0
-            # The first attempt may still be evaluating paths when the comment arrives.
-            gh run watch "$id" --repo "$GITHUB_REPOSITORY" --compact --interval 30 >/dev/null
+            # The first, skipped attempt may still be registering when the comment arrives.
+            gh run watch "$id" --repo "$GITHUB_REPOSITORY" --compact --interval 3 >/dev/null
           fi
           current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq 'select(.state == "open") | .head.sha')
           [[ "$current" == "$sha" ]] || exit 0
