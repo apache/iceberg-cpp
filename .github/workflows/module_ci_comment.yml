@@ -99,5 +99,5 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/pulls/$number" | \
             jq -e --slurpfile event "$GITHUB_EVENT_PATH" '$event[0].workflow_run as $run |
               .head.repo.id == $run.head_repository.id and .head.ref == $run.head_branch' >/dev/null
-          body=$(jq -r '.workflow_run | "\(.name) at \(.head_sha) finished with **\(.conclusion)**. [View run](\(.html_url)/attempts/\(.run_attempt))"' "$GITHUB_EVENT_PATH")
+          body=$(jq -r '.workflow.name as $module | .workflow_run | "\($module) at \(.head_sha) finished with **\(.conclusion)**. [View run](\(.html_url)/attempts/\(.run_attempt))"' "$GITHUB_EVENT_PATH")
           gh pr comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
