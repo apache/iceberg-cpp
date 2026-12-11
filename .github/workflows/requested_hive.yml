@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-name: Hive Tests (on demand)
+name: Hive
 
 run-name: "PR #${{ github.event.pull_request.number }}"
 

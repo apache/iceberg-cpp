@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-name: AWS Tests (on demand)
+name: AWS
 
 run-name: "PR #${{ github.event.pull_request.number }}"
 

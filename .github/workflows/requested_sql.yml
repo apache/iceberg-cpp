@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-name: SQL Catalog Tests (on demand)
+name: SQL Catalog
 
 run-name: "PR #${{ github.event.pull_request.number }}"
 

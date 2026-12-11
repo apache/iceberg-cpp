@@ -21,7 +21,7 @@ on:
   issue_comment:  # zizmor: ignore[dangerous-triggers]
     types: [created]
   workflow_run:  # zizmor: ignore[dangerous-triggers]
-    workflows: [AWS Tests (on demand), Hive Tests (on demand), SQL Catalog Tests (on demand)]
+    workflows: [AWS, Hive, SQL Catalog]
     types: [completed]
 
 permissions: {}
