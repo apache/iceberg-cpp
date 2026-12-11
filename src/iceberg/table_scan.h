@@ -22,6 +22,7 @@
 /// \file iceberg/table_scan.h
 /// \brief Define table scan APIs and scan task types.
 
+#include <concepts>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -332,10 +333,13 @@ struct ICEBERG_EXPORT TableScanContext {
 
 }  // namespace internal
 
-// Concept to check if a type is an incremental scan
+// Concept to check if a type is an incremental scan. It compares types rather
+// than using std::is_base_of_v so that it also works when the scan type is only
+// forward-declared, as DataTableScan is for callers of Table::NewScan(). A new
+// incremental scan type must be added here.
 template <typename T>
-concept IsIncrementalScan = std::is_base_of_v<IncrementalScan<FileScanTask>, T> ||
-                            std::is_base_of_v<IncrementalScan<ChangelogScanTask>, T>;
+concept IsIncrementalScan =
+    std::same_as<T, IncrementalAppendScan> || std::same_as<T, IncrementalChangelogScan>;
 
 /// \brief Builder class for creating TableScan instances.
 template <typename ScanType = DataTableScan>
@@ -420,7 +424,8 @@ class ICEBERG_TEMPLATE_CLASS_EXPORT TableScanBuilder : public ErrorCollector {
 
   /// \brief Request this scan to use the given reference.
   ///
-  /// This method is not available for incremental scans, which use UseBranch().
+  /// This method is not available for incremental scans, which select refs with
+  /// UseBranch(), FromSnapshot() and ToSnapshot().
   /// \param ref reference
   /// \note InvalidArgument will be returned if a reference with the given name
   /// could not be found

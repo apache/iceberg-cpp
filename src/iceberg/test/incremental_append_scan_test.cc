@@ -59,6 +59,13 @@ static_assert(!HasUseSnapshot<IncrementalChangelogScanBuilder>);
 static_assert(!HasUseRef<IncrementalChangelogScanBuilder>);
 static_assert(!HasAsOfTime<IncrementalChangelogScanBuilder>);
 
+// Callers of Table::NewScan() may see DataTableScan only as a forward
+// declaration, so the builder's constraints must not require a complete scan
+// type.
+struct ForwardDeclaredScan;
+static_assert(!IsIncrementalScan<ForwardDeclaredScan>);
+static_assert(HasUseSnapshot<TableScanBuilder<ForwardDeclaredScan>>);
+
 }  // namespace
 
 class IncrementalAppendScanTest : public ScanTestBase {};
