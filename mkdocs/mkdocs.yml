@@ -52,16 +52,17 @@ markdown_extensions:
 nav:
   - Home: index.md
   - Getting Started: getting-started.md
-  - Library Design: library.md
-  - FileIO: file-io.md
+  - Documentation:
+    - Library Design: library.md
+    - FileIO: file-io.md
+    - SQL Catalog: sql-catalog.md
+    - API: api/index.html
   - Contributing: contributing.md
   - Releases:
     - Release History: releases.md
     - Downloads: downloads.md
     - Release Process: release-process.md
     - Verify a Release Candidate: verify-rc.md
-  - API Documentation: api/index.html
-  - SQL Catalog: sql-catalog.md
 
 extra:
   social:
