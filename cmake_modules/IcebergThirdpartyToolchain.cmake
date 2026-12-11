@@ -321,7 +321,13 @@ function(resolve_arrow_dependency)
     set_target_properties(arrow_static PROPERTIES OUTPUT_NAME "iceberg_vendored_arrow")
     set_target_properties(parquet_static PROPERTIES OUTPUT_NAME
                                                     "iceberg_vendored_parquet")
-    install(TARGETS arrow_static parquet_static
+    set(arrow_install_targets arrow_static parquet_static)
+    if(ICEBERG_S3)
+      set_target_properties(arrow_s3_static PROPERTIES OUTPUT_NAME
+                                                       "iceberg_vendored_arrow_s3")
+      list(APPEND arrow_install_targets arrow_s3_static)
+    endif()
+    install(TARGETS ${arrow_install_targets}
             EXPORT iceberg_targets
             RUNTIME DESTINATION "${ICEBERG_INSTALL_BINDIR}"
             ARCHIVE DESTINATION "${ICEBERG_INSTALL_LIBDIR}"
@@ -350,6 +356,10 @@ function(resolve_arrow_dependency)
     find_package(Arrow ${ICEBERG_ARROW_BUILD_VERSION} CONFIG REQUIRED)
     find_package(Parquet ${ICEBERG_ARROW_BUILD_VERSION} CONFIG REQUIRED)
     list(APPEND ICEBERG_SYSTEM_DEPENDENCIES Arrow Parquet)
+    if(ICEBERG_S3)
+      find_package(ArrowS3 ${ICEBERG_ARROW_BUILD_VERSION} CONFIG REQUIRED)
+      list(APPEND ICEBERG_SYSTEM_DEPENDENCIES ArrowS3)
+    endif()
   endif()
 
   # The bundle exports OpenSSL::Crypto in its link interface for both vendored and
