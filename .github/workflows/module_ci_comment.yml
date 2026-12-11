@@ -47,9 +47,9 @@ jobs:
           COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
         run: |
           case "$(jq -r .comment.body "$GITHUB_EVENT_PATH")" in
-            '/ci aws') workflow=requested_aws.yml ;;
-            '/ci hive') workflow=requested_hive.yml ;;
-            '/ci sql') workflow=requested_sql.yml ;;
+            '/ci aws') workflow=on_demand_aws.yml ;;
+            '/ci hive') workflow=on_demand_hive.yml ;;
+            '/ci sql') workflow=on_demand_sql.yml ;;
             *) exit 0 ;;
           esac
 
