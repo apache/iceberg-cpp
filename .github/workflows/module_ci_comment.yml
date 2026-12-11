@@ -81,15 +81,46 @@ jobs:
     uses: ./.github/workflows/sql_catalog_test.yml
     with: *pr_head
 
+  checks:
+    needs: authorize
+    if: always() && needs.authorize.outputs.module != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      checks: write
+      contents: read
+    env: &check_env
+      GH_TOKEN: ${{ github.token }}
+      MODULE: ${{ needs.authorize.outputs.module }}
+      PR_HEAD_SHA: ${{ needs.authorize.outputs.pr_head_sha }}
+    steps:
+      - &checkout_reporter
+        name: Check out trusted reporting script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}  # issue_comment runs on the default branch
+          persist-credentials: false
+      - name: Publish matrix jobs to PR Checks
+        run: python3 ci/scripts/publish_module_checks.py --watch
+
   report:
-    needs: [authorize, aws, hive, sql]
+    needs: [authorize, aws, hive, sql, checks]
     if: always() && needs.authorize.outputs.module != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read
+      checks: write
+      contents: read
       pull-requests: write
     steps:
+      - *checkout_reporter
+      # Reconcile terminal results after cancellation or a rerun of failed jobs.
+      - name: Publish final check results
+        env: *check_env
+        run: python3 ci/scripts/publish_module_checks.py
       - name: Post test result to the PR
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           MODULE: ${{ needs.authorize.outputs.module }}
