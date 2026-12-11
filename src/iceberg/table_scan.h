@@ -422,6 +422,11 @@ class ICEBERG_TEMPLATE_CLASS_EXPORT TableScanBuilder : public ErrorCollector {
   TableScanBuilder& UseSnapshot(int64_t snapshot_id)
     requires(!IsIncrementalScan<ScanType>);
 
+  /// Pin the snapshot while choosing whether its historical schema or the current
+  /// table schema is used to resolve the scan.
+  TableScanBuilder& UseSnapshot(int64_t snapshot_id, bool use_snapshot_schema)
+    requires(!IsIncrementalScan<ScanType>);
+
   /// \brief Request this scan to use the given reference.
   ///
   /// This method is not available for incremental scans, which select refs with
