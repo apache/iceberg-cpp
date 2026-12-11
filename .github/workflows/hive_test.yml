@@ -17,6 +17,9 @@
 
 name: Hive Tests
 
+run-name: >-
+  ${{ github.event.pull_request.number && format('PR #{0}', github.event.pull_request.number) || '' }}
+
 on:
   push:
     branches:
@@ -25,24 +28,9 @@ on:
       - '**'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'src/iceberg/catalog/hive/**'
-      - '!**/CMakeLists.txt'
-      - '!**/*.cmake'
-      - '!**/*.in'
-      - '!**/*.md'
-  workflow_call:
-    inputs:
-      pr_head_sha:
-        description: PR head commit selected by the comment command
-        type: string
-        required: true
 
 concurrency:
-  group: >-
-    ${{ github.event_name == 'issue_comment'
-        && format('module-ci-hive-{0}', github.event.issue.number)
-        || format('{0}-{1}-{2}', github.repository, github.head_ref || github.sha, github.workflow) }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -52,8 +40,18 @@ env:
   ICEBERG_HOME: /tmp/iceberg
 
 jobs:
+  changes:
+    uses: ./.github/workflows/module_ci_paths.yml
+    permissions:
+      pull-requests: read
+    with:
+      pattern: '^src/iceberg/catalog/hive/'
+
   hive:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    needs: changes
+    if: >-
+      !cancelled() && (github.event_name == 'push' || github.run_attempt != '1' ||
+      needs.changes.outputs.matched == 'true')
     name: AMD64 Ubuntu 26.04 Hive (C++23)
     runs-on: ubuntu-26.04
     timeout-minutes: 45
@@ -67,7 +65,7 @@ jobs:
       - name: Checkout iceberg-cpp
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.pr_head_sha }}
+          ref: ${{ github.event_name == 'pull_request' && github.run_attempt != '1' && github.event.pull_request.head.sha || '' }}
           persist-credentials: false
       - name: Install dependencies
         shell: bash

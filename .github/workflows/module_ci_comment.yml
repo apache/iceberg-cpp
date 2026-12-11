@@ -18,145 +18,86 @@
 name: PR Module CI
 
 on:
-  # Trusted jobs authorize and report. Only the read-only, cache-read-only test job runs PR code.
   issue_comment:  # zizmor: ignore[dangerous-triggers]
     types: [created]
+  workflow_run:  # zizmor: ignore[dangerous-triggers]
+    workflows: [AWS Tests, Hive Tests, SQL Catalog Tests]
+    types: [completed]
 
-permissions:
-  contents: read
+permissions: {}
 cache-mode: read
 
-env:
-  PR_NUMBER: ${{ github.event.issue.number }}
-
 jobs:
-  authorize:
+  rerun:
     if: >-
-      github.event.issue.pull_request && github.event.issue.state == 'open' &&
-      startsWith(github.event.comment.body, '/ci ')
+      github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+      github.event.issue.state == 'open' && startsWith(github.event.comment.body, '/ci ')
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 90
     permissions:
+      actions: write
+      checks: read
       pull-requests: read
-    outputs:
-      module: ${{ steps.request.outputs.module }}
-      pr_head_sha: ${{ steps.request.outputs.pr_head_sha }}
     steps:
-      - name: Verify command and resolve PR head
-        id: request
+      - name: Rerun the module workflow for this PR head
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          COMMAND: ${{ github.event.comment.body }}
+          PR_NUMBER: ${{ github.event.issue.number }}
           COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
         run: |
-          case "$COMMAND" in
-            '/ci aws'|'/ci hive'|'/ci sql') module=${COMMAND#/ci } ;;
+          case "$(jq -r .comment.body "$GITHUB_EVENT_PATH")" in
+            '/ci aws') workflow=aws_test.yml ;;
+            '/ci hive') workflow=hive_test.yml ;;
+            '/ci sql') workflow=sql_catalog_test.yml ;;
             *) exit 0 ;;
           esac
 
-          permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$COMMENT_AUTHOR/permission" --jq '.permission')
+          permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$COMMENT_AUTHOR/permission" --jq .permission)
           [[ "$permission" =~ ^(write|maintain|admin)$ ]] || exit 0
 
-          sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq 'select(.state == "open") | .head.sha')
-          [[ -n "$sha" ]] || exit 0
-          echo "module=$module" >> "$GITHUB_OUTPUT"
-          echo "pr_head_sha=$sha" >> "$GITHUB_OUTPUT"
-
-  aws:
-    needs: authorize
-    if: needs.authorize.outputs.module == 'aws'
-    uses: ./.github/workflows/aws_test.yml
-    with: &pr_head
-      pr_head_sha: ${{ needs.authorize.outputs.pr_head_sha }}
-
-  hive:
-    needs: authorize
-    if: needs.authorize.outputs.module == 'hive'
-    uses: ./.github/workflows/hive_test.yml
-    with: *pr_head
-
-  sql:
-    needs: authorize
-    if: needs.authorize.outputs.module == 'sql'
-    uses: ./.github/workflows/sql_catalog_test.yml
-    with: *pr_head
-
-  checks:
-    needs: authorize
-    if: always() && needs.authorize.outputs.module != ''
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      checks: write
-    env:
-      WATCH_CHECKS: 'true'
-    steps:
-      - &publish_checks
-        name: Publish module jobs to PR Checks
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          MODULE: ${{ needs.authorize.outputs.module }}
-          PR_HEAD_SHA: ${{ needs.authorize.outputs.pr_head_sha }}
-        with:
-          script: |
-            const { repo, runId } = context;
-            const { MODULE: moduleName, PR_HEAD_SHA: sha } = process.env;
-            const { checks, actions } = github.rest;
-            const previous = await github.paginate(checks.listForRef, { ...repo, ref: sha, filter: 'all' });
-            // Job IDs distinguish reruns and concurrent requests for the same commit.
-            const prefix = `module-ci/${runId}/`;
-            const byJob = new Map(previous
-              .filter(c => c.app?.slug === 'github-actions' && c.external_id?.startsWith(prefix))
-              .map(c => [c.external_id, c]));
-
-            do {
-              const jobs = await github.paginate(actions.listJobsForWorkflowRun, { ...repo, run_id: runId });
-              const matrix = jobs.filter(j => j.name.startsWith(`${moduleName} / `));
-              for (const job of matrix) {
-                const key = prefix + job.id;
-                const check = byJob.get(key);
-                const status = ['in_progress', 'completed'].includes(job.status) ? job.status : 'queued';
-                if (check?.status === status && check.conclusion === job.conclusion) continue;
-
-                const params = {
-                  ...repo, name: `/ci ${job.name}`, status,
-                  output: { title: job.name, summary: `[View job and logs](${job.html_url})` },
-                };
-                if (status !== 'queued' && job.started_at) params.started_at = job.started_at;
-                if (status === 'completed') {
-                  params.conclusion = job.conclusion;
-                  params.completed_at = job.completed_at;
-                }
-                const { data } = check
-                  ? await checks.update({ ...params, check_run_id: check.id })
-                  : await checks.create({ ...params, head_sha: sha, external_id: key });
-                byJob.set(key, data);
-              }
-              if (!process.env.WATCH_CHECKS || (matrix.length && matrix.every(j => j.status === 'completed'))) break;
-              // A cancelled module can finish before any matrix jobs are created.
-              if (jobs.some(j => j.name === moduleName && j.status === 'completed')) break;
-              await require('node:timers/promises').setTimeout(30_000);
-            } while (true);
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" \
+            --jq 'select(.state == "open") | {number, sha: .head.sha, branch: .head.ref, repo_id: .head.repo.id}')
+          [[ -n "$pr" ]] || exit 0
+          sha=$(jq -r .sha <<< "$pr")
+          # Fork runs can have an empty pull_requests array. Match their PR run name as well as the head.
+          run=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
+            -f event=pull_request -f head_sha="$sha" -f branch="$(jq -r .branch <<< "$pr")" -f per_page=100 | \
+            jq -ce --argjson pr "$pr" 'first(.workflow_runs[] | select(
+              .head_repository.id == $pr.repo_id and .display_title == ("PR #" + ($pr.number | tostring))))
+              // error("No native module run for this PR head. Update or reopen the PR first.")')
+          id=$(jq -r .id <<< "$run")
+          attempt=$(jq -r .run_attempt <<< "$run")
+          if [[ $(jq -r .status <<< "$run") != completed ]]; then
+            (( attempt == 1 )) || exit 0
+            # The first attempt may still be evaluating paths when the comment arrives.
+            gh run watch "$id" --repo "$GITHUB_REPOSITORY" --compact --interval 30 >/dev/null
+          fi
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq 'select(.state == "open") | .head.sha')
+          [[ "$current" == "$sha" ]] || exit 0
+          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$id"
+          # Concurrent comments can request the same rerun.
+          gh api -X POST "$endpoint/rerun" || test "$(gh api "$endpoint" --jq .run_attempt)" -gt "$attempt"
 
   report:
-    needs: [authorize, aws, hive, sql, checks]
-    if: always() && needs.authorize.outputs.module != ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    if: >-
+      github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.run_attempt > 1 && github.event.workflow_run.triggering_actor.login == 'github-actions[bot]'
+    runs-on: ubuntu-slim
     permissions:
-      actions: read
-      checks: write
       pull-requests: write
     steps:
-      - *publish_checks
-      - name: Post test result to the PR
-        if: always()
+      - name: Post module result to the PR
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          MODULE: ${{ needs.authorize.outputs.module }}
-          SHA: ${{ needs.authorize.outputs.pr_head_sha }}
-          RESULT: ${{ needs[needs.authorize.outputs.module].result }}
         run: |
-          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
-          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
-            --body "Module CI for $MODULE at $SHA finished with **$RESULT**. [View run]($run_url)"
+          title=$(jq -r .workflow_run.display_title "$GITHUB_EVENT_PATH")
+          [[ "$title" =~ ^PR[[:space:]]#([0-9]+)$ ]] || exit 0
+          number=${BASH_REMATCH[1]}
+          # Only report to a PR with the same source repository and branch.
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$number" | \
+            jq -e --slurpfile event "$GITHUB_EVENT_PATH" '$event[0].workflow_run as $run |
+              .head.repo.id == $run.head_repository.id and .head.ref == $run.head_branch' >/dev/null
+          body=$(jq -r '.workflow_run | "\(.name) at \(.head_sha) finished with **\(.conclusion)**. [View run](\(.html_url)/attempts/\(.run_attempt))"' "$GITHUB_EVENT_PATH")
+          gh pr comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
