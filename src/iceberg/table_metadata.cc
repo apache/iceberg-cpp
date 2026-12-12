@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -31,6 +32,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -64,6 +66,37 @@ namespace {
 const TimePointMs kInvalidLastUpdatedMs = TimePointMs::min();
 constexpr int32_t kLastAdded = -1;
 constexpr std::string_view kMetadataFolderName = "metadata";
+
+Status ValidateTableLocation(std::string_view location, int8_t format_version) {
+  if (format_version >= TableMetadata::kMinFormatVersionOptionalLocation) {
+    if (location.empty()) {
+      return NotSupported("V{} tables without a location are not supported yet",
+                          format_version);
+    }
+    ICEBERG_PRECHECK(LocationUtil::HasScheme(location),
+                     "V{} table location must be absolute: {}", format_version, location);
+  }
+  return {};
+}
+
+Status ValidateIdentifierFields(const std::vector<std::shared_ptr<Schema>>& schemas,
+                                int8_t format_version) {
+  if (format_version >= TableMetadata::kMinFormatVersionConstraints) {
+    // The spec migrates the current schema's identifier fields to a primary-key
+    // constraint on upgrade. Reject retained identifiers until migration is supported.
+    // https://iceberg.apache.org/spec/#constraints
+    for (const auto& schema : schemas) {
+      ICEBERG_CHECK(schema != nullptr, "Cannot validate a null schema");
+      if (!schema->IdentifierFieldIds().empty()) {
+        return NotSupported(
+            "Cannot write identifier-field-ids in format version {}: "
+            "primary-key constraint migration is not supported yet",
+            format_version);
+      }
+    }
+  }
+  return {};
+}
 
 // TableMetadata private static methods
 Result<std::unique_ptr<PartitionSpec>> FreshPartitionSpec(int32_t spec_id,
@@ -324,12 +357,23 @@ Result<std::shared_ptr<Snapshot>> TableMetadata::SnapshotById(int64_t snapshot_i
 Status TableMetadata::Validate() const {
   ICEBERG_CHECK(format_version > 1 || last_sequence_number == kInitialSequenceNumber,
                 "last-sequence-number must be 0 in v1: {}", last_sequence_number);
+  ICEBERG_RETURN_UNEXPECTED(ValidateTableLocation(location, format_version));
+  ICEBERG_RETURN_UNEXPECTED(ValidateIdentifierFields(schemas, format_version));
   for (const auto& snapshot : snapshots) {
     ICEBERG_CHECK(snapshot != nullptr, "Cannot validate a null snapshot");
+    ICEBERG_RETURN_UNEXPECTED(
+        snapshot->Validate(format_version, /*is_new_snapshot=*/false));
     ICEBERG_CHECK(
         snapshot->sequence_number <= last_sequence_number,
         "last-sequence-number {} is below retained snapshot {} sequence-number {}",
         last_sequence_number, snapshot->snapshot_id, snapshot->sequence_number);
+    if (snapshot->root_manifest.has_value()) {
+      const auto first_row_id = snapshot->first_row_id.value();
+      // added-rows is an upper bound, so it cannot establish the end of the assigned IDs.
+      ICEBERG_CHECK(first_row_id <= next_row_id,
+                    "next-row-id {} is below retained snapshot {} first-row-id {}",
+                    next_row_id, snapshot->snapshot_id, first_row_id);
+    }
   }
   return {};
 }
@@ -1131,14 +1175,35 @@ Status TableMetadataBuilder::Impl::AddSnapshot(std::shared_ptr<Snapshot> snapsho
                 "Attempting to add a snapshot before a sort order is added");
   ICEBERG_CHECK(!snapshots_by_id_.contains(snapshot->snapshot_id),
                 "Snapshot already exists for id: {}", snapshot->snapshot_id);
+  ICEBERG_RETURN_UNEXPECTED(
+      snapshot->Validate(metadata_.format_version, /*is_new_snapshot=*/true));
   if (metadata_.format_version != 1 &&
       snapshot->sequence_number <= metadata_.last_sequence_number &&
-      snapshot->parent_snapshot_id.has_value()) {
+      (snapshot->parent_snapshot_id.has_value() || snapshot->root_manifest.has_value())) {
     return RetryableValidationFailed(
         "Cannot add snapshot with sequence number {} older than last sequence number {}",
         snapshot->sequence_number, metadata_.last_sequence_number);
   }
-
+  if (metadata_.format_version >= TableMetadata::kMinFormatVersionMonotonicTimestamps &&
+      snapshot->parent_snapshot_id.has_value()) {
+    auto parent = snapshots_by_id_.find(snapshot->parent_snapshot_id.value());
+    if (parent != snapshots_by_id_.end() &&
+        snapshot->timestamp_ms <= parent->second->timestamp_ms) {
+      return ValidationFailed(
+          "V{} snapshot timestamp must be greater than its parent timestamp",
+          metadata_.format_version);
+    }
+  }
+  if (snapshot->root_manifest.has_value()) {
+    if (snapshot->first_row_id.value() != metadata_.next_row_id) {
+      return RetryableValidationFailed(
+          "Cannot add snapshot, first-row-id must match table next-row-id: {} != {}",
+          snapshot->first_row_id.value(), metadata_.next_row_id);
+    }
+    ICEBERG_CHECK(snapshot->added_rows.value() <=
+                      std::numeric_limits<int64_t>::max() - metadata_.next_row_id,
+                  "Cannot add snapshot: row ID range overflows int64");
+  }
   metadata_.last_sequence_number = snapshot->sequence_number;
   metadata_.snapshots.push_back(snapshot);
   snapshots_by_id_.emplace(snapshot->snapshot_id, snapshot);
