@@ -522,6 +522,63 @@ class MergingSnapshotUpdateTest : public MinimalUpdateTestBase {
     return std::shared_ptr<Snapshot>(std::move(snapshot));
   }
 
+  struct HistoryWithTwoDVs {
+    std::shared_ptr<TableMetadata> metadata;
+    std::shared_ptr<Snapshot> first_snapshot;
+    std::shared_ptr<Snapshot> third_snapshot;
+  };
+
+  // Build first -> second -> third snapshot history where both the second and third
+  // snapshots add a deletion vector for file_a_.
+  Result<HistoryWithTwoDVs> MakeHistoryWithTwoDVs() {
+    CommitFileA();
+    ICEBERG_ASSIGN_OR_RAISE(auto first_snapshot, table_->current_snapshot());
+
+    auto metadata = std::make_shared<TableMetadata>(*table_->metadata());
+    metadata->format_version = 3;
+    constexpr int64_t kSecondSnapshotId = 123456;
+    constexpr int64_t kThirdSnapshotId = 123457;
+
+    auto dv2 =
+        MakeDeletionVector("/delete/dv-second.puffin", file_a_, /*record_count=*/1);
+    ICEBERG_ASSIGN_OR_RAISE(
+        auto second_manifest,
+        WriteDeleteManifest(*metadata, table_location_ + "/metadata/dv-second.avro",
+                            {dv2}, kSecondSnapshotId,
+                            first_snapshot->sequence_number + 1));
+    second_manifest.added_snapshot_id = kSecondSnapshotId;
+    second_manifest.sequence_number = first_snapshot->sequence_number + 1;
+    second_manifest.min_sequence_number = first_snapshot->sequence_number + 1;
+    ICEBERG_ASSIGN_OR_RAISE(
+        auto second_snapshot,
+        MakeSyntheticSnapshot(DataOperation::kOverwrite, kSecondSnapshotId,
+                              first_snapshot->snapshot_id,
+                              first_snapshot->sequence_number + 1, {second_manifest}));
+
+    auto dv3 = MakeDeletionVector("/delete/dv-third.puffin", file_a_, /*record_count=*/1);
+    ICEBERG_ASSIGN_OR_RAISE(
+        auto third_manifest,
+        WriteDeleteManifest(*metadata, table_location_ + "/metadata/dv-third.avro", {dv3},
+                            kThirdSnapshotId, first_snapshot->sequence_number + 2));
+    third_manifest.added_snapshot_id = kThirdSnapshotId;
+    third_manifest.sequence_number = first_snapshot->sequence_number + 2;
+    third_manifest.min_sequence_number = first_snapshot->sequence_number + 2;
+    ICEBERG_ASSIGN_OR_RAISE(
+        auto third_snapshot,
+        MakeSyntheticSnapshot(DataOperation::kOverwrite, kThirdSnapshotId,
+                              kSecondSnapshotId, first_snapshot->sequence_number + 2,
+                              {second_manifest, third_manifest}));
+
+    metadata->snapshots.push_back(second_snapshot);
+    metadata->snapshots.push_back(third_snapshot);
+    metadata->current_snapshot_id = third_snapshot->snapshot_id;
+    metadata->last_sequence_number = third_snapshot->sequence_number;
+
+    return HistoryWithTwoDVs{.metadata = std::move(metadata),
+                             .first_snapshot = std::move(first_snapshot),
+                             .third_snapshot = std::move(third_snapshot)};
+  }
+
   std::shared_ptr<PartitionSpec> spec_;
   std::shared_ptr<Schema> schema_;
   std::shared_ptr<DataFile> file_a_;
@@ -2122,6 +2179,44 @@ TEST_F(MergingSnapshotUpdateTest,
                   *metadata, first_snapshot->snapshot_id, replaced_files, second_snapshot,
                   file_io_, /*ignore_equality_deletes=*/true),
               IsOk());
+}
+
+TEST_F(MergingSnapshotUpdateTest,
+       ValidateNoNewDeletesForDataFilesIgnoresUnrelatedFilesAcrossSnapshots) {
+  ICEBERG_UNWRAP_OR_FAIL(auto history, MakeHistoryWithTwoDVs());
+
+  DataFileSet replaced_files;
+  replaced_files.insert(file_b_);
+  EXPECT_THAT(TestMergeAppend::ValidateNoNewDeletesForDataFilesForTest(
+                  *history.metadata, history.first_snapshot->snapshot_id, replaced_files,
+                  history.third_snapshot, file_io_),
+              IsOk());
+}
+
+TEST_F(MergingSnapshotUpdateTest,
+       ValidateNoNewDeletesForDataFilesReportsConflictAcrossSnapshots) {
+  ICEBERG_UNWRAP_OR_FAIL(auto history, MakeHistoryWithTwoDVs());
+
+  DataFileSet replaced_files;
+  replaced_files.insert(file_a_);
+  auto result = TestMergeAppend::ValidateNoNewDeletesForDataFilesForTest(
+      *history.metadata, history.first_snapshot->snapshot_id, replaced_files,
+      history.third_snapshot, file_io_);
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result,
+              HasErrorMessage("Cannot commit, found new delete for replaced data file:"));
+}
+
+TEST_F(MergingSnapshotUpdateTest,
+       ValidateNoNewDeleteFilesAggregatesDeletesAcrossSnapshots) {
+  ICEBERG_UNWRAP_OR_FAIL(auto history, MakeHistoryWithTwoDVs());
+
+  auto result = TestMergeAppend::ValidateNoNewDeleteFilesForTest(
+      *history.metadata, history.first_snapshot->snapshot_id, Expressions::AlwaysTrue(),
+      history.third_snapshot, file_io_);
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("/delete/dv-second.puffin"));
+  EXPECT_THAT(result, HasErrorMessage("/delete/dv-third.puffin"));
 }
 
 TEST_F(MergingSnapshotUpdateTest,

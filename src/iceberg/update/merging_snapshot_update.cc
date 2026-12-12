@@ -200,6 +200,53 @@ Result<std::unique_ptr<DeleteFileIndex>> BuildDeleteFileIndex(
   return builder.Build();
 }
 
+/// \brief Build one DeleteFileIndex per snapshot in the validation window.
+///
+/// A single index allows at most one deletion vector per data file. That holds within a
+/// snapshot but not across snapshots, where a data file can be referenced by a
+/// replacement deletion vector in each snapshot.
+Result<std::vector<std::unique_ptr<DeleteFileIndex>>> AddedDeleteFilesIndexedPerSnapshot(
+    const TableMetadata& metadata, std::optional<int64_t> starting_snapshot_id,
+    std::shared_ptr<Expression> data_filter, std::shared_ptr<PartitionSet> partition_set,
+    const std::shared_ptr<Snapshot>& parent, std::shared_ptr<FileIO> io,
+    bool case_sensitive) {
+  if (parent == nullptr || metadata.format_version < 2) {
+    return {};
+  }
+
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto history, ValidationHistory(metadata, parent->snapshot_id, starting_snapshot_id,
+                                      kValidateAddedDeleteFilesOperations,
+                                      ManifestContent::kDeletes, io));
+
+  // The history collects a manifest only from the snapshot that added it, so grouping by
+  // snapshot ID assigns each manifest to exactly one index and still reads it once.
+  // Preserve the history order to keep failure messages deterministic.
+  std::vector<std::vector<ManifestFile>> manifests_by_snapshot;
+  std::unordered_map<int64_t, size_t> snapshot_index;
+  for (auto& manifest : history.manifests) {
+    auto [it, inserted] = snapshot_index.try_emplace(manifest.added_snapshot_id.value(),
+                                                     manifests_by_snapshot.size());
+    if (inserted) {
+      manifests_by_snapshot.emplace_back();
+    }
+    manifests_by_snapshot[it->second].push_back(std::move(manifest));
+  }
+
+  ICEBERG_ASSIGN_OR_RAISE(auto starting_sequence_number,
+                          StartingSequenceNumber(metadata, starting_snapshot_id));
+  std::vector<std::unique_ptr<DeleteFileIndex>> indexes;
+  indexes.reserve(manifests_by_snapshot.size());
+  for (auto& manifests : manifests_by_snapshot) {
+    ICEBERG_ASSIGN_OR_RAISE(
+        auto index,
+        BuildDeleteFileIndex(metadata, io, std::move(manifests), starting_sequence_number,
+                             data_filter, partition_set, case_sensitive));
+    indexes.push_back(std::move(index));
+  }
+  return indexes;
+}
+
 Result<std::vector<ManifestFile>> FilterManifestsByPartition(
     const TableMetadata& metadata, std::shared_ptr<Expression> conflict_detection_filter,
     const std::vector<ManifestFile>& manifests, bool case_sensitive) {
@@ -324,50 +371,45 @@ Result<std::vector<ManifestEntry>> MatchingDeletedDataFiles(
   return group->Entries();
 }
 
-std::string FormatLocations(std::vector<std::string> locations) {
+template <typename Range, typename Projection>
+std::string FormatLocations(const Range& items, Projection to_location) {
   std::string result = "[";
-  for (size_t i = 0; i < locations.size(); ++i) {
-    if (i > 0) {
+  bool first = true;
+  for (const auto& item : items) {
+    if (!first) {
       result += ", ";
     }
-    result += locations[i];
+    result += to_location(item);
+    first = false;
   }
   result += "]";
   return result;
 }
 
-std::vector<std::string> DataFilePaths(const std::vector<ManifestEntry>& entries) {
-  std::vector<std::string> paths;
-  paths.reserve(entries.size());
-  for (const auto& entry : entries) {
-    if (entry.data_file != nullptr) {
-      paths.push_back(entry.data_file->file_path);
-    }
-  }
-  return paths;
+std::string DataFileLocations(const std::vector<ManifestEntry>& entries) {
+  return FormatLocations(
+      entries, [](const ManifestEntry& entry) { return entry.data_file->file_path; });
 }
 
-std::optional<std::string> DataFileLocations(const std::vector<ManifestEntry>& entries) {
-  auto paths = DataFilePaths(entries);
-  if (paths.empty()) {
-    return std::optional<std::string>{};
-  }
-  return FormatLocations(std::move(paths));
-}
-
-std::optional<std::string> DeleteFileLocations(
+std::string DeleteFileLocations(
     const std::vector<std::shared_ptr<DataFile>>& delete_files) {
-  std::vector<std::string> paths;
-  paths.reserve(delete_files.size());
-  for (const auto& delete_file : delete_files) {
-    if (delete_file != nullptr) {
-      paths.push_back(delete_file->file_path);
+  return FormatLocations(delete_files, [](const std::shared_ptr<DataFile>& file) {
+    return file->file_path;
+  });
+}
+
+std::vector<std::shared_ptr<DataFile>> ReferencedDeleteFiles(
+    const std::vector<std::unique_ptr<DeleteFileIndex>>& indexes) {
+  std::vector<std::shared_ptr<DataFile>> delete_files;
+  std::unordered_set<std::string> seen;
+  for (const auto& index : indexes) {
+    for (auto& file : index->ReferencedDeleteFiles()) {
+      if (file != nullptr && seen.insert(file->file_path).second) {
+        delete_files.push_back(std::move(file));
+      }
     }
   }
-  if (paths.empty()) {
-    return std::optional<std::string>{};
-  }
-  return FormatLocations(std::move(paths));
+  return delete_files;
 }
 
 Status ValidateAddedDVsInManifest(
@@ -1119,13 +1161,10 @@ Status MergingSnapshotUpdate::ValidateAddedDataFiles(
       auto conflict_entries,
       MatchingAddedDataFiles(metadata, starting_snapshot_id, data_filter,
                              /*partition_set=*/nullptr, parent, io, case_sensitive));
-  auto conflict_paths = DataFileLocations(conflict_entries);
-  if (conflict_paths.has_value()) {
-    return ValidationFailed(
-        "Found conflicting files that can contain records matching {}: {}",
-        data_filter != nullptr ? data_filter->ToString() : "any expression",
-        conflict_paths.value());
-  }
+  ICEBERG_CHECK(conflict_entries.empty(),
+                "Found conflicting files that can contain records matching {}: {}",
+                data_filter != nullptr ? data_filter->ToString() : "any expression",
+                DataFileLocations(conflict_entries));
   return {};
 }
 
@@ -1160,11 +1199,8 @@ Status MergingSnapshotUpdate::ValidateDataFilesExist(
   }
 
   ICEBERG_ASSIGN_OR_RAISE(auto entries, group->Entries());
-  auto deleted_paths = DataFileLocations(entries);
-  if (deleted_paths.has_value()) {
-    return ValidationFailed("Cannot commit, missing data files: {}",
-                            deleted_paths.value());
-  }
+  ICEBERG_CHECK(entries.empty(), "Cannot commit, missing data files: {}",
+                DataFileLocations(entries));
   return {};
 }
 
@@ -1176,32 +1212,34 @@ Status MergingSnapshotUpdate::ValidateNoNewDeletesForDataFiles(
     return {};
   }
 
-  ICEBERG_ASSIGN_OR_RAISE(auto deletes,
-                          AddedDeleteFiles(metadata, starting_snapshot_id,
-                                           /*data_filter=*/nullptr,
-                                           /*partition_set=*/nullptr, parent, io));
+  ICEBERG_ASSIGN_OR_RAISE(auto delete_indexes, AddedDeleteFilesIndexedPerSnapshot(
+                                                   metadata, starting_snapshot_id,
+                                                   /*data_filter=*/nullptr,
+                                                   /*partition_set=*/nullptr, parent, io,
+                                                   /*case_sensitive=*/true));
 
   ICEBERG_ASSIGN_OR_RAISE(auto starting_sequence_number,
                           StartingSequenceNumber(metadata, starting_snapshot_id));
 
   for (const auto& data_file : replaced_files) {
-    ICEBERG_ASSIGN_OR_RAISE(auto delete_files,
-                            deletes->ForDataFile(starting_sequence_number, *data_file));
-    if (ignore_equality_deletes) {
-      // Only fail on position deletes — equality deletes at higher sequence numbers
-      // still apply to the rewritten files and are not a conflict.
-      for (const auto& df : delete_files) {
-        if (df->content == DataFile::Content::kPositionDeletes) {
-          return ValidationFailed(
-              "Cannot commit, found new position delete for replaced data file: {}",
-              data_file->file_path);
-        }
-      }
-    } else {
-      if (!delete_files.empty()) {
-        return ValidationFailed(
-            "Cannot commit, found new delete for replaced data file: {}",
+    for (const auto& deletes : delete_indexes) {
+      ICEBERG_ASSIGN_OR_RAISE(auto delete_files,
+                              deletes->ForDataFile(starting_sequence_number, *data_file));
+      if (ignore_equality_deletes) {
+        // Only fail on position deletes — equality deletes at higher sequence numbers
+        // still apply to the rewritten files and are not a conflict.
+        ICEBERG_CHECK(
+            std::ranges::none_of(delete_files,
+                                 [](const auto& df) {
+                                   return df->content ==
+                                          DataFile::Content::kPositionDeletes;
+                                 }),
+            "Cannot commit, found new position delete for replaced data file: {}",
             data_file->file_path);
+      } else {
+        ICEBERG_CHECK(delete_files.empty(),
+                      "Cannot commit, found new delete for replaced data file: {}",
+                      data_file->file_path);
       }
     }
   }
@@ -1217,13 +1255,10 @@ Status MergingSnapshotUpdate::ValidateAddedDataFiles(
       MatchingAddedDataFiles(metadata, starting_snapshot_id,
                              /*data_filter=*/nullptr, &partition_set, parent, io,
                              /*case_sensitive=*/true));
-  auto conflict_paths = DataFileLocations(conflict_entries);
-  if (conflict_paths.has_value()) {
-    return ValidationFailed(
-        "Found conflicting files that can contain records matching validated "
-        "partitions: {}",
-        conflict_paths.value());
-  }
+  ICEBERG_CHECK(conflict_entries.empty(),
+                "Found conflicting files that can contain records matching validated "
+                "partitions: {}",
+                DataFileLocations(conflict_entries));
   return {};
 }
 
@@ -1236,21 +1271,21 @@ Status MergingSnapshotUpdate::ValidateNoNewDeletesForDataFiles(
     return {};
   }
 
-  ICEBERG_ASSIGN_OR_RAISE(
-      auto deletes,
-      AddedDeleteFiles(metadata, starting_snapshot_id, std::move(data_filter),
-                       /*partition_set=*/nullptr, parent, io, case_sensitive));
+  ICEBERG_ASSIGN_OR_RAISE(auto delete_indexes,
+                          AddedDeleteFilesIndexedPerSnapshot(
+                              metadata, starting_snapshot_id, std::move(data_filter),
+                              /*partition_set=*/nullptr, parent, io, case_sensitive));
 
   ICEBERG_ASSIGN_OR_RAISE(auto starting_sequence_number,
                           StartingSequenceNumber(metadata, starting_snapshot_id));
 
   for (const auto& data_file : replaced_files) {
-    ICEBERG_ASSIGN_OR_RAISE(auto delete_files,
-                            deletes->ForDataFile(starting_sequence_number, *data_file));
-    if (!delete_files.empty()) {
-      return ValidationFailed(
-          "Cannot commit, found new delete for replaced data file: {}",
-          data_file->file_path);
+    for (const auto& deletes : delete_indexes) {
+      ICEBERG_ASSIGN_OR_RAISE(auto delete_files,
+                              deletes->ForDataFile(starting_sequence_number, *data_file));
+      ICEBERG_CHECK(delete_files.empty(),
+                    "Cannot commit, found new delete for replaced data file: {}",
+                    data_file->file_path);
     }
   }
   return {};
@@ -1262,17 +1297,15 @@ Status MergingSnapshotUpdate::ValidateNoNewDeleteFiles(
     std::shared_ptr<FileIO> io, bool case_sensitive) {
   std::string data_filter_text =
       data_filter != nullptr ? data_filter->ToString() : "any expression";
-  ICEBERG_ASSIGN_OR_RAISE(
-      auto deletes,
-      AddedDeleteFiles(metadata, starting_snapshot_id, std::move(data_filter),
-                       /*partition_set=*/nullptr, parent, io, case_sensitive));
-  auto referenced_delete_files = deletes->ReferencedDeleteFiles();
-  auto delete_paths = DeleteFileLocations(referenced_delete_files);
-  if (delete_paths.has_value()) {
-    return ValidationFailed(
-        "Found new conflicting delete files that can apply to records matching {}: {}",
-        data_filter_text, delete_paths.value());
-  }
+  ICEBERG_ASSIGN_OR_RAISE(auto delete_indexes,
+                          AddedDeleteFilesIndexedPerSnapshot(
+                              metadata, starting_snapshot_id, std::move(data_filter),
+                              /*partition_set=*/nullptr, parent, io, case_sensitive));
+  auto delete_files = ReferencedDeleteFiles(delete_indexes);
+  ICEBERG_CHECK(
+      delete_files.empty(),
+      "Found new conflicting delete files that can apply to records matching {}: {}",
+      data_filter_text, DeleteFileLocations(delete_files));
   return {};
 }
 
@@ -1281,18 +1314,16 @@ Status MergingSnapshotUpdate::ValidateNoNewDeleteFiles(
     const PartitionSet& partition_set, const std::shared_ptr<Snapshot>& parent,
     std::shared_ptr<FileIO> io) {
   ICEBERG_ASSIGN_OR_RAISE(
-      auto deletes,
-      AddedDeleteFiles(metadata, starting_snapshot_id,
-                       /*data_filter=*/nullptr,
-                       std::make_shared<PartitionSet>(partition_set), parent, io));
-  auto referenced_delete_files = deletes->ReferencedDeleteFiles();
-  auto delete_paths = DeleteFileLocations(referenced_delete_files);
-  if (delete_paths.has_value()) {
-    return ValidationFailed(
-        "Found new conflicting delete files that can apply to records matching "
-        "validated partitions: {}",
-        delete_paths.value());
-  }
+      auto delete_indexes,
+      AddedDeleteFilesIndexedPerSnapshot(metadata, starting_snapshot_id,
+                                         /*data_filter=*/nullptr,
+                                         std::make_shared<PartitionSet>(partition_set),
+                                         parent, io, /*case_sensitive=*/true));
+  auto delete_files = ReferencedDeleteFiles(delete_indexes);
+  ICEBERG_CHECK(delete_files.empty(),
+                "Found new conflicting delete files that can apply to records matching "
+                "validated partitions: {}",
+                DeleteFileLocations(delete_files));
   return {};
 }
 
@@ -1304,13 +1335,11 @@ Status MergingSnapshotUpdate::ValidateDeletedDataFiles(
       auto conflict_entries,
       MatchingDeletedDataFiles(metadata, starting_snapshot_id, data_filter,
                                /*partition_set=*/nullptr, parent, io, case_sensitive));
-  auto conflict_paths = DataFileLocations(conflict_entries);
-  if (conflict_paths.has_value()) {
-    return ValidationFailed(
-        "Found conflicting deleted files that can contain records matching {}: {}",
-        data_filter != nullptr ? data_filter->ToString() : "any expression",
-        conflict_paths.value());
-  }
+  ICEBERG_CHECK(
+      conflict_entries.empty(),
+      "Found conflicting deleted files that can contain records matching {}: {}",
+      data_filter != nullptr ? data_filter->ToString() : "any expression",
+      DataFileLocations(conflict_entries));
   return {};
 }
 
@@ -1323,41 +1352,12 @@ Status MergingSnapshotUpdate::ValidateDeletedDataFiles(
       MatchingDeletedDataFiles(metadata, starting_snapshot_id,
                                /*data_filter=*/nullptr, &partition_set, parent, io,
                                /*case_sensitive=*/true));
-  auto conflict_paths = DataFileLocations(conflict_entries);
-  if (conflict_paths.has_value()) {
-    return ValidationFailed(
-        "Found conflicting deleted files that can apply to records matching "
-        "validated partitions: {}",
-        conflict_paths.value());
-  }
+  ICEBERG_CHECK(
+      conflict_entries.empty(),
+      "Found conflicting deleted files that can apply to records matching validated "
+      "partitions: {}",
+      DataFileLocations(conflict_entries));
   return {};
-}
-
-Result<std::unique_ptr<DeleteFileIndex>> MergingSnapshotUpdate::AddedDeleteFiles(
-    const TableMetadata& metadata, std::optional<int64_t> starting_snapshot_id,
-    std::shared_ptr<Expression> data_filter, std::shared_ptr<PartitionSet> partition_set,
-    const std::shared_ptr<Snapshot>& parent, std::shared_ptr<FileIO> io,
-    bool case_sensitive) {
-  if (parent == nullptr || metadata.format_version < 2) {
-    ICEBERG_ASSIGN_OR_RAISE(auto schema, metadata.Schema());
-    ICEBERG_ASSIGN_OR_RAISE(auto specs_by_id, PartitionSpecsByIdMap(metadata));
-    ICEBERG_ASSIGN_OR_RAISE(
-        auto builder,
-        DeleteFileIndex::BuilderFor(io, std::move(schema), std::move(specs_by_id),
-                                    /*delete_manifests=*/{}));
-    return builder.Build();
-  }
-
-  ICEBERG_ASSIGN_OR_RAISE(
-      auto history, ValidationHistory(metadata, parent->snapshot_id, starting_snapshot_id,
-                                      kValidateAddedDeleteFilesOperations,
-                                      ManifestContent::kDeletes, io));
-
-  ICEBERG_ASSIGN_OR_RAISE(auto starting_sequence_number,
-                          StartingSequenceNumber(metadata, starting_snapshot_id));
-  return BuildDeleteFileIndex(metadata, io, std::move(history.manifests),
-                              starting_sequence_number, std::move(data_filter),
-                              std::move(partition_set), case_sensitive);
 }
 
 Status MergingSnapshotUpdate::ValidateAddedDVs(
