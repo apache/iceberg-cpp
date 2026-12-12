@@ -543,12 +543,22 @@ TEST(TableMetadataBuilderTest, UpgradeFormatVersion) {
   builder = TableMetadataBuilder::BuildFrom(original.get());
   builder->UpgradeFormatVersion(2);
 
+  const auto uuid = builder->current().table_uuid;
+  EXPECT_THAT(Uuid::FromString(uuid), IsOk());
+  ASSERT_EQ(builder->changes().size(), 2);
+  EXPECT_EQ(*builder->changes()[0], table::AssignUUID(uuid));
+  EXPECT_EQ(*builder->changes()[1], table::UpgradeFormatVersion(2));
+
   ICEBERG_UNWRAP_OR_FAIL(auto metadata, builder->Build());
   EXPECT_EQ(metadata->format_version, 2);
-  ASSERT_FALSE(metadata->table_uuid.empty());
-  ASSERT_EQ(builder->changes().back()->kind(), TableUpdate::Kind::kAssignUUID);
-  EXPECT_EQ(static_cast<const table::AssignUUID&>(*builder->changes().back()).uuid(),
-            metadata->table_uuid);
+  EXPECT_EQ(metadata->table_uuid, uuid);
+
+  original->table_uuid = uuid;
+  builder = TableMetadataBuilder::BuildFrom(original.get());
+  builder->UpgradeFormatVersion(2);
+  EXPECT_EQ(builder->current().table_uuid, uuid);
+  ASSERT_EQ(builder->changes().size(), 1);
+  EXPECT_EQ(*builder->changes()[0], table::UpgradeFormatVersion(2));
 
   // Unsupported format version should fail
   builder = TableMetadataBuilder::BuildFromEmpty(3);

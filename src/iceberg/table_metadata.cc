@@ -649,7 +649,6 @@ class TableMetadataBuilder::Impl {
     metadata_.last_updated_ms = kInvalidLastUpdatedMs;
   }
 
-  bool UUIDSet() const { return !metadata_.table_uuid.empty(); }
   const std::vector<std::unique_ptr<TableUpdate>>& changes() const { return changes_; }
   const TableMetadata* base() const { return base_; }
   const TableMetadata& metadata() const { return metadata_; }
@@ -670,6 +669,7 @@ class TableMetadataBuilder::Impl {
     previous_metadata_location_ = std::string(previous_metadata_location);
   }
 
+  Status AssignUUIDIfMissing();
   Status AssignUUID(std::string_view uuid);
   Status UpgradeFormatVersion(int8_t new_format_version);
   Status SetDefaultSortOrder(int32_t order_id);
@@ -771,6 +771,13 @@ class TableMetadataBuilder::Impl {
   std::unordered_set<std::string> keys_by_id_;
 };
 
+Status TableMetadataBuilder::Impl::AssignUUIDIfMissing() {
+  if (metadata_.table_uuid.empty()) {
+    return AssignUUID(Uuid::GenerateV4().ToString());
+  }
+  return {};
+}
+
 Status TableMetadataBuilder::Impl::AssignUUID(std::string_view uuid) {
   if (uuid.empty()) {
     return InvalidArgument("Cannot assign empty UUID");
@@ -807,6 +814,10 @@ Status TableMetadataBuilder::Impl::UpgradeFormatVersion(int8_t new_format_versio
   // No-op if the version is the same
   if (new_format_version == metadata_.format_version) {
     return {};
+  }
+
+  if (metadata_.format_version == 1) {
+    ICEBERG_RETURN_UNEXPECTED(AssignUUIDIfMissing());
   }
 
   // Update the format version
@@ -1466,9 +1477,8 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataBuilder::Impl::Build() {
                           UpdateSnapshotLog(metadata_.current_snapshot_id));
 
   // 5. Create and return the TableMetadata
-  if (metadata_.format_version > 1 && !UUIDSet() &&
-      (base_ == nullptr || base_->format_version == 1)) {
-    ICEBERG_RETURN_UNEXPECTED(AssignUUID(Uuid::GenerateV4().ToString()));
+  if (base_ == nullptr && metadata_.format_version > 1) {
+    ICEBERG_RETURN_UNEXPECTED(AssignUUIDIfMissing());
   }
   ICEBERG_RETURN_UNEXPECTED(metadata_.Validate());
   return std::make_unique<TableMetadata>(std::move(metadata_));
@@ -1649,10 +1659,7 @@ TableMetadataBuilder& TableMetadataBuilder::SetPreviousMetadataLocation(
 }
 
 TableMetadataBuilder& TableMetadataBuilder::AssignUUID() {
-  if (!impl_->UUIDSet()) {
-    // Generate a random UUID
-    return AssignUUID(Uuid::GenerateV4().ToString());
-  }
+  ICEBERG_BUILDER_RETURN_IF_ERROR(impl_->AssignUUIDIfMissing());
   return *this;
 }
 
