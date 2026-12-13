@@ -703,19 +703,23 @@ TEST_F(ParquetReaderTest, ReadMissingFieldsWithDefaults) {
 }
 
 TEST_F(ParquetReaderTest, ReadOnlyDefaultColumn) {
-  // The projected schema selects a single column that is absent from the file, so no
-  // physical column is read. The default must still be filled once per row, using the
-  // file's row count as the anchor.
+  // The file predates score. Selecting score alone must return its initial default
+  // for every row in the file.
   CreateSimpleParquetFile();
 
-  auto schema = std::make_shared<Schema>(std::vector<SchemaField>{
-      SchemaField(3, "score", int64(), /*optional=*/false, /*doc=*/{},
-                  std::make_shared<const Literal>(Literal::Long(100))),
+  Schema schema({
+      SchemaField::MakeRequired(1, "id", int32()),
+      SchemaField::MakeOptional(2, "name", string()),
+      SchemaField(3, "score", int64(), /*optional=*/true, /*doc=*/{},
+                  std::make_shared<const Literal>(Literal::Long(100)),
+                  std::make_shared<const Literal>(Literal::Long(200))),
   });
+  ICEBERG_UNWRAP_OR_FAIL(auto projection,
+                         schema.Select(std::vector<std::string>{"score"}));
 
   auto reader_result = ReaderFactoryRegistry::Open(
       FileFormatType::kParquet,
-      {.path = temp_parquet_file_, .io = file_io_, .projection = schema});
+      {.path = temp_parquet_file_, .io = file_io_, .projection = std::move(projection)});
   ASSERT_THAT(reader_result, IsOk())
       << "Failed to create reader: " << reader_result.error().message;
   auto reader = std::move(reader_result.value());

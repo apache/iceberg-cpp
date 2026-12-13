@@ -289,6 +289,35 @@ TEST(SchemaTest, ReassignIdsPreservesDefaultValues) {
   EXPECT_EQ(*field.write_default(), iceberg::Literal::Int(7));
 }
 
+TEST(SchemaTest, ProjectionPreservesDefaultValues) {
+  using iceberg::Literal;
+  using iceberg::Schema;
+  using iceberg::SchemaField;
+
+  const auto id = SchemaField::MakeRequired(1, "id", iceberg::int32());
+  const SchemaField score(2, "score", iceberg::int32(), /*optional=*/true, /*doc=*/{},
+                          std::make_shared<const Literal>(Literal::Int(42)),
+                          std::make_shared<const Literal>(Literal::Int(7)));
+  const Schema schema({id, score});
+
+  ICEBERG_UNWRAP_OR_FAIL(auto selected, schema.Select(std::vector<std::string>{"score"}));
+  ICEBERG_UNWRAP_OR_FAIL(auto projected, schema.Project({2}));
+
+  const Schema nested({SchemaField::MakeOptional(3, "stats", MakeStructType(id, score))});
+  ICEBERG_UNWRAP_OR_FAIL(auto selected_nested,
+                         nested.Select(std::vector<std::string>{"stats.score"}));
+
+  for (const Schema* projection :
+       {selected.get(), projected.get(), selected_nested.get()}) {
+    EXPECT_THAT(projection->FindFieldById(id.field_id()),
+                ::testing::Optional(std::nullopt));
+    ICEBERG_UNWRAP_OR_FAIL(auto field, projection->FindFieldById(score.field_id()));
+    ASSERT_TRUE(field.has_value());
+    EXPECT_THAT(field->get().initial_default(), ::testing::Pointee(Literal::Int(42)));
+    EXPECT_THAT(field->get().write_default(), ::testing::Pointee(Literal::Int(7)));
+  }
+}
+
 TEST(SchemaTest, RejectsInvalidUnknownFields) {
   iceberg::Schema required_unknown_schema(
       {iceberg::SchemaField(1, "mystery", iceberg::unknown(), false)});
