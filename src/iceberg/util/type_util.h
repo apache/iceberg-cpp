@@ -118,7 +118,6 @@ class PruneColumnVisitor {
 
   Result<std::shared_ptr<Type>> Visit(const std::shared_ptr<Type>& type) const;
   Result<std::shared_ptr<Type>> Visit(const SchemaField& field) const;
-  static SchemaField MakeField(const SchemaField& field, std::shared_ptr<Type> type);
   Result<std::shared_ptr<Type>> Visit(const std::shared_ptr<StructType>& type) const;
   Result<std::shared_ptr<Type>> Visit(const std::shared_ptr<ListType>& type) const;
   Result<std::shared_ptr<Type>> Visit(const std::shared_ptr<MapType>& type) const;

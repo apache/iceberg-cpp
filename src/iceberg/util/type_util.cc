@@ -236,12 +236,6 @@ Result<std::shared_ptr<Type>> PruneColumnVisitor::Visit(const SchemaField& field
   return Visit(field.type());
 }
 
-SchemaField PruneColumnVisitor::MakeField(const SchemaField& field,
-                                          std::shared_ptr<Type> type) {
-  return {field.field_id(), std::string(field.name()), std::move(type), field.optional(),
-          std::string(field.doc())};
-}
-
 Result<std::shared_ptr<Type>> PruneColumnVisitor::Visit(
     const std::shared_ptr<StructType>& type) const {
   bool same_types = true;
@@ -250,7 +244,7 @@ Result<std::shared_ptr<Type>> PruneColumnVisitor::Visit(
     ICEBERG_ASSIGN_OR_RAISE(auto child_type, Visit(field));
     if (child_type) {
       same_types = same_types && (child_type == field.type());
-      selected_fields.emplace_back(MakeField(field, std::move(child_type)));
+      selected_fields.emplace_back(field.WithType(std::move(child_type)));
     }
   }
 
@@ -271,7 +265,7 @@ Result<std::shared_ptr<Type>> PruneColumnVisitor::Visit(
   } else if (elem_type == elem_field.type()) {
     return type;
   }
-  return std::make_shared<ListType>(MakeField(elem_field, std::move(elem_type)));
+  return std::make_shared<ListType>(elem_field.WithType(std::move(elem_type)));
 }
 
 Result<std::shared_ptr<Type>> PruneColumnVisitor::Visit(
@@ -290,8 +284,8 @@ Result<std::shared_ptr<Type>> PruneColumnVisitor::Visit(
     return InvalidArgument("Cannot project Map without value field");
   }
   return std::make_shared<MapType>(
-      (key_type == nullptr ? key_field : MakeField(key_field, std::move(key_type))),
-      MakeField(value_field, std::move(value_type)));
+      key_type == nullptr ? key_field : key_field.WithType(std::move(key_type)),
+      value_field.WithType(std::move(value_type)));
 }
 
 GetProjectedIdsVisitor::GetProjectedIdsVisitor(bool include_struct_ids)
