@@ -20,7 +20,7 @@
 #include "iceberg/expression/manifest_evaluator.h"
 
 #include "iceberg/expression/binder.h"
-#include "iceberg/expression/expression_visitor.h"
+#include "iceberg/expression/metrics_visitor_internal.h"
 #include "iceberg/expression/projections.h"
 #include "iceberg/expression/rewrite_not.h"
 #include "iceberg/manifest/manifest_list.h"
@@ -36,7 +36,7 @@ constexpr bool kRowCannotMatch = false;
 constexpr int32_t kInPredicateLimit = 200;
 }  // namespace
 
-class ManifestEvalVisitor : public BoundVisitor<bool> {
+class ManifestEvalVisitor : public internal::MetricsVisitor</*Strict=*/false> {
  public:
   explicit ManifestEvalVisitor(const ManifestFile& manifest)
       : stats_(manifest.partitions) {}

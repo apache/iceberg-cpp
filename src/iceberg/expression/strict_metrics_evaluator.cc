@@ -25,7 +25,7 @@
 #include <string_view>
 
 #include "iceberg/expression/binder.h"
-#include "iceberg/expression/expression_visitor.h"
+#include "iceberg/expression/metrics_visitor_internal.h"
 #include "iceberg/expression/rewrite_not.h"
 #include "iceberg/expression/term.h"
 #include "iceberg/manifest/manifest_entry.h"
@@ -50,7 +50,7 @@ constexpr bool kRowsMightNotMatch = false;
     return kRowsMightNotMatch;                                                \
   }
 
-class StrictMetricsVisitor : public BoundVisitor<bool> {
+class StrictMetricsVisitor : public internal::MetricsVisitor</*Strict=*/true> {
  public:
   explicit StrictMetricsVisitor(const DataFile& data_file, const Schema& schema)
       : data_file_(data_file), schema_(schema) {}

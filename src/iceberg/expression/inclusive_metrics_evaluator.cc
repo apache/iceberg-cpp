@@ -24,7 +24,7 @@
 #include <utility>
 
 #include "iceberg/expression/binder.h"
-#include "iceberg/expression/expression_visitor.h"
+#include "iceberg/expression/metrics_visitor_internal.h"
 #include "iceberg/expression/rewrite_not.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/schema.h"
@@ -47,7 +47,7 @@ bool HourFitsInInt32(const Literal& timestamp) {
 }
 }  // namespace
 
-class InclusiveMetricsVisitor : public BoundVisitor<bool> {
+class InclusiveMetricsVisitor : public internal::MetricsVisitor</*Strict=*/false> {
  public:
   explicit InclusiveMetricsVisitor(const DataFile& data_file) : data_file_(data_file) {}
 

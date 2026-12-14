@@ -594,6 +594,23 @@ TEST_F(InclusiveMetricsEvaluatorMigratedTest, NoNullsTest) {
   RunTest(Expressions::IsNull("no_nulls"), kRowCannotMatch, file1_);
 }
 
+TEST_F(InclusiveMetricsEvaluatorMigratedTest, NaNsOutsideBounds) {
+  RunTest(Expressions::GreaterThan("all_nans", Literal::Double(5)), kRowsMightMatch,
+          file1_);
+  RunTest(Expressions::LessThan("all_nans", Literal::Double(5)), kRowCannotMatch, file1_);
+  RunTest(Expressions::In("all_nans", {Literal::Double(-kDoubleNan)}), kRowsMightMatch,
+          file1_);
+
+  file1_->lower_bounds[8] = file1_->upper_bounds[8] =
+      Literal::Float(1).Serialize().value();
+  auto gt = Expressions::GreaterThan("some_nans", Literal::Float(5));
+  RunTest(gt, kRowsMightMatch, file1_);
+  file1_->nan_value_counts.erase(8);
+  RunTest(gt, kRowsMightMatch, file1_);
+  file1_->nan_value_counts[8] = 0;
+  RunTest(gt, kRowCannotMatch, file1_);
+}
+
 TEST_F(InclusiveMetricsEvaluatorMigratedTest, IsNaNTest) {
   RunTest(Expressions::IsNaN("all_nans"), kRowsMightMatch, file1_);
   RunTest(Expressions::IsNaN("some_nans"), kRowsMightMatch, file1_);

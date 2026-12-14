@@ -175,6 +175,14 @@ TEST_F(ManifestEvaluatorTest, NoNulls) {
   ExpectEval(Expressions::IsNull("both_nan_and_null"), true);
 }
 
+TEST_F(ManifestEvaluatorTest, NaNsOutsideBounds) {
+  ExpectEval(Expressions::GreaterThan("all_nans", Literal::Double(5)), true);
+  ExpectEval(Expressions::LessThan("all_nans", Literal::Double(5)), false);
+  ExpectEval(Expressions::GreaterThanOrEqual("float", Literal::Float(21)), true);
+  ExpectEval(Expressions::GreaterThanOrEqual("no_nan_or_null", Literal::Double(21)),
+             false);
+}
+
 TEST_F(ManifestEvaluatorTest, IsNaN) {
   ExpectEval(Expressions::IsNaN("float"), true);
   ExpectEval(Expressions::IsNaN("all_nulls_double"), true);
