@@ -19,6 +19,7 @@
 
 #include "iceberg/update/update_schema.h"
 
+#include <array>
 #include <format>
 #include <limits>
 #include <memory>
@@ -1028,6 +1029,82 @@ TEST_F(UpdateSchemaTest, DeleteColumnWithAdditionsFails) {
   auto result = update->Apply();
   EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
   EXPECT_THAT(result, HasErrorMessage("Cannot delete a column that has additions"));
+}
+
+class UpdateSchemaNestedAddDeleteTest : public UpdateSchemaTest {
+ protected:
+  void SetUp() override {
+    ASSERT_NO_FATAL_FAILURE(UpdateSchemaTest::SetUp());
+    auto point = struct_({SchemaField::MakeOptional(10, "x", int32())});
+    auto middle = struct_({SchemaField::MakeOptional(11, "inner", point)});
+    ICEBERG_UNWRAP_OR_FAIL(auto setup, table_->NewUpdateSchema());
+    setup->AddColumn("points", list(SchemaField::MakeOptional(12, "element", point)))
+        .AddColumn("locations", map(SchemaField::MakeRequired(13, "key", string()),
+                                    SchemaField::MakeOptional(14, "value", point)))
+        .AddColumn("outer", struct_({SchemaField::MakeOptional(15, "middle", middle)}));
+    ASSERT_THAT(setup->Commit(), IsOk());
+    ICEBERG_UNWRAP_OR_FAIL(table_, catalog_->LoadTable(table_ident_));
+  }
+};
+
+TEST_F(UpdateSchemaNestedAddDeleteTest, RejectsConflictingChangesInEitherOrder) {
+  struct Paths {
+    std::string_view deleted;
+    std::string_view parent;
+  };
+  constexpr auto paths = std::to_array<Paths>({
+      {.deleted = "points", .parent = "points"},
+      {.deleted = "points", .parent = "points.element"},
+      {.deleted = "locations", .parent = "locations"},
+      {.deleted = "locations", .parent = "locations.value"},
+      {.deleted = "outer", .parent = "outer.middle.inner"},
+  });
+  for (const auto& [deleted, parent] : paths) {
+    SCOPED_TRACE(parent);
+    ICEBERG_UNWRAP_OR_FAIL(auto delete_first, table_->NewUpdateSchema());
+    delete_first->DeleteColumn(deleted).AddColumn(parent, "extra", int32());
+    EXPECT_THAT(
+        delete_first->Apply(),
+        ::testing::AllOf(IsError(ErrorKind::kValidationFailed),
+                         HasErrorMessage("Cannot add to a column that will be deleted")));
+
+    ICEBERG_UNWRAP_OR_FAIL(auto add_first, table_->NewUpdateSchema());
+    add_first->AddColumn(parent, "extra", int32()).DeleteColumn(deleted);
+    EXPECT_THAT(
+        add_first->Apply(),
+        ::testing::AllOf(IsError(ErrorKind::kValidationFailed),
+                         HasErrorMessage("Cannot delete a column that has additions")));
+  }
+}
+
+TEST_F(UpdateSchemaNestedAddDeleteTest, AllowsChangesInDisjointFields) {
+  ICEBERG_UNWRAP_OR_FAIL(auto update, table_->NewUpdateSchema());
+  update->AddColumn("points.element", "z", int32())
+      .DeleteColumn("outer")
+      .AddColumn("locations.value", "altitude", int32());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto result, update->Apply());
+  ICEBERG_UNWRAP_OR_FAIL(auto outer, result.schema->FindFieldByName("outer"));
+  ICEBERG_UNWRAP_OR_FAIL(auto z, result.schema->FindFieldByName("points.z"));
+  ICEBERG_UNWRAP_OR_FAIL(auto altitude,
+                         result.schema->FindFieldByName("locations.altitude"));
+  EXPECT_FALSE(outer.has_value());
+  EXPECT_TRUE(z.has_value());
+  EXPECT_TRUE(altitude.has_value());
+}
+
+TEST_F(UpdateSchemaNestedAddDeleteTest, FailedCommitPreservesSchema) {
+  ICEBERG_UNWRAP_OR_FAIL(auto original_schema, table_->schema());
+  const auto last_id = table_->metadata()->last_column_id;
+  ICEBERG_UNWRAP_OR_FAIL(auto update, table_->NewUpdateSchema());
+  update->AddColumn("points", "z", int32()).DeleteColumn("points");
+  EXPECT_THAT(update->Commit(), IsError(ErrorKind::kValidationFailed));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto reloaded, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto schema, reloaded->schema());
+  EXPECT_EQ(schema->schema_id(), original_schema->schema_id());
+  EXPECT_EQ(reloaded->metadata()->last_column_id, last_id);
+  EXPECT_TRUE(schema->SameSchema(*original_schema));
 }
 
 TEST_F(UpdateSchemaTest, DeleteMapKeyFails) {
