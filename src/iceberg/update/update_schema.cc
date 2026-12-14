@@ -553,14 +553,38 @@ UpdateSchema& UpdateSchema::DeleteColumn(std::string_view name) {
   const auto& field = field_opt->get();
   int32_t field_id = field.field_id();
 
-  ICEBERG_BUILDER_CHECK(!parent_to_added_ids_.contains(field_id),
-                        "Cannot delete a column that has additions: {}", name);
+  for (int32_t parent_id : std::views::keys(parent_to_added_ids_)) {
+    ICEBERG_BUILDER_CHECK(!IsSelfOrNestedIn(parent_id, field_id),
+                          "Cannot delete a column that has additions: {}", name);
+  }
   ICEBERG_BUILDER_CHECK(!updates_.contains(field_id),
                         "Cannot delete a column that has updates: {}", name);
 
   deletes_.insert(field_id);
 
   return *this;
+}
+
+bool UpdateSchema::IsDeleted(int32_t field_id) const {
+  while (!deletes_.contains(field_id)) {
+    auto parent = id_to_parent_.find(field_id);
+    if (parent == id_to_parent_.end()) {
+      return false;
+    }
+    field_id = parent->second;
+  }
+  return true;
+}
+
+bool UpdateSchema::IsSelfOrNestedIn(int32_t field_id, int32_t ancestor_id) const {
+  while (field_id != ancestor_id) {
+    auto parent = id_to_parent_.find(field_id);
+    if (parent == id_to_parent_.end()) {
+      return false;
+    }
+    field_id = parent->second;
+  }
+  return true;
 }
 
 UpdateSchema& UpdateSchema::MoveFirst(std::string_view name) {
@@ -713,7 +737,7 @@ UpdateSchema& UpdateSchema::AddColumnInternal(std::optional<std::string_view> pa
 
     parent_id = target_field->field_id();
 
-    ICEBERG_BUILDER_CHECK(!deletes_.contains(parent_id),
+    ICEBERG_BUILDER_CHECK(!IsDeleted(parent_id),
                           "Cannot add to a column that will be deleted: {}", *parent);
 
     short_name = std::format("{}.{}", *parent, name);
