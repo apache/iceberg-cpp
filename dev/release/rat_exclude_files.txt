@@ -18,6 +18,7 @@
 .github/copilot-instructions.md
 .gitignore
 .gitmodules
+CLAUDE.md
 LICENSE
 NOTICE
 build/**
