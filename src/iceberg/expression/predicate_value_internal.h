@@ -23,10 +23,14 @@
 #include <concepts>
 #include <limits>
 
-#include "iceberg/expression/literal.h"
+#include "iceberg/expression/predicate.h"
 #include "iceberg/type.h"
 
 namespace iceberg::internal {
+
+inline bool IsFloatingType(TypeId type) {
+  return type == TypeId::kFloat || type == TypeId::kDouble;
+}
 
 // Java and iceberg-rust's PrimitiveLiteral compare all NaNs equal and above
 // +infinity. Use one positive NaN as the comparison and hash key in predicates
@@ -47,6 +51,10 @@ inline const Literal& PredicateNaN(TypeId type) {
 
 inline const Literal& PredicateValue(const Literal& value) {
   return value.IsNaN() ? PredicateNaN(value.type()->type_id()) : value;
+}
+
+inline bool ContainsNaN(const BoundSetPredicate::LiteralSet& values, TypeId type) {
+  return IsFloatingType(type) && values.contains(PredicateNaN(type));
 }
 
 }  // namespace iceberg::internal

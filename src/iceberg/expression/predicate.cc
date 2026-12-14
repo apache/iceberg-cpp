@@ -269,10 +269,6 @@ Result<std::shared_ptr<Expression>> UnboundPredicateImpl<B>::Bind(
 
 namespace {
 
-bool IsFloatingType(TypeId type) {
-  return type == TypeId::kFloat || type == TypeId::kDouble;
-}
-
 bool StartsWith(const Literal& lhs, const Literal& rhs) {
   const auto& lhs_value = lhs.value();
   const auto& rhs_value = rhs.value();
@@ -346,7 +342,7 @@ Result<std::shared_ptr<Expression>> UnboundPredicateImpl<B>::BindUnaryOperation(
       return BindNotNull(schema, std::move(bound_term));
     case Expression::Operation::kIsNan:
     case Expression::Operation::kNotNan:
-      if (!IsFloatingType(bound_term->type()->type_id())) {
+      if (!internal::IsFloatingType(bound_term->type()->type_id())) {
         return InvalidExpression("{} cannot be used with a non-floating-point column",
                                  BASE::op());
       }
@@ -727,7 +723,7 @@ BoundSetPredicate::BoundSetPredicate(Expression::Operation op,
     : BoundPredicate(op, std::move(term)), value_set_(std::move(value_set)) {
   ICEBERG_DCHECK(term_ != nullptr, "BoundSetPredicate cannot have null term");
   const auto type = term_->type()->type_id();
-  if (IsFloatingType(type) &&
+  if (internal::IsFloatingType(type) &&
       std::erase_if(value_set_, [](const Literal& v) { return v.IsNaN(); }) > 0) {
     value_set_.insert(internal::PredicateNaN(type));
   }

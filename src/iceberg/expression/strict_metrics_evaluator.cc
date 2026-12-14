@@ -25,7 +25,8 @@
 #include <string_view>
 
 #include "iceberg/expression/binder.h"
-#include "iceberg/expression/metrics_visitor_internal.h"
+#include "iceberg/expression/expression_visitor.h"
+#include "iceberg/expression/predicate_value_internal.h"
 #include "iceberg/expression/rewrite_not.h"
 #include "iceberg/expression/term.h"
 #include "iceberg/manifest/manifest_entry.h"
@@ -50,7 +51,7 @@ constexpr bool kRowsMightNotMatch = false;
     return kRowsMightNotMatch;                                                \
   }
 
-class StrictMetricsVisitor : public internal::MetricsVisitor</*Strict=*/true> {
+class StrictMetricsVisitor : public BoundVisitor<bool> {
  public:
   explicit StrictMetricsVisitor(const DataFile& data_file, const Schema& schema)
       : data_file_(data_file), schema_(schema) {}
@@ -312,6 +313,9 @@ class StrictMetricsVisitor : public internal::MetricsVisitor</*Strict=*/true> {
       return kRowsMightNotMatch;
     }
 
+    if (lit.IsNaN()) {
+      return NotNaN(expr);
+    }
     if (ContainsNullsOnly(id) || ContainsNaNsOnly(id)) {
       return kRowsMustMatch;
     }
@@ -398,6 +402,12 @@ class StrictMetricsVisitor : public internal::MetricsVisitor</*Strict=*/true> {
       return kRowsMightNotMatch;
     }
 
+    if (internal::ContainsNaN(literal_set, expr->reference()->type()->type_id())) {
+      ICEBERG_ASSIGN_OR_RAISE(auto no_nans, NotNaN(expr));
+      if (!no_nans) {
+        return kRowsMightNotMatch;
+      }
+    }
     if (ContainsNullsOnly(id) || ContainsNaNsOnly(id)) {
       return kRowsMustMatch;
     }
@@ -573,7 +583,7 @@ class StrictMetricsVisitor : public internal::MetricsVisitor</*Strict=*/true> {
     ICEBERG_ASSIGN_OR_RAISE(auto field_opt, schema_.FindFieldById(id));
     if (field_opt.has_value()) {
       auto type_id = field_opt->get().type()->type_id();
-      if (type_id != TypeId::kFloat && type_id != TypeId::kDouble) {
+      if (!internal::IsFloatingType(type_id)) {
         return false;
       }
     }
