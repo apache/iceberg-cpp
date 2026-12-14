@@ -321,16 +321,6 @@ Result<std::shared_ptr<Expression>> BindNotNull(const Schema& schema,
   return BoundUnaryPredicate::Make(Expression::Operation::kNotNull, std::move(term));
 }
 
-template <typename Range>
-BoundSetPredicate::LiteralSet PredicateSet(const Range& values) {
-  BoundSetPredicate::LiteralSet result;
-  result.reserve(values.size());
-  for (const auto& value : values) {
-    result.insert(internal::PredicateValue(value));
-  }
-  return result;
-}
-
 }  // namespace
 
 template <typename B>
@@ -576,7 +566,7 @@ BoundLiteralPredicate::BoundLiteralPredicate(Expression::Operation op,
     : BoundPredicate(op, std::move(term)), literal_(std::move(literal)) {
   ICEBERG_DCHECK(term_ != nullptr, "BoundLiteralPredicate cannot have null term");
   if (literal_.IsNaN()) {
-    literal_ = internal::PredicateValue(literal_);
+    literal_ = internal::PredicateNaN(literal_.type()->type_id());
   }
 }
 
@@ -728,29 +718,30 @@ Result<std::unique_ptr<BoundSetPredicate>> BoundSetPredicate::Make(
 BoundSetPredicate::BoundSetPredicate(Expression::Operation op,
                                      std::shared_ptr<BoundTerm> term,
                                      std::span<const Literal> literals)
-    : BoundPredicate(op, std::move(term)), value_set_(PredicateSet(literals)) {
-  ICEBERG_DCHECK(term_ != nullptr, "BoundSetPredicate cannot have null term");
-}
+    : BoundSetPredicate(op, std::move(term),
+                        LiteralSet(literals.begin(), literals.end())) {}
 
 BoundSetPredicate::BoundSetPredicate(Expression::Operation op,
                                      std::shared_ptr<BoundTerm> term,
                                      LiteralSet value_set)
     : BoundPredicate(op, std::move(term)), value_set_(std::move(value_set)) {
   ICEBERG_DCHECK(term_ != nullptr, "BoundSetPredicate cannot have null term");
-  if (IsFloatingType(term_->type()->type_id()) &&
-      std::ranges::any_of(value_set_, &Literal::IsNaN)) {
-    value_set_ = PredicateSet(value_set_);
+  const auto type = term_->type()->type_id();
+  if (IsFloatingType(type) &&
+      std::erase_if(value_set_, [](const Literal& v) { return v.IsNaN(); }) > 0) {
+    value_set_.insert(internal::PredicateNaN(type));
   }
 }
 
 BoundSetPredicate::~BoundSetPredicate() = default;
 
-Result<bool> BoundSetPredicate::Test(const Literal& value) const {
+Result<bool> BoundSetPredicate::Test(const Literal& input) const {
+  const auto& value = internal::PredicateValue(input);
   switch (op()) {
     case Expression::Operation::kIn:
-      return value_set_.contains(internal::PredicateValue(value));
+      return value_set_.contains(value);
     case Expression::Operation::kNotIn:
-      return !value_set_.contains(internal::PredicateValue(value));
+      return !value_set_.contains(value);
     default:
       return InvalidExpression("Invalid operation for BoundSetPredicate: {}", op());
   }

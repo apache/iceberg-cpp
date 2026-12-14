@@ -24,11 +24,13 @@
 #include <limits>
 
 #include "iceberg/expression/literal.h"
+#include "iceberg/type.h"
 
 namespace iceberg::internal {
 
-// Java predicates compare all NaNs equal and above +infinity. One positive NaN
-// representation gives both that ordering and the same hash for set membership.
+// Java and iceberg-rust's PrimitiveLiteral compare all NaNs equal and above
+// +infinity. Use one positive NaN as the comparison and hash key in predicates
+// only. Literal ordering still distinguishes NaN signs and payloads.
 template <std::floating_point T>
 inline const T kPredicateNaN = std::copysign(std::numeric_limits<T>::quiet_NaN(), T{1});
 
@@ -37,13 +39,14 @@ T PredicateFloat(T value) {
   return std::isnan(value) ? kPredicateNaN<T> : value;
 }
 
-inline const Literal& PredicateValue(const Literal& value) {
-  if (!value.IsNaN()) {
-    return value;
-  }
+inline const Literal& PredicateNaN(TypeId type) {
   static const auto float_nan = Literal::Float(kPredicateNaN<float>);
   static const auto double_nan = Literal::Double(kPredicateNaN<double>);
-  return std::holds_alternative<float>(value.value()) ? float_nan : double_nan;
+  return type == TypeId::kFloat ? float_nan : double_nan;
+}
+
+inline const Literal& PredicateValue(const Literal& value) {
+  return value.IsNaN() ? PredicateNaN(value.type()->type_id()) : value;
 }
 
 }  // namespace iceberg::internal

@@ -1707,11 +1707,12 @@ TEST_F(ParquetDictionaryFilterTest, NaNComparisonsMatchRowPredicates) {
     CheckDictionaries(lt, {false, false, true});
     Check(Options(lt), {4, 5});
     CheckDictionaries(Expressions::Not(gt), {false, false, true});
+    CheckDictionaries(Expressions::Not(lt), {true, true, false});
     // A singleton IN binds to equality.
-    CheckDictionaries(Expressions::In("key", {literal(nan)}), {true, true, false});
+    CheckDictionaries(Expressions::In("key", {literal(-nan)}), {true, true, false});
     CheckDictionaries(Expressions::In("key", {literal(nan), literal(5)}),
                       {true, true, false});
-    CheckDictionaries(Expressions::NotIn("key", {literal(nan), literal(5)}),
+    CheckDictionaries(Expressions::NotIn("key", {literal(-nan), literal(5)}),
                       {false, false, true});
     CheckDictionaries(Expressions::IsNaN("key"), {true, true, false});
     CheckDictionaries(Expressions::NotNaN("key"), {false, false, true});

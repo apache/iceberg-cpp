@@ -22,7 +22,6 @@
 #include "iceberg/expression/expression.h"
 #include "iceberg/expression/expression_visitor.h"
 #include "iceberg/expression/predicate.h"
-#include "iceberg/expression/predicate_value_internal.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/row/struct_like.h"
 #include "iceberg/schema.h"
@@ -38,7 +37,7 @@ namespace {
 std::shared_ptr<Expression> always_true() { return True::Instance(); }
 std::shared_ptr<Expression> always_false() { return False::Instance(); }
 
-class ResidualVisitor : public BoundVisitor<std::shared_ptr<Expression>> {
+class ResidualVisitor : public ExpressionVisitor<std::shared_ptr<Expression>> {
  public:
   static Result<ResidualVisitor> Make(const PartitionSpec& spec, const Schema& schema,
                                       const StructLike& partition_data,
@@ -69,121 +68,6 @@ class ResidualVisitor : public BoundVisitor<std::shared_ptr<Expression>> {
     return Or::MakeFolded(left_result, right_result);
   }
 
-  Result<std::shared_ptr<Expression>> IsNull(
-      const std::shared_ptr<Bound>& expr) override {
-    return expr->Evaluate(partition_data_).transform([](const auto& value) {
-      return value.IsNull() ? always_true() : always_false();
-    });
-  }
-
-  Result<std::shared_ptr<Expression>> NotNull(
-      const std::shared_ptr<Bound>& expr) override {
-    return expr->Evaluate(partition_data_).transform([](const auto& value) {
-      return value.IsNull() ? always_false() : always_true();
-    });
-  }
-
-  Result<std::shared_ptr<Expression>> IsNaN(const std::shared_ptr<Bound>& expr) override {
-    return expr->Evaluate(partition_data_).transform([](const auto& value) {
-      return value.IsNaN() ? always_true() : always_false();
-    });
-  }
-
-  Result<std::shared_ptr<Expression>> NotNaN(
-      const std::shared_ptr<Bound>& expr) override {
-    return expr->Evaluate(partition_data_).transform([](const auto& value) {
-      return value.IsNaN() ? always_false() : always_true();
-    });
-  }
-
-  Result<std::shared_ptr<Expression>> Lt(const std::shared_ptr<Bound>& expr,
-                                         const Literal& lit) override {
-    return expr->Evaluate(partition_data_).transform([&lit](const auto& value) {
-      return internal::PredicateValue(value) < lit ? always_true() : always_false();
-    });
-  }
-
-  Result<std::shared_ptr<Expression>> LtEq(const std::shared_ptr<Bound>& expr,
-                                           const Literal& lit) override {
-    return expr->Evaluate(partition_data_).transform([&lit](const auto& value) {
-      return internal::PredicateValue(value) <= lit ? always_true() : always_false();
-    });
-  }
-
-  Result<std::shared_ptr<Expression>> Gt(const std::shared_ptr<Bound>& expr,
-                                         const Literal& lit) override {
-    return expr->Evaluate(partition_data_).transform([&lit](const auto& value) {
-      return internal::PredicateValue(value) > lit ? always_true() : always_false();
-    });
-  }
-
-  Result<std::shared_ptr<Expression>> GtEq(const std::shared_ptr<Bound>& expr,
-                                           const Literal& lit) override {
-    return expr->Evaluate(partition_data_).transform([&lit](const auto& value) {
-      return internal::PredicateValue(value) >= lit ? always_true() : always_false();
-    });
-  }
-
-  Result<std::shared_ptr<Expression>> Eq(const std::shared_ptr<Bound>& expr,
-                                         const Literal& lit) override {
-    return expr->Evaluate(partition_data_).transform([&lit](const auto& value) {
-      return internal::PredicateValue(value) == lit ? always_true() : always_false();
-    });
-  }
-
-  Result<std::shared_ptr<Expression>> NotEq(const std::shared_ptr<Bound>& expr,
-                                            const Literal& lit) override {
-    return expr->Evaluate(partition_data_).transform([&lit](const auto& value) {
-      return internal::PredicateValue(value) != lit ? always_true() : always_false();
-    });
-  }
-
-  Result<std::shared_ptr<Expression>> StartsWith(const std::shared_ptr<Bound>& expr,
-                                                 const Literal& lit) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(partition_data_));
-
-    if (!std::holds_alternative<std::string>(value.value()) ||
-        !std::holds_alternative<std::string>(lit.value())) {
-      return InvalidExpression("Both value and literal should be strings");
-    }
-
-    const auto& str_value = std::get<std::string>(value.value());
-    const auto& str_prefix = std::get<std::string>(lit.value());
-    return str_value.starts_with(str_prefix) ? always_true() : always_false();
-  }
-
-  Result<std::shared_ptr<Expression>> NotStartsWith(const std::shared_ptr<Bound>& expr,
-                                                    const Literal& lit) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(partition_data_));
-
-    if (!std::holds_alternative<std::string>(value.value()) ||
-        !std::holds_alternative<std::string>(lit.value())) {
-      return InvalidExpression("Both value and literal should be strings");
-    }
-
-    const auto& str_value = std::get<std::string>(value.value());
-    const auto& str_prefix = std::get<std::string>(lit.value());
-    return str_value.starts_with(str_prefix) ? always_false() : always_true();
-  }
-
-  Result<std::shared_ptr<Expression>> In(
-      const std::shared_ptr<Bound>& expr,
-      const BoundSetPredicate::LiteralSet& literal_set) override {
-    return expr->Evaluate(partition_data_).transform([&literal_set](const auto& value) {
-      return literal_set.contains(internal::PredicateValue(value)) ? always_true()
-                                                                   : always_false();
-    });
-  }
-
-  Result<std::shared_ptr<Expression>> NotIn(
-      const std::shared_ptr<Bound>& expr,
-      const BoundSetPredicate::LiteralSet& literal_set) override {
-    return expr->Evaluate(partition_data_).transform([&literal_set](const auto& value) {
-      return literal_set.contains(internal::PredicateValue(value)) ? always_false()
-                                                                   : always_true();
-    });
-  }
-
   Result<std::shared_ptr<Expression>> Predicate(
       const std::shared_ptr<BoundPredicate>& pred) override;
 
@@ -204,6 +88,18 @@ class ResidualVisitor : public BoundVisitor<std::shared_ptr<Expression>> {
   }
 
  private:
+  Result<std::shared_ptr<Expression>> EvaluateProjection(
+      const std::shared_ptr<BoundPredicate>& pred) const {
+    ICEBERG_ASSIGN_OR_RAISE(auto value, pred->term()->Evaluate(partition_data_));
+    if ((pred->op() == Expression::Operation::kStartsWith ||
+         pred->op() == Expression::Operation::kNotStartsWith) &&
+        !std::holds_alternative<std::string>(value.value())) {
+      return InvalidExpression("Both value and literal should be strings");
+    }
+    ICEBERG_ASSIGN_OR_RAISE(auto matches, pred->Test(value));
+    return matches ? always_true() : always_false();
+  }
+
   ResidualVisitor(const PartitionSpec& spec, const Schema& schema,
                   std::unique_ptr<StructType> partition_type,
                   const StructLike& partition_data, bool case_sensitive)
@@ -251,8 +147,8 @@ Result<std::shared_ptr<Expression>> ResidualVisitor::Predicate(
                               strict_projection->Bind(*schema, case_sensitive_));
       if (bound_strict->is_bound_predicate()) {
         ICEBERG_ASSIGN_OR_RAISE(
-            strict_result, BoundVisitor::Predicate(
-                               std::dynamic_pointer_cast<BoundPredicate>(bound_strict)));
+            strict_result,
+            EvaluateProjection(std::dynamic_pointer_cast<BoundPredicate>(bound_strict)));
       } else {
         // If the result is not a predicate, then it must be a constant like alwaysTrue
         // or alwaysFalse
@@ -277,7 +173,7 @@ Result<std::shared_ptr<Expression>> ResidualVisitor::Predicate(
       if (bound_inclusive->is_bound_predicate()) {
         ICEBERG_ASSIGN_OR_RAISE(
             inclusive_result,
-            BoundVisitor::Predicate(
+            EvaluateProjection(
                 std::dynamic_pointer_cast<BoundPredicate>(bound_inclusive)));
       } else {
         // If the result is not a predicate, then it must be a constant like alwaysTrue
