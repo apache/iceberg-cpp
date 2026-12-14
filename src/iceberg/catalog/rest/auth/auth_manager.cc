@@ -45,15 +45,16 @@ namespace {
 
 constexpr std::string_view kAuthorizationHeader = "Authorization";
 
-const std::array<std::string_view, 5> kTokenPreferenceOrder = {
-    AuthProperties::kIdTokenType,    AuthProperties::kAccessTokenType,
-    AuthProperties::kJwtTokenType,   AuthProperties::kSaml2TokenType,
-    AuthProperties::kSaml1TokenType,
-};
+// Build the views on demand so they see the initialized AuthProperties strings.
+std::array<std::string_view, 5> TokenPreferenceOrder() {
+  return {AuthProperties::kIdTokenType, AuthProperties::kAccessTokenType,
+          AuthProperties::kJwtTokenType, AuthProperties::kSaml2TokenType,
+          AuthProperties::kSaml1TokenType};
+}
 
 std::optional<std::pair<std::string, std::string>> FindPreferredTypedToken(
     const std::unordered_map<std::string, std::string>& credentials) {
-  for (std::string_view token_type : kTokenPreferenceOrder) {
+  for (std::string_view token_type : TokenPreferenceOrder()) {
     auto token_it = credentials.find(std::string(token_type));
     if (token_it != credentials.end()) {
       return std::pair{token_it->first, token_it->second};
@@ -75,7 +76,7 @@ struct ChildCredential {
 /// \brief Select the credential for a child session.
 ///
 /// The order matches Java: a bearer token, then a client credential (only when
-/// `allow_credential` is true), then a typed token in kTokenPreferenceOrder.
+/// `allow_credential` is true), then a typed token in TokenPreferenceOrder().
 std::optional<ChildCredential> SelectChildCredential(
     const std::unordered_map<std::string, std::string>& credentials,
     bool allow_credential) {
@@ -190,7 +191,7 @@ std::unordered_map<std::string, std::string> FilterTableSessionProperties(
       token_it != properties.end()) {
     filtered.emplace(token_it->first, token_it->second);
   }
-  for (std::string_view token_type : kTokenPreferenceOrder) {
+  for (std::string_view token_type : TokenPreferenceOrder()) {
     auto token_it = properties.find(std::string(token_type));
     if (token_it != properties.end()) {
       filtered.emplace(token_it->first, token_it->second);
