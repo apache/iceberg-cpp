@@ -1053,11 +1053,11 @@ TEST_F(UpdateSchemaNestedAddDeleteTest, RejectsConflictingChangesInEitherOrder) 
     std::string_view parent;
   };
   constexpr auto paths = std::to_array<Paths>({
-      {"points", "points"},
-      {"points", "points.element"},
-      {"locations", "locations"},
-      {"locations", "locations.value"},
-      {"outer", "outer.middle.inner"},
+      {.deleted = "points", .parent = "points"},
+      {.deleted = "points", .parent = "points.element"},
+      {.deleted = "locations", .parent = "locations"},
+      {.deleted = "locations", .parent = "locations.value"},
+      {.deleted = "outer", .parent = "outer.middle.inner"},
   });
   for (const auto& [deleted, parent] : paths) {
     SCOPED_TRACE(parent);
