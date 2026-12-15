@@ -1507,10 +1507,6 @@ TEST(TableMetadataBuilderTest, DoesNotCompareRetainedRowIdToNextRowId) {
   EXPECT_THAT(TableMetadataBuilder::BuildFrom(base.get())->Build(), IsOk());
 }
 
-// Per the Iceberg table metadata spec (`current-snapshot-id` and `refs`) and Java
-// `TableMetadata::validateCurrentSnapshot` / `validateRefs`, `current-snapshot-id` must
-// exist in `snapshots` when set, `refs.main` must be a branch matching it (or absent),
-// and `refs.main` must not exist when no current snapshot is set.
 TEST(TableMetadataTest, ValidateCurrentSnapshotAndMainBranch) {
   auto metadata = CreateBaseMetadata();
   // Empty table without a current snapshot is valid.
