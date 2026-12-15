@@ -19,14 +19,17 @@
 
 #include "iceberg/manifest/manifest_filter_manager.h"
 
+#include <algorithm>
 #include <string>
 #include <tuple>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "iceberg/expression/expression.h"
 #include "iceberg/expression/expressions.h"
 #include "iceberg/expression/inclusive_metrics_evaluator.h"
+#include "iceberg/expression/literal.h"
 #include "iceberg/expression/manifest_evaluator.h"
 #include "iceberg/expression/residual_evaluator.h"
 #include "iceberg/expression/strict_metrics_evaluator.h"
@@ -38,6 +41,7 @@
 #include "iceberg/result.h"
 #include "iceberg/snapshot.h"
 #include "iceberg/table_metadata.h"
+#include "iceberg/type.h"
 #include "iceberg/util/macros.h"
 
 namespace iceberg {
@@ -48,6 +52,26 @@ using PartitionSpecsById = ManifestFilterManager::PartitionSpecsById;
 
 bool HasRowFilterExpression(const std::shared_ptr<Expression>& expr) {
   return expr != nullptr && expr->op() != Expression::Operation::kFalse;
+}
+
+// Partition cache keys need reflexive equality for null/sentinel literals,
+// whereas Literal::operator== treats null comparisons as unordered (false).
+bool LiteralKeyEqual(const Literal& lhs, const Literal& rhs) {
+  if (lhs.value().index() != rhs.value().index()) {
+    return false;
+  }
+  if (lhs.type() != rhs.type() &&
+      (!lhs.type() || !rhs.type() || *lhs.type() != *rhs.type())) {
+    return false;
+  }
+  if (lhs.IsNull() || lhs.IsBelowMin() || lhs.IsAboveMax()) {
+    return true;
+  }
+  return lhs == rhs;
+}
+
+bool PartitionValuesKeyEqual(const PartitionValues& lhs, const PartitionValues& rhs) {
+  return std::ranges::equal(lhs.values(), rhs.values(), LiteralKeyEqual);
 }
 
 Result<std::shared_ptr<PartitionSpec>> PartitionSpecById(
@@ -107,6 +131,40 @@ bool AddDeletedFileToManifest(ManifestContent manifest_content,
 
 }  // namespace
 
+ManifestFilterManager::MetricsEvaluators::MetricsEvaluators(
+    std::shared_ptr<Expression> residual_expr,
+    std::unique_ptr<StrictMetricsEvaluator> strict)
+    : residual_expr(std::move(residual_expr)), strict(std::move(strict)) {}
+
+ManifestFilterManager::MetricsEvaluators::~MetricsEvaluators() = default;
+
+ManifestFilterManager::MetricsEvaluators::MetricsEvaluators(
+    MetricsEvaluators&&) noexcept = default;
+
+ManifestFilterManager::MetricsEvaluators&
+ManifestFilterManager::MetricsEvaluators::operator=(MetricsEvaluators&&) noexcept =
+    default;
+
+bool ManifestFilterManager::MetricsCacheKeyEqual::operator()(
+    const PartitionKey& lhs, const PartitionKey& rhs) const {
+  return lhs.first == rhs.first && PartitionValuesKeyEqual(lhs.second, rhs.second);
+}
+
+bool ManifestFilterManager::MetricsCacheKeyEqual::operator()(
+    const PartitionKey& lhs, const PartitionKeyRef& rhs) const {
+  return lhs.first == rhs.spec_id && PartitionValuesKeyEqual(lhs.second, rhs.values);
+}
+
+bool ManifestFilterManager::MetricsCacheKeyEqual::operator()(
+    const PartitionKeyRef& lhs, const PartitionKey& rhs) const {
+  return lhs.spec_id == rhs.first && PartitionValuesKeyEqual(lhs.values, rhs.second);
+}
+
+bool ManifestFilterManager::MetricsCacheKeyEqual::operator()(
+    const PartitionKeyRef& lhs, const PartitionKeyRef& rhs) const {
+  return lhs.spec_id == rhs.spec_id && PartitionValuesKeyEqual(lhs.values, rhs.values);
+}
+
 Result<std::unique_ptr<ManifestFilterManager>> ManifestFilterManager::Make(
     ManifestContent content, std::shared_ptr<FileIO> file_io,
     std::function<Status(const std::string&)> delete_file) {
@@ -136,15 +194,13 @@ Status ManifestFilterManager::DeleteByRowFilter(std::shared_ptr<Expression> expr
   ICEBERG_PRECHECK(expr != nullptr, "Cannot delete files using filter: null");
   ICEBERG_RETURN_UNEXPECTED(InvalidateFilteredCache());
   ICEBERG_ASSIGN_OR_RAISE(delete_expr_, Or::MakeFolded(delete_expr_, std::move(expr)));
-  manifest_evaluator_cache_.clear();
-  residual_evaluator_cache_.clear();
+  ClearEvaluatorCaches();
   return {};
 }
 
 void ManifestFilterManager::CaseSensitive(bool case_sensitive) {
   case_sensitive_ = case_sensitive;
-  manifest_evaluator_cache_.clear();
-  residual_evaluator_cache_.clear();
+  ClearEvaluatorCaches();
 }
 
 Status ManifestFilterManager::DeleteFile(std::string_view path) {
@@ -312,6 +368,27 @@ Result<ResidualEvaluator*> ManifestFilterManager::GetResidualEvaluator(
   return evaluator.get();
 }
 
+Result<ManifestFilterManager::MetricsEvaluators*>
+ManifestFilterManager::GetMetricsEvaluators(const std::shared_ptr<Schema>& schema,
+                                            const PartitionSpecsById& specs_by_id,
+                                            int32_t spec_id,
+                                            const PartitionValues& partition) {
+  if (auto iter = metrics_evaluator_cache_.find(PartitionKeyRef{spec_id, partition});
+      iter != metrics_evaluator_cache_.end()) {
+    return &iter->second;
+  }
+
+  ICEBERG_ASSIGN_OR_RAISE(auto* residual_eval,
+                          GetResidualEvaluator(schema, specs_by_id, spec_id));
+  ICEBERG_ASSIGN_OR_RAISE(auto residual_expr, residual_eval->ResidualFor(partition));
+  ICEBERG_ASSIGN_OR_RAISE(auto strict_eval, StrictMetricsEvaluator::Make(
+                                                residual_expr, schema, case_sensitive_));
+  auto [iter, _] = metrics_evaluator_cache_.emplace(
+      PartitionKey{spec_id, partition},
+      MetricsEvaluators(std::move(residual_expr), std::move(strict_eval)));
+  return &iter->second;
+}
+
 Result<bool> ManifestFilterManager::ShouldDelete(const ManifestEntry& entry,
                                                  const std::shared_ptr<Schema>& schema,
                                                  const PartitionSpecsById& specs_by_id,
@@ -359,22 +436,21 @@ Result<bool> ManifestFilterManager::ShouldDelete(const ManifestEntry& entry,
   }
 
   if (HasRowFilterExpression(delete_expr_)) {
-    ICEBERG_ASSIGN_OR_RAISE(auto* residual_eval,
-                            GetResidualEvaluator(schema, specs_by_id, spec_id));
-    ICEBERG_ASSIGN_OR_RAISE(auto residual_expr,
-                            residual_eval->ResidualFor(file.partition));
-    // TODO(Guotao): Cache strict/inclusive metrics evaluators per partition residual.
     ICEBERG_ASSIGN_OR_RAISE(
-        auto strict_eval,
-        StrictMetricsEvaluator::Make(residual_expr, schema, case_sensitive_));
-    ICEBERG_ASSIGN_OR_RAISE(auto strict_match, strict_eval->Evaluate(file));
+        auto* evaluators,
+        GetMetricsEvaluators(schema, specs_by_id, spec_id, file.partition));
+    ICEBERG_ASSIGN_OR_RAISE(auto strict_match, evaluators->strict->Evaluate(file));
     if (strict_match) {
       return marked_for_delete();
     }
 
-    ICEBERG_ASSIGN_OR_RAISE(auto incl_eval, InclusiveMetricsEvaluator::Make(
-                                                residual_expr, *schema, case_sensitive_));
-    ICEBERG_ASSIGN_OR_RAISE(auto incl_match, incl_eval->Evaluate(file));
+    if (!evaluators->inclusive) {
+      ICEBERG_ASSIGN_OR_RAISE(evaluators->inclusive,
+                              InclusiveMetricsEvaluator::Make(evaluators->residual_expr,
+                                                              *schema, case_sensitive_));
+      evaluators->residual_expr.reset();
+    }
+    ICEBERG_ASSIGN_OR_RAISE(auto incl_match, evaluators->inclusive->Evaluate(file));
     if (incl_match) {
       if (manifest_content_ == ManifestContent::kDeletes) {
         return false;
@@ -501,6 +577,12 @@ Status ManifestFilterManager::InvalidateFilteredCache() {
   return {};
 }
 
+void ManifestFilterManager::ClearEvaluatorCaches() {
+  manifest_evaluator_cache_.clear();
+  residual_evaluator_cache_.clear();
+  metrics_evaluator_cache_.clear();
+}
+
 void ManifestFilterManager::ResetDeletedFiles() {
   data_files_.clear();
   for (const auto& file : data_files_to_delete_) {
@@ -572,6 +654,7 @@ Result<std::vector<ManifestFile>> ManifestFilterManager::FilterManifests(
   deleted_data_file_set_.clear();
   deleted_delete_file_set_.clear();
   duplicate_deletes_count_ = 0;
+  ClearEvaluatorCaches();
   if (!base_snapshot) {
     ICEBERG_RETURN_UNEXPECTED(ValidateRequiredDeletes());
     return std::vector<ManifestFile>{};
@@ -616,14 +699,13 @@ Result<std::vector<ManifestFile>> ManifestFilterManager::FilterManifests(
   deleted_data_file_set_.clear();
   deleted_delete_file_set_.clear();
   duplicate_deletes_count_ = 0;
+  ClearEvaluatorCaches();
   if (manifests.empty()) {
     ICEBERG_RETURN_UNEXPECTED(ValidateRequiredDeletes());
     return std::vector<ManifestFile>{};
   }
 
   bool trust_manifest_references = CanTrustManifestReferences(manifests);
-  manifest_evaluator_cache_.clear();
-  residual_evaluator_cache_.clear();
 
   // TODO(Guotao): Parallelize manifest filtering with per-manifest results, then
   // merge found paths and deleted files after the loop.

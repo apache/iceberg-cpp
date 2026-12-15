@@ -199,6 +199,29 @@ class ICEBERG_EXPORT ManifestFilterManager {
   Status CleanUncommitted(const std::unordered_set<std::string>& committed);
 
  private:
+  friend struct ManifestFilterManagerTestAccess;
+
+  struct MetricsEvaluators {
+    MetricsEvaluators(std::shared_ptr<Expression> residual_expr,
+                      std::unique_ptr<StrictMetricsEvaluator> strict);
+    ~MetricsEvaluators();
+    MetricsEvaluators(MetricsEvaluators&&) noexcept;
+    MetricsEvaluators& operator=(MetricsEvaluators&&) noexcept;
+
+    std::shared_ptr<Expression> residual_expr;
+    std::unique_ptr<StrictMetricsEvaluator> strict;
+    std::unique_ptr<InclusiveMetricsEvaluator> inclusive;
+  };
+
+  struct MetricsCacheKeyEqual {
+    using is_transparent = void;
+
+    bool operator()(const PartitionKey& lhs, const PartitionKey& rhs) const;
+    bool operator()(const PartitionKey& lhs, const PartitionKeyRef& rhs) const;
+    bool operator()(const PartitionKeyRef& lhs, const PartitionKey& rhs) const;
+    bool operator()(const PartitionKeyRef& lhs, const PartitionKeyRef& rhs) const;
+  };
+
   ManifestFilterManager(ManifestContent content, std::shared_ptr<FileIO> file_io,
                         std::function<Status(const std::string&)> delete_file);
 
@@ -250,6 +273,7 @@ class ICEBERG_EXPORT ManifestFilterManager {
   Status ValidateRequiredDeletes() const;
 
   Status InvalidateFilteredCache();
+  void ClearEvaluatorCaches();
   void ResetDeletedFiles();
 
   /// \brief Get or create a ManifestEvaluator for the given spec.
@@ -261,6 +285,12 @@ class ICEBERG_EXPORT ManifestFilterManager {
   Result<ResidualEvaluator*> GetResidualEvaluator(const std::shared_ptr<Schema>& schema,
                                                   const PartitionSpecsById& specs_by_id,
                                                   int32_t spec_id);
+
+  /// \brief Get or create metrics evaluators for the given spec and partition.
+  Result<MetricsEvaluators*> GetMetricsEvaluators(const std::shared_ptr<Schema>& schema,
+                                                  const PartitionSpecsById& specs_by_id,
+                                                  int32_t spec_id,
+                                                  const PartitionValues& partition);
 
   /// \brief Check whether a single entry should be deleted.
   Result<bool> ShouldDelete(const ManifestEntry& entry,
@@ -308,6 +338,9 @@ class ICEBERG_EXPORT ManifestFilterManager {
       manifest_evaluator_cache_;
   std::unordered_map<int32_t, std::unique_ptr<ResidualEvaluator>>
       residual_evaluator_cache_;
+  std::unordered_map<PartitionKey, MetricsEvaluators, PartitionKeyHash,
+                     MetricsCacheKeyEqual>
+      metrics_evaluator_cache_;
 };
 
 }  // namespace iceberg
