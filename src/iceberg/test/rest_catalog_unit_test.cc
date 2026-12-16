@@ -59,6 +59,7 @@
 #include "iceberg/test/retry.h"
 #include "iceberg/transaction.h"
 #include "iceberg/update/update_properties.h"
+#include "iceberg/util/uuid.h"
 
 namespace iceberg::rest {
 
@@ -462,20 +463,22 @@ TEST_F(RestCatalogLoadTableTest, InitializationUsesMergedServerConfig) {
                     {"snapshot-loading-mode", "REFS"},
                     {"scan-planning-mode", "server"},
                     {"header.X-Shared", "server"}},
-      .endpoints = {all_plan_endpoints_.begin(), all_plan_endpoints_.end()}};
-  EXPECT_CALL(
-      *mock_client_,
-      Get(::testing::EndsWith("/v1/config"),
-          ::testing::Contains(::testing::Pair("warehouse", "client-warehouse")), _, _, _))
+      .endpoints = {all_plan_endpoints_.begin(), all_plan_endpoints_.end()},
+      .idempotency_key_lifetime = "PT30M"};
+  EXPECT_CALL(*mock_client_,
+              Get(::testing::EndsWith("/v1/config"),
+                  ::testing::Contains(::testing::Pair("warehouse", "client-warehouse")),
+                  ::testing::IsEmpty(), _, _))
       .WillOnce(Return(HttpResponse(200, ToJson(server_config).dump())));
   EXPECT_CALL(*mock_client_,
               Get(::testing::EndsWith("/v1/catalog/namespaces/default/tables/my_table"),
-                  ::testing::Contains(::testing::Pair("snapshots", "refs")), _, _, _))
+                  ::testing::Contains(::testing::Pair("snapshots", "refs")),
+                  ::testing::IsEmpty(), _, _))
       .WillOnce(Return(HttpResponse(200, kLoadTableDefaultResponse)));
   EXPECT_CALL(
       *mock_client_,
       Post(::testing::EndsWith("/v1/catalog/namespaces/default/tables/my_table/plan"), _,
-           _, _, _))
+           ::testing::IsEmpty(), _, _))
       .WillOnce(Return(HttpResponse(200, R"({"status":"completed"})")));
 
   auto config =
@@ -502,6 +505,108 @@ TEST_F(RestCatalogLoadTableTest, InitializationUsesMergedServerConfig) {
   ICEBERG_UNWRAP_OR_FAIL(auto scan, builder->Build());
   ICEBERG_UNWRAP_OR_FAIL(auto tasks, scan->PlanFiles());
   EXPECT_TRUE(tasks.empty());
+}
+
+TEST_F(RestCatalogLoadTableTest, OnlyTopLevelConfigAdvertisesIdempotencySupport) {
+  constexpr auto kKeyLifetime = "rest.client.idempotency-key-lifetime";
+  for (std::string_view advertised : {"", "PT30M", "PT0S", "PT-1S", "PT0.0001S"}) {
+    SCOPED_TRACE(advertised);
+    auto server_config = ToJson(CatalogConfig{
+        .defaults = {{kKeyLifetime, "PT2H"}, {"header.IDEMPOTENCY-KEY", "default"}},
+        .overrides = {{kKeyLifetime, "PT3H"}, {"header.Idempotency-Key", "override"}}});
+    if (!advertised.empty()) server_config["idempotency-key-lifetime"] = advertised;
+    EXPECT_CALL(*mock_client_, Get(::testing::EndsWith("/v1/config"), _, _, _, _))
+        .WillOnce(Return(HttpResponse(200, server_config.dump())));
+    auto config =
+        RestCatalogProperties::FromMap({{"uri", "http://test-server"},
+                                        {"io-impl", "rest-catalog-unit-test-noop"},
+                                        {"header.idempotency-key", "client"},
+                                        {kKeyLifetime, "PT4H"}});
+    std::vector<RestCatalogProperties> client_configs;
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto root,
+        RestCatalog::Make(config, [&](const RestCatalogProperties& properties) {
+          client_configs.push_back(properties);
+          return mock_client_;
+        }));
+    ASSERT_EQ(client_configs.size(), 2);
+    EXPECT_TRUE(client_configs[0].ExtractHeaders().empty());
+    EXPECT_TRUE(client_configs[1].ExtractHeaders().empty());
+    EXPECT_FALSE(client_configs[0].configs().contains(kKeyLifetime));
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto options, HttpClientOptions::FromProperties(client_configs[1].configs()));
+    if (!advertised.empty()) {
+      EXPECT_EQ(client_configs[1].configs().at(kKeyLifetime), advertised);
+      const auto minutes = advertised == "PT30M" ? 30 : 0;
+      EXPECT_EQ(options.idempotency_key_lifetime, std::chrono::minutes(minutes));
+      EXPECT_CALL(
+          *mock_client_,
+          Delete(_, _, ::testing::Contains(::testing::Pair("Idempotency-Key", _)), _, _))
+          .WillOnce(Return(HttpResponse(204, "")));
+    } else {
+      EXPECT_FALSE(client_configs[1].configs().contains(kKeyLifetime));
+      EXPECT_FALSE(options.idempotency_key_lifetime.has_value());
+      EXPECT_CALL(*mock_client_, Delete(_, _, ::testing::IsEmpty(), _, _))
+          .WillOnce(Return(HttpResponse(204, "")));
+    }
+    ICEBERG_UNWRAP_OR_FAIL(auto catalog, root->AsCatalog());
+    ASSERT_THAT(catalog->DropNamespace(identifier_.ns), IsOk());
+    ASSERT_TRUE(::testing::Mock::VerifyAndClearExpectations(mock_client_.get()));
+  }
+}
+
+TEST_F(RestCatalogLoadTableTest, EachCatalogMutationGetsANewIdempotencyKey) {
+  EXPECT_CALL(*mock_client_, Get(::testing::EndsWith("/v1/config"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, R"({"idempotency-key-lifetime":"PT30M"})")));
+  auto config = RestCatalogProperties::FromMap(
+      {{"uri", "http://test-server"}, {"io-impl", "rest-catalog-unit-test-noop"}});
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto root, RestCatalog::Make(config, [&](const auto&) { return mock_client_; }));
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, root->AsCatalog());
+
+  std::vector<std::unordered_map<std::string, std::string>> mutation_headers;
+  const auto reply = [&](const std::string& body) {
+    return [&, body](const auto&, const auto&, const auto& headers, const ErrorHandler&,
+                     auth::AuthSession&) -> Result<HttpResponse> {
+      mutation_headers.push_back(headers);
+      return HttpResponse(200, body);
+    };
+  };
+  EXPECT_CALL(*mock_client_, Post(_, _, _, _, _))
+      .WillOnce(reply(R"({"namespace":["default"]})"))
+      .WillOnce(reply(R"({"updated":["owner"],"removed":[]})"))
+      .WillOnce(reply(kLoadTableDefaultResponse))
+      .WillOnce(reply(kCommitTableResponse))
+      .WillOnce(reply(kLoadTableDefaultResponse))
+      .WillOnce(reply(""));
+  EXPECT_CALL(*mock_client_, Delete(_, _, _, _, _)).Times(3).WillRepeatedly(reply(""));
+
+  const auto& ns = identifier_.ns;
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeRequired(1, "id", int32())}, 1);
+  ASSERT_THAT(catalog->CreateNamespace(ns, {}), IsOk());
+  ASSERT_THAT(catalog->UpdateNamespaceProperties(ns, {{"owner", "team"}}, {}), IsOk());
+  ASSERT_THAT(catalog->CreateTable(identifier_, schema, nullptr, nullptr, "", {}),
+              IsOk());
+  ASSERT_THAT(catalog->UpdateTable(identifier_, {}, {}), IsOk());
+  const TableIdentifier other{.ns = ns, .name = "other"};
+  ASSERT_THAT(catalog->RegisterTable(other, "s3://bucket/metadata/v1.json"), IsOk());
+  const TableIdentifier renamed{.ns = ns, .name = "renamed"};
+  ASSERT_THAT(catalog->RenameTable(other, renamed), IsOk());
+  ASSERT_THAT(catalog->DropTable(identifier_, /*purge=*/false), IsOk());
+  ASSERT_THAT(catalog->DropTable(renamed, /*purge=*/true), IsOk());
+  ASSERT_THAT(catalog->DropNamespace(ns), IsOk());
+
+  std::unordered_set<std::string> keys;
+  ASSERT_EQ(mutation_headers.size(), 9);
+  for (const auto& headers : mutation_headers) {
+    ASSERT_TRUE(headers.contains("Idempotency-Key"));
+    const auto& key = headers.at("Idempotency-Key");
+    ICEBERG_UNWRAP_OR_FAIL(auto uuid, Uuid::FromString(key));
+    EXPECT_EQ(key, uuid.ToString());
+    EXPECT_EQ(uuid[6] >> 4, 7);
+    EXPECT_TRUE(keys.insert(key).second);
+  }
 }
 
 // --------------------------------------------------------------------------

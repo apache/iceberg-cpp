@@ -28,6 +28,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "iceberg/catalog/rest/idempotency_internal.h"
 #include "iceberg/catalog/rest/json_serde_internal.h"
 #include "iceberg/catalog/rest/types.h"
 #include "iceberg/expression/json_serde_internal.h"
@@ -83,6 +84,7 @@ constexpr std::string_view kIdentifiers = "identifiers";
 constexpr std::string_view kOverrides = "overrides";
 constexpr std::string_view kDefaults = "defaults";
 constexpr std::string_view kEndpoints = "endpoints";
+constexpr std::string_view kIdempotencyKeyLifetime = "idempotency-key-lifetime";
 constexpr std::string_view kMessage = "message";
 constexpr std::string_view kType = "type";
 constexpr std::string_view kCode = "code";
@@ -388,6 +390,7 @@ nlohmann::json ToJson(const CatalogConfig& config) {
   for (const auto& endpoint : config.endpoints) {
     json[kEndpoints].emplace_back(endpoint.ToString());
   }
+  SetOptionalField(json, kIdempotencyKeyLifetime, config.idempotency_key_lifetime);
   return json;
 }
 
@@ -398,6 +401,13 @@ Result<CatalogConfig> CatalogConfigFromJson(const nlohmann::json& json) {
       GetJsonValueOrDefault<decltype(config.overrides)>(json, kOverrides));
   ICEBERG_ASSIGN_OR_RAISE(
       config.defaults, GetJsonValueOrDefault<decltype(config.defaults)>(json, kDefaults));
+  ICEBERG_ASSIGN_OR_RAISE(
+      config.idempotency_key_lifetime,
+      GetJsonValueOptional<std::string>(json, kIdempotencyKeyLifetime));
+  if (config.idempotency_key_lifetime &&
+      !detail::ParseKeyLifetime(*config.idempotency_key_lifetime)) {
+    return JsonParseError("Invalid duration for '{}'", kIdempotencyKeyLifetime);
+  }
   ICEBERG_ASSIGN_OR_RAISE(
       auto endpoints, GetJsonValueOrDefault<std::vector<std::string>>(json, kEndpoints));
   config.endpoints.reserve(endpoints.size());

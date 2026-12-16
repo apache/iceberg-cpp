@@ -45,6 +45,7 @@
 #include "iceberg/catalog/rest/constant.h"
 #include "iceberg/catalog/rest/error_handlers.h"
 #include "iceberg/catalog/rest/http_client_internal.h"
+#include "iceberg/catalog/rest/idempotency_internal.h"
 #include "iceberg/catalog/rest/rest_util.h"
 #include "iceberg/result.h"
 #include "iceberg/util/macros.h"
@@ -82,6 +83,9 @@ Result<HttpClientOptions> HttpClientOptions::FromProperties(
   }
   if (auto it = properties.find(std::string(kRestUserAgent)); it != properties.end()) {
     options.user_agent = it->second;
+  }
+  if (auto it = properties.find(detail::kKeyLifetime); it != properties.end()) {
+    options.idempotency_key_lifetime = detail::ParseKeyLifetime(it->second);
   }
   return options;
 }
@@ -132,19 +136,6 @@ std::unordered_map<std::string, std::string> HttpResponse::headers() const {
 namespace {
 
 constexpr std::string_view kHeaderRetryAfter = "Retry-After";
-
-/// \brief HTTP methods whose repetition is safe (RFC 9110 idempotent methods).
-bool IsIdempotent(HttpMethod method) {
-  switch (method) {
-    case HttpMethod::kGet:
-    case HttpMethod::kHead:
-    case HttpMethod::kDelete:
-    case HttpMethod::kPut:
-      return true;
-    default:
-      return false;
-  }
-}
 
 /// \brief Request-execution I/O failures eligible for Java-style retries.
 /// An empty reply corresponds to NoHttpResponseException. Premature entity
@@ -245,21 +236,44 @@ std::optional<std::chrono::milliseconds> RetryAfter(
 
 namespace detail {
 
+bool MutationGuard::Install(cpr::Session& session) {
+#ifdef CURL_PREREQFUNC_OK
+  // libcurl can transparently resend a write after an empty reply on a reused
+  // connection. Only our retry loop may start another attempt. Check expiry
+  // here as well, since connection setup can consume the remaining lifetime.
+  curl_prereq_callback check = [](void* data, char*, char*, int, int) {
+    auto& guard = *static_cast<MutationGuard*>(data);
+    if (++guard.send_count > 1 ||
+        (guard.retry_window && !guard.retry_window->AllowsRetry())) {
+      return CURL_PREREQFUNC_ABORT;
+    }
+    return CURL_PREREQFUNC_OK;
+  };
+  auto* handle = session.GetCurlHolder()->handle;
+  return curl_easy_setopt(handle, CURLOPT_PREREQDATA, this) == CURLE_OK &&
+         curl_easy_setopt(handle, CURLOPT_PREREQFUNCTION, check) == CURLE_OK;
+#else
+  return false;
+#endif
+}
+
 bool ShouldRetry(const cpr::Response& response, HttpMethod method, int64_t exec_count,
-                 int max_retries, bool final_headers_complete) {
-  if (exec_count > max_retries) return false;
+                 int max_retries, bool final_headers_complete, bool keyed) {
+  // A key cannot identify a replacement table if the original drop never arrived.
+  if (exec_count > max_retries || method == HttpMethod::kDelete) return false;
+  const bool safe = method == HttpMethod::kGet || method == HttpMethod::kHead ||
+                    method == HttpMethod::kPut || (method == HttpMethod::kPost && keyed);
   if (response.error) {
     // A reset during the final headers is an execution failure. A failure while
     // reading the response body must be propagated without replaying the request.
-    return (!final_headers_complete || response.status_code == 0) &&
-           IsIdempotent(method) && IsRetriableTransportError(response.error.code);
+    return (!final_headers_complete || response.status_code == 0) && safe &&
+           IsRetriableTransportError(response.error.code);
   }
   // A 503 with Retry-After does not establish whether a commit was applied.
-  // Replaying a POST can turn an unknown commit outcome into a conflict.
+  // Replaying an unkeyed POST can turn an unknown outcome into a conflict.
   const auto code = response.status_code;
-  return code == 429 ||
-         (IsIdempotent(method) &&
-          (code == 408 || code == 500 || code == 502 || code == 503 || code == 504));
+  return code == 429 || (safe && (code == 408 || code == 500 || code == 502 ||
+                                  code == 503 || code == 504));
 }
 
 std::chrono::milliseconds RetryInterval(const cpr::Response& response, int64_t exec_count,
@@ -310,6 +324,16 @@ cpr::Header ToCprHeader(const HttpRequest& request) {
   return {request.headers.begin(), request.headers.end()};
 }
 
+bool InCatalogScope(std::string_view url, const std::optional<std::string>& base_uri) {
+  if (!base_uri) return true;
+  const auto base = TrimTrailingSlash(*base_uri);
+  const auto path = url.substr(0, url.find_first_of("?#"));
+  // libcurl resolves parent segments before sending the request. A raw prefix
+  // match alone would allow /catalog/../other to use /catalog's key lifetime.
+  return path.starts_with(base) && path.substr(base.size()).starts_with('/') &&
+         path.find("/../") == std::string_view::npos && !path.ends_with("/..");
+}
+
 // CPR converts milliseconds to a native long, which is 32 bits on Windows.
 std::chrono::milliseconds Timeout(int64_t ms) {
   return std::chrono::milliseconds(std::clamp<int64_t>(ms, 0, LONG_MAX));
@@ -322,12 +346,24 @@ struct Attempt {
 
 Result<Attempt> SendOnce(const cpr::ConnectionPool& pool, const HttpRequest& request,
                          const HttpClientOptions& options, int64_t exec_count,
-                         int max_retries) {
+                         int max_retries,
+                         const std::optional<detail::KeyWindow>& window) {
   Attempt attempt;
   auto& response = attempt.response;
   bool final_headers_complete = false;
+  detail::MutationGuard guard{.retry_window =
+                                  window && exec_count > 1 ? &*window : nullptr};
   cpr::Session session;
-  session.SetConnectionPool(pool);
+  const bool mutation =
+      request.method == HttpMethod::kPost || request.method == HttpMethod::kDelete;
+  if (!mutation || guard.Install(session)) {
+    session.SetConnectionPool(pool);
+  } else {
+    // Without a pre-send check, use a fresh connection for writes and never
+    // replay a key whose lifetime could expire while connecting.
+    if (guard.retry_window) return IOError("Cannot verify idempotency key expiry");
+    if (window) max_retries = 0;
+  }
   session.SetConnectTimeout(cpr::ConnectTimeout{Timeout(options.connection_timeout_ms)});
   session.SetTimeout(cpr::Timeout{Timeout(options.socket_timeout_ms)});
   session.SetRedirect(kNoFollowRedirects);
@@ -345,8 +381,16 @@ Result<Attempt> SendOnce(const cpr::ConnectionPool& pool, const HttpRequest& req
         if (response.status_code < 200) return true;
         final_headers_complete = true;
         if (response.status_code < 400) return true;
-        attempt.retry =
-            detail::ShouldRetry(response, request.method, exec_count, max_retries);
+        attempt.retry = detail::ShouldRetry(response, request.method, exec_count,
+                                            max_retries, true, window.has_value());
+        if (attempt.retry && window) {
+          // Keep the original error body if the wait cannot fit, including jitter.
+          response.header = cpr::util::parseHeader(response.raw_header);
+          const auto backoff = Backoff(exec_count);
+          const auto bound = RetryAfter(response, std::chrono::system_clock::now())
+                                 .value_or(backoff + backoff / 10);
+          attempt.retry = window->AllowsRetry(bound);
+        }
         // Stop before reading a potentially stalled error body.
         return !attempt.retry;
       }});
@@ -387,8 +431,14 @@ Result<Attempt> SendOnce(const cpr::ConnectionPool& pool, const HttpRequest& req
     if (proxy_status != 0 && proxy_status / 100 != 2) {
       return attempt;
     }
-    attempt.retry = detail::ShouldRetry(response, request.method, exec_count, max_retries,
-                                        /*final_headers_complete=*/false);
+    // A blocked resend is an empty reply to the first send. Route it through
+    // the same retry and lifetime checks as a fresh connection that closed.
+    if (guard.send_count > 1) response.error.code = cpr::ErrorCode::GOT_NOTHING;
+    attempt.retry =
+        detail::ShouldRetry(response, request.method, exec_count, max_retries,
+                            /*final_headers_complete=*/false, window.has_value());
+    // Match Java's lifetime check even though I/O retries have no actual wait.
+    if (attempt.retry && window) attempt.retry = window->AllowsRetry(Backoff(exec_count));
   }
   return attempt;
 }
@@ -543,6 +593,8 @@ HttpClient::HttpClient(std::unordered_map<std::string, std::string> default_head
                .socket_timeout_ms = socket_timeout.count()},
       default_headers_{default_headers.begin(), default_headers.end()},
       connection_pools_{std::make_unique<ConnectionPools>()} {
+  // A key belongs to one mutation. Never reuse a default key across requests.
+  default_headers_.erase(detail::kIdempotencyKey);
   // Set default Content-Type for all requests (including GET/HEAD/DELETE).
   // Many systems require that content type is set regardless, even on an empty body.
   default_headers_[kHeaderContentType] = kMimeTypeApplicationJson;
@@ -575,19 +627,44 @@ Result<HttpResponse> HttpClient::Execute(HttpMethod method, const std::string& u
                                          auth::AuthSession& session, int max_retries) {
   headers.try_emplace(kHeaderUserAgent,
                       options_.user_agent ? *options_.user_agent : kUserAgent);
+  // Only a per-operation key can enable replay. A shared authentication session
+  // or a different service cannot claim the catalog's idempotency support.
+  std::optional<std::string> key;
+  if (auto it = headers.find(detail::kIdempotencyKey); it != headers.end()) {
+    key = it->second;
+  }
   ICEBERG_ASSIGN_OR_RAISE(
       auto request,
       AuthenticateRequest(session, method, url, std::move(headers), std::move(body)));
+  std::optional<detail::KeyWindow> window;
+  if (max_retries > 0 && method == HttpMethod::kPost) {
+    const auto it = request.headers.find(detail::kIdempotencyKey);
+    const auto lifetime = options_.idempotency_key_lifetime;
+    if (key && it != request.headers.end() && it->second == *key &&
+        detail::IsValidIdempotencyKey(*key) && lifetime &&
+        *lifetime > std::chrono::milliseconds::zero() && request.method == method &&
+        request.url == url && InCatalogScope(url, base_uri_)) {
+      window.emplace(std::chrono::steady_clock::now(), *lifetime);
+    } else if (key || it != request.headers.end()) {
+      // Even a 429 must not replay a key with an unknown lifetime.
+      max_retries = 0;
+    }
+  }
   return connection_pools_->Run(
       [&](const cpr::ConnectionPool& pool) -> Result<cpr::Response> {
         for (int64_t exec_count = 1;; ++exec_count) {
           ICEBERG_ASSIGN_OR_RAISE(
-              auto attempt, SendOnce(pool, request, options_, exec_count, max_retries));
+              auto attempt,
+              SendOnce(pool, request, options_, exec_count, max_retries, window));
           if (!attempt.retry) return std::move(attempt.response);
           const auto delay = detail::RetryInterval(attempt.response, exec_count);
+          // Response cleanup may consume the remaining window. Recheck after
+          // sleeping as well, since the scheduler can wake this thread late.
+          if (window && !window->AllowsRetry(delay)) return std::move(attempt.response);
           if (delay > std::chrono::milliseconds::zero()) {
             std::this_thread::sleep_for(delay);
           }
+          if (window && !window->AllowsRetry()) return std::move(attempt.response);
         }
       },
       error_handler);

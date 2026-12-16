@@ -73,6 +73,8 @@ struct ICEBERG_REST_EXPORT HttpClientOptions {
   int max_retries = 5;
   /// `rest.client.user-agent`; unset sends `iceberg-cpp/<version>`.
   std::optional<std::string> user_agent;
+  /// Server-advertised window for retrying a mutation with its original UUIDv7.
+  std::optional<std::chrono::milliseconds> idempotency_key_lifetime;
 
   static Result<HttpClientOptions> FromProperties(
       const std::unordered_map<std::string, std::string>& properties);
