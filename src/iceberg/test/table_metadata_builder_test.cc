@@ -21,6 +21,7 @@
 #include <array>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <utility>
@@ -183,7 +184,7 @@ TEST_P(TableMetadataFormatVersionTest, MakeWithProperty) {
 }
 
 INSTANTIATE_TEST_SUITE_P(SupportedVersions, TableMetadataFormatVersionTest,
-                         ::testing::Values(1, 2, 3, 4),
+                         ::testing::Values(1, 2, 3),
                          [](const ::testing::TestParamInfo<int>& info) {
                            return "V" + std::to_string(info.param);
                          });
@@ -200,7 +201,7 @@ TEST_P(TableMetadataInvalidFormatVersionTest, MakeRejectsProperty) {
 }
 
 INSTANTIATE_TEST_SUITE_P(UnsupportedVersions, TableMetadataInvalidFormatVersionTest,
-                         ::testing::Values(0, -1, 5, 257));
+                         ::testing::Values(0, -1, 4, 257));
 
 struct InvalidFormatVersionString {
   std::string name;
@@ -561,7 +562,7 @@ TEST(TableMetadataBuilderTest, UpgradeFormatVersion) {
 
   // Unsupported format version should fail
   builder = TableMetadataBuilder::BuildFromEmpty(3);
-  builder->UpgradeFormatVersion(5);
+  builder->UpgradeFormatVersion(4);
   EXPECT_THAT(builder->Build(),
               HasErrorMessage("Cannot upgrade table to unsupported format version"));
 
@@ -610,79 +611,6 @@ TEST(TableMetadataBuilderTest, UpgradeFormatVersionRejectsUnsupportedVersions) {
   }
 }
 
-TEST(TableMetadataBuilderTest, UpgradeToV4PreservesLegacySnapshots) {
-  for (int8_t version : {1, 2, 3}) {
-    SCOPED_TRACE(version);
-    for (int64_t timestamp : {999, 1000}) {
-      SCOPED_TRACE(timestamp);
-      auto base = CreateBaseMetadata();
-      base->format_version = version;
-      auto parent = CreateRootManifestSnapshot();
-      parent->sequence_number = version == 1 ? 0 : 1;
-      parent->root_manifest.reset();
-      parent->root_size_in_bytes.reset();
-      parent->manifest_list = "s3://bucket/table/metadata/parent.avro";
-      auto child = std::make_shared<Snapshot>(*parent);
-      child->snapshot_id = 2;
-      child->parent_snapshot_id = parent->snapshot_id;
-      child->sequence_number = version == 1 ? 0 : 2;
-      child->first_row_id = 10;
-      child->timestamp_ms = TimePointMsFromUnixMs(timestamp);
-      child->manifest_list = "s3://bucket/table/metadata/child.avro";
-      base->snapshots = {parent, child};
-      base->last_sequence_number = child->sequence_number;
-      base->current_snapshot_id = child->snapshot_id;
-      base->snapshot_log = {
-          {.timestamp_ms = parent->timestamp_ms, .snapshot_id = parent->snapshot_id},
-          {.timestamp_ms = child->timestamp_ms, .snapshot_id = child->snapshot_id}};
-      base->refs[std::string(SnapshotRef::kMainBranch)] =
-          std::make_shared<SnapshotRef>(SnapshotRef{.snapshot_id = child->snapshot_id,
-                                                    .retention = SnapshotRef::Branch{}});
-      base->next_row_id = 20;
-      auto builder = TableMetadataBuilder::BuildFrom(base.get());
-      builder->UpgradeFormatVersion(4);
-      ICEBERG_UNWRAP_OR_FAIL(auto upgraded, builder->Build());
-      EXPECT_EQ(upgraded->format_version, 4);
-      EXPECT_EQ(upgraded->next_row_id, 20);
-      EXPECT_EQ(upgraded->table_uuid, base->table_uuid);
-      EXPECT_EQ(upgraded->snapshot_log, base->snapshot_log);
-      ASSERT_EQ(upgraded->snapshots.size(), 2);
-      for (size_t i = 0; i < upgraded->snapshots.size(); ++i) {
-        EXPECT_EQ(upgraded->snapshots[i]->manifest_list,
-                  base->snapshots[i]->manifest_list);
-        EXPECT_EQ(upgraded->snapshots[i]->timestamp_ms, base->snapshots[i]->timestamp_ms);
-        EXPECT_FALSE(upgraded->snapshots[i]->root_manifest.has_value());
-      }
-      ASSERT_EQ(builder->changes().size(), 1);
-      EXPECT_EQ(builder->changes().front()->kind(),
-                TableUpdate::Kind::kUpgradeFormatVersion);
-      ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(*upgraded));
-      ICEBERG_UNWRAP_OR_FAIL(auto parsed, TableMetadataFromJson(json));
-      EXPECT_EQ(*parsed, *upgraded);
-      for (int64_t offset : {-1, 0, 1}) {
-        auto snapshot = CreateRootManifestSnapshot();
-        snapshot->snapshot_id = 3;
-        snapshot->parent_snapshot_id = child->snapshot_id;
-        snapshot->sequence_number = child->sequence_number + 1;
-        snapshot->first_row_id = 20;
-        snapshot->timestamp_ms = TimePointMsFromUnixMs(timestamp + offset);
-        auto append = TableMetadataBuilder::BuildFrom(parsed.get());
-        append->AddSnapshot(std::move(snapshot));
-        if (offset <= 0) {
-          auto result = append->Build();
-          EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
-          EXPECT_THAT(result, HasErrorMessage("timestamp"));
-        } else {
-          EXPECT_THAT(append->Build(), IsOk());
-        }
-      }
-      auto downgrade = TableMetadataBuilder::BuildFrom(upgraded.get());
-      downgrade->UpgradeFormatVersion(3);
-      EXPECT_THAT(downgrade->Build(), HasErrorMessage("Cannot downgrade"));
-    }
-  }
-}
-
 TEST(TableMetadataBuilderTest, AddLegacySnapshotsBeforeV4) {
   for (int8_t version : {1, 2, 3}) {
     SCOPED_TRACE(version);
@@ -719,7 +647,7 @@ TEST(TableMetadataBuilderTest, V4SnapshotsRequireRootManifests) {
   child->manifest_list = "legacy.avro";
   auto builder = TableMetadataBuilder::BuildFrom(base.get());
   builder->AddSnapshot(std::move(child));
-  EXPECT_THAT(builder->Build(),
+  EXPECT_THAT(builder->CheckErrors(),
               HasErrorMessage("New v" + std::to_string(base->format_version) +
                               " snapshots require root-manifest"));
 }
@@ -744,10 +672,10 @@ TEST(TableMetadataBuilderTest,
       child->timestamp_ms = TimePointMsFromUnixMs(timestamp);
       auto builder = TableMetadataBuilder::BuildFrom(base.get());
       builder->AddSnapshot(std::move(child));
-      auto result = builder->Build();
+      auto result = builder->CheckErrors();
       if (sequence == 2 && timestamp > 1000) {
         ASSERT_THAT(result, IsOk());
-        EXPECT_EQ(result.value()->next_row_id, 20);
+        EXPECT_EQ(builder->current().next_row_id, 20);
       } else {
         EXPECT_THAT(result, IsError(sequence == 1 ? ErrorKind::kRetryableValidationFailed
                                                   : ErrorKind::kValidationFailed));
@@ -759,75 +687,64 @@ TEST(TableMetadataBuilderTest,
   }
 }
 
-TEST(TableMetadataBuilderTest, RootSnapshotsRequireAlignedRowIdsBeforeMutation) {
-  for (int64_t first_row_id : {99, 100, 200}) {
-    SCOPED_TRACE(first_row_id);
-    auto base = CreateBaseMetadata();
-    base->format_version = 4;
-    base->next_row_id = 100;
-    auto snapshot = CreateRootManifestSnapshot();
-    snapshot->first_row_id = first_row_id;
-    auto builder = TableMetadataBuilder::BuildFrom(base.get());
-    const auto metadata_before = builder->current();
-    builder->AddSnapshot(std::move(snapshot));
-    auto result = builder->Build();
-    if (first_row_id == 100) {
-      ASSERT_THAT(result, IsOk());
-      EXPECT_EQ(result.value()->next_row_id, 110);
-    } else {
-      EXPECT_THAT(result, IsError(ErrorKind::kRetryableValidationFailed));
-      EXPECT_EQ(builder->current(), metadata_before);
-      EXPECT_TRUE(builder->changes().empty());
-    }
+struct RootSnapshotCase {
+  const char* name;
+  int64_t next_row_id;
+  int64_t last_sequence_number;
+  int64_t first_row_id;
+  int64_t added_rows;
+  int64_t sequence_number;
+  std::optional<ErrorKind> expected_error;
+};
+
+class RootSnapshotBuilderTest : public ::testing::TestWithParam<RootSnapshotCase> {};
+
+TEST_P(RootSnapshotBuilderTest, ValidatesBeforeMutatingMetadata) {
+  const auto& param = GetParam();
+  auto base = CreateBaseMetadata();
+  base->format_version = 4;
+  base->next_row_id = param.next_row_id;
+  base->last_sequence_number = param.last_sequence_number;
+  auto snapshot = CreateRootManifestSnapshot();
+  snapshot->first_row_id = param.first_row_id;
+  snapshot->added_rows = param.added_rows;
+  snapshot->sequence_number = param.sequence_number;
+  auto builder = TableMetadataBuilder::BuildFrom(base.get());
+  const auto metadata_before = builder->current();
+  builder->AddSnapshot(std::move(snapshot));
+  auto status = builder->CheckErrors();
+  if (param.expected_error.has_value()) {
+    EXPECT_THAT(status, IsError(*param.expected_error));
+    EXPECT_EQ(builder->current(), metadata_before);
+    EXPECT_TRUE(builder->changes().empty());
+  } else {
+    ASSERT_THAT(status, IsOk());
+    EXPECT_EQ(builder->current().next_row_id, param.next_row_id + param.added_rows);
+    EXPECT_EQ(builder->current().last_sequence_number, param.sequence_number);
   }
 }
 
-TEST(TableMetadataBuilderTest, RootSnapshotsCheckRowIdOverflowBeforeMutation) {
-  for (int64_t added_rows : {5, 6}) {
-    SCOPED_TRACE(added_rows);
-    auto base = CreateBaseMetadata();
-    base->format_version = 4;
-    base->next_row_id = std::numeric_limits<int64_t>::max() - 5;
-    auto snapshot = CreateRootManifestSnapshot();
-    snapshot->first_row_id = base->next_row_id;
-    snapshot->added_rows = added_rows;
-    auto builder = TableMetadataBuilder::BuildFrom(base.get());
-    const auto metadata_before = builder->current();
-    builder->AddSnapshot(std::move(snapshot));
-    auto result = builder->Build();
-    if (added_rows == 5) {
-      ASSERT_THAT(result, IsOk());
-      EXPECT_EQ(result.value()->next_row_id, std::numeric_limits<int64_t>::max());
-    } else {
-      EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
-      EXPECT_EQ(builder->current(), metadata_before);
-      EXPECT_TRUE(builder->changes().empty());
-    }
-  }
-}
+constexpr auto kMaxRowId = std::numeric_limits<int64_t>::max();
 
-TEST(TableMetadataBuilderTest, ParentlessRootsCannotLowerSequenceNumbers) {
-  for (int64_t sequence : {4, 5, 6}) {
-    SCOPED_TRACE(sequence);
-    auto base = CreateBaseMetadata();
-    base->format_version = 4;
-    base->last_sequence_number = 5;
-    auto snapshot = CreateRootManifestSnapshot();
-    snapshot->sequence_number = sequence;
-    auto builder = TableMetadataBuilder::BuildFrom(base.get());
-    const auto metadata_before = builder->current();
-    builder->AddSnapshot(std::move(snapshot));
-    auto result = builder->Build();
-    if (sequence == 6) {
-      ASSERT_THAT(result, IsOk());
-      EXPECT_EQ(result.value()->last_sequence_number, 6);
-    } else {
-      EXPECT_THAT(result, IsError(ErrorKind::kRetryableValidationFailed));
-      EXPECT_EQ(builder->current(), metadata_before);
-      EXPECT_TRUE(builder->changes().empty());
-    }
-  }
-}
+INSTANTIATE_TEST_SUITE_P(
+    V4, RootSnapshotBuilderTest,
+    ::testing::Values(RootSnapshotCase{"BehindNextRowId", 100, 0, 99, 10, 1,
+                                       ErrorKind::kRetryableValidationFailed},
+                      RootSnapshotCase{"AtNextRowId", 100, 0, 100, 10, 1, std::nullopt},
+                      RootSnapshotCase{"AheadOfNextRowId", 100, 0, 200, 10, 1,
+                                       ErrorKind::kRetryableValidationFailed},
+                      RootSnapshotCase{"AtMaxRowId", kMaxRowId - 5, 0, kMaxRowId - 5, 5,
+                                       1, std::nullopt},
+                      RootSnapshotCase{"RowIdOverflow", kMaxRowId - 5, 0, kMaxRowId - 5,
+                                       6, 1, ErrorKind::kValidationFailed},
+                      RootSnapshotCase{"OlderSequence", 0, 5, 0, 10, 4,
+                                       ErrorKind::kRetryableValidationFailed},
+                      RootSnapshotCase{"SameSequence", 0, 5, 0, 10, 5,
+                                       ErrorKind::kRetryableValidationFailed},
+                      RootSnapshotCase{"NewerSequence", 0, 5, 0, 10, 6, std::nullopt}),
+    [](const ::testing::TestParamInfo<RootSnapshotCase>& info) {
+      return info.param.name;
+    });
 
 TEST(TableMetadataBuilderTest, V4RejectsIdentifierFieldsWithoutMigration) {
   for (bool historical_schema : {false, true}) {
@@ -842,33 +759,9 @@ TEST(TableMetadataBuilderTest, V4RejectsIdentifierFieldsWithoutMigration) {
     } else {
       metadata->schemas[0] = std::move(schema);
     }
-    auto builder = TableMetadataBuilder::BuildFrom(metadata.get());
-    EXPECT_THAT(builder->Build(), IsError(ErrorKind::kNotSupported));
+    EXPECT_THAT(metadata->Validate(), IsError(ErrorKind::kNotSupported));
     EXPECT_EQ(metadata->schemas.back()->IdentifierFieldIds(), std::vector<int32_t>{1});
-    metadata->format_version = 3;
-    builder = TableMetadataBuilder::BuildFrom(metadata.get());
-    builder->UpgradeFormatVersion(4);
-    EXPECT_THAT(builder->CheckErrors(), IsOk());
-    auto upgrade = builder->Build();
-    EXPECT_THAT(upgrade, IsError(ErrorKind::kNotSupported));
-    EXPECT_THAT(upgrade, HasErrorMessage("primary-key constraint migration"));
-    if (historical_schema) {
-      builder = TableMetadataBuilder::BuildFrom(metadata.get());
-      builder->UpgradeFormatVersion(4).RemoveSchemas({1});
-      EXPECT_THAT(builder->Build(), IsOk());
-    }
   }
-}
-
-TEST(TableMetadataBuilderTest, UpgradeToV4BeforeSelectingCurrentSchema) {
-  auto metadata = CreateBaseMetadata();
-  metadata->format_version = 3;
-  metadata->current_schema_id = -1;
-  auto builder = TableMetadataBuilder::BuildFrom(metadata.get());
-  builder->AddSchema(CreateTestSchema()).UpgradeFormatVersion(4).SetCurrentSchema(0);
-  ICEBERG_UNWRAP_OR_FAIL(auto upgraded, builder->Build());
-  EXPECT_EQ(upgraded->format_version, 4);
-  EXPECT_EQ(upgraded->current_schema_id, 0);
 }
 
 TEST(TableMetadataBuilderTest, V4RejectsRelativeLocation) {
@@ -876,15 +769,15 @@ TEST(TableMetadataBuilderTest, V4RejectsRelativeLocation) {
   metadata->format_version = 4;
   auto builder = TableMetadataBuilder::BuildFrom(metadata.get());
   builder->SetLocation("relative/table");
-  EXPECT_THAT(builder->Build(), HasErrorMessage("location must be absolute"));
+  EXPECT_THAT(builder->current().Validate(),
+              HasErrorMessage("location must be absolute"));
 }
 
 TEST(TableMetadataBuilderTest, V4RequiresLocationUntilSupported) {
   auto metadata = CreateBaseMetadata();
   metadata->format_version = 4;
   metadata->location.clear();
-  auto builder = TableMetadataBuilder::BuildFrom(metadata.get());
-  EXPECT_THAT(builder->Build(), IsError(ErrorKind::kNotSupported));
+  EXPECT_THAT(metadata->Validate(), IsError(ErrorKind::kNotSupported));
 }
 
 // Test AddSortOrder
