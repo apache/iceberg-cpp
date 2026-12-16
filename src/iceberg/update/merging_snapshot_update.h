@@ -29,7 +29,6 @@
 #include <unordered_set>
 #include <vector>
 
-#include "iceberg/delete_file_index.h"
 #include "iceberg/iceberg_export.h"
 #include "iceberg/manifest/manifest_filter_manager.h"
 #include "iceberg/manifest/manifest_merge_manager.h"
@@ -275,14 +274,6 @@ class ICEBERG_EXPORT MergingSnapshotUpdate : public SnapshotUpdate {
                                          const PartitionSet& partition_set,
                                          const std::shared_ptr<Snapshot>& parent,
                                          std::shared_ptr<FileIO> io);
-
-  /// \brief Build a DeleteFileIndex of delete files added since starting_snapshot_id.
-  static Result<std::unique_ptr<DeleteFileIndex>> AddedDeleteFiles(
-      const TableMetadata& metadata, std::optional<int64_t> starting_snapshot_id,
-      std::shared_ptr<Expression> data_filter,
-      std::shared_ptr<PartitionSet> partition_set,
-      const std::shared_ptr<Snapshot>& parent, std::shared_ptr<FileIO> io,
-      bool case_sensitive = true);
 
   /// \brief Return an error if any snapshot after starting_snapshot_id, or from
   /// the beginning if unset, added a deletion vector that conflicts with DVs being
