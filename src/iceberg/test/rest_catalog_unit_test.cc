@@ -435,6 +435,22 @@ TEST_F(RestCatalogLoadTableTest, OAuthRefreshRunsOnAuthExecutorWhenEnabled) {
   }
 }
 
+TEST_F(RestCatalogLoadTableTest, OmitsDefaultSnapshotsParameter) {
+  for (bool explicit_all : {false, true}) {
+    SCOPED_TRACE(explicit_all);
+    std::unordered_map<std::string, std::string> props;
+    if (explicit_all) {
+      props["snapshot-loading-mode"] = "ALL";
+    }
+    ICEBERG_UNWRAP_OR_FAIL(auto root, MakeCatalog(no_plan_endpoint_set_, "", props));
+    ICEBERG_UNWRAP_OR_FAIL(auto catalog, root->AsCatalog());
+    EXPECT_CALL(*mock_client_, Get(::testing::EndsWith("/tables/my_table"),
+                                   ::testing::IsEmpty(), _, _, _))
+        .WillOnce(Return(HttpResponse(200, kLoadTableDefaultResponse)));
+    ASSERT_THAT(catalog->LoadTable(identifier_), IsOk());
+  }
+}
+
 TEST_F(RestCatalogLoadTableTest, InitializationUsesMergedServerConfig) {
   CatalogConfig server_config{
       .defaults = {{"header.X-Default", "default"}, {"header.X-Shared", "default"}},

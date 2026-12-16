@@ -1003,8 +1003,6 @@ Result<LoadTableResult> RestCatalog::LoadTableInternal(const TableIdentifier& id
   std::unordered_map<std::string, std::string> params;
   if (snapshot_mode_ == SnapshotMode::kRefs) {
     params["snapshots"] = "refs";
-  } else {
-    params["snapshots"] = "all";
   }
 
   ICEBERG_ASSIGN_OR_RAISE(const auto response,
