@@ -24,6 +24,7 @@
 #include <limits>
 #include <ranges>
 #include <string_view>
+#include <utility>
 
 #include <arrow/array.h>
 #include <arrow/buffer.h>
@@ -51,6 +52,7 @@
 #include "iceberg/expression/expressions.h"
 #include "iceberg/expression/predicate.h"
 #include "iceberg/file_reader.h"
+#include "iceberg/file_writer.h"
 #include "iceberg/metadata_columns.h"
 #include "iceberg/name_mapping.h"
 #include "iceberg/parquet/parquet_bloom_row_group_filter_internal.h"
@@ -142,6 +144,30 @@ class ParquetBloomFilterTest : public ::testing::Test {
     schema_ = std::make_shared<Schema>(
         std::vector<SchemaField>{SchemaField::MakeOptional(1, "key", std::move(type)),
                                  SchemaField::MakeRequired(2, "value", int64())});
+  }
+
+  Result<std::unique_ptr<::parquet::ParquetFileReader>> WriteWithIceberg(
+      WriterProperties properties, const std::string& json) {
+    properties.Set(WriterProperties::kParquetCompression, std::string("uncompressed"));
+    ICEBERG_ASSIGN_OR_RAISE(
+        auto writer, WriterFactoryRegistry::Open(FileFormatType::kParquet,
+                                                 {.path = path_,
+                                                  .schema = schema_,
+                                                  .io = io_,
+                                                  .properties = std::move(properties)}));
+    ArrowSchema c_schema;
+    ICEBERG_RETURN_UNEXPECTED(ToArrowSchema(*schema_, &c_schema));
+    ICEBERG_ARROW_ASSIGN_OR_RETURN(auto type, ::arrow::ImportType(&c_schema));
+    ICEBERG_ARROW_ASSIGN_OR_RETURN(auto array,
+                                   ::arrow::json::ArrayFromJSONString(type, json));
+    ArrowArray data;
+    ICEBERG_ARROW_RETURN_NOT_OK(::arrow::ExportArray(*array, &data));
+    ICEBERG_RETURN_UNEXPECTED(writer->Write(&data));
+    ICEBERG_RETURN_UNEXPECTED(writer->Close());
+    ICEBERG_ASSIGN_OR_RAISE(auto input, arrow::OpenArrowInputStream(io_, path_));
+    auto reader = ::parquet::ParquetFileReader::Open(input);
+    metadata_ = reader->metadata();
+    return reader;
   }
 
   Status Write(bool statistics = false,
@@ -295,6 +321,108 @@ class ParquetBloomFilterTest : public ::testing::Test {
     }
   }
 };
+
+TEST_F(ParquetBloomFilterTest, IcebergWriterEnablesBloomPerColumnAndRowGroup) {
+  auto properties = WriterProperties::FromMap({
+      {"write.parquet.max-row-group-rows", "2"},
+      {"write.parquet.bloom-filter-enabled.column.key", "TRUE"},
+      {"write.parquet.bloom-filter-enabled.column.value", "false"},
+      {"write.parquet.bloom-filter-enabled.column.missing", "true"},
+      {"write.parquet.bloom-filter-max-bytes", "4096"},
+  });
+  ICEBERG_UNWRAP_OR_FAIL(auto reader,
+                         WriteWithIceberg(std::move(properties),
+                                          "[[0,0],[10,1],[5,2],[15,3],[null,4],[10,5]]"));
+  ASSERT_EQ(metadata_->num_row_groups(), 3);
+  for (int i = 0; i < metadata_->num_row_groups(); ++i) {
+    auto group = metadata_->RowGroup(i);
+    EXPECT_TRUE(group->ColumnChunk(0)->bloom_filter_offset().has_value());
+    EXPECT_FALSE(group->ColumnChunk(1)->bloom_filter_offset().has_value());
+    auto bloom = reader->GetBloomFilterReader().RowGroup(i)->GetColumnBloomFilter(0);
+    ASSERT_NE(bloom, nullptr);
+    EXPECT_EQ(bloom->GetBitsetSize(), 4096);
+  }
+  // Probe the Bloom filters directly so statistics and dictionaries cannot mask a miss.
+  CheckBloom(Expressions::Equal("key", Literal::Int(5)), {false, true, false});
+  CheckBloom(Expressions::In("key", {Literal::Int(0), Literal::Int(5)}),
+             {true, true, false});
+}
+
+TEST_F(ParquetBloomFilterTest, IcebergWriterResolvesNestedPathsAndSizesFilters) {
+  SetKeyType(std::make_shared<ListType>(
+      SchemaField::MakeOptional(3, ListType::kElementName, int32())));
+  auto properties = WriterProperties::FromMap({
+      {"write.parquet.bloom-filter-enabled.column.key.element", "true"},
+      {"write.parquet.bloom-filter-ndv.column.key.element", "1000"},
+      {"write.parquet.bloom-filter-fpp.column.key.element", "0.1"},
+      {"write.parquet.bloom-filter-enabled.column.value", "true"},
+      {"write.parquet.bloom-filter-adaptive-enabled", "true"},
+      {"write.parquet.bloom-filter-max-bytes", "4096"},
+  });
+  ICEBERG_UNWRAP_OR_FAIL(auto reader,
+                         WriteWithIceberg(std::move(properties), "[[[1,2],0],[[3],1]]"));
+  auto group = reader->GetBloomFilterReader().RowGroup(0);
+  // An explicit NDV overrides adaptive sizing, even for a low-cardinality column.
+  auto bloom = group->GetColumnBloomFilter(0);
+  ASSERT_NE(bloom, nullptr);
+  EXPECT_EQ(bloom->GetBitsetSize(),
+            ::parquet::BlockSplitBloomFilter::OptimalNumOfBytes(1000, 0.1));
+  EXPECT_TRUE(bloom->FindHash(bloom->Hash(int32_t{3})));
+  auto adaptive = group->GetColumnBloomFilter(1);
+  ASSERT_NE(adaptive, nullptr);
+  EXPECT_LT(adaptive->GetBitsetSize(), 4096);
+  EXPECT_TRUE(adaptive->FindHash(adaptive->Hash(int64_t{1})));
+}
+
+TEST_F(ParquetBloomFilterTest, IcebergWriterCapsExplicitNdvAtByteLimit) {
+  auto properties = WriterProperties::FromMap({
+      {"write.parquet.bloom-filter-enabled.column.key", "true"},
+      {"write.parquet.bloom-filter-ndv.column.key", "1000000"},
+      {"write.parquet.bloom-filter-max-bytes", "3072"},
+  });
+  ICEBERG_UNWRAP_OR_FAIL(auto reader, WriteWithIceberg(std::move(properties), "[[1,0]]"));
+  auto bloom = reader->GetBloomFilterReader().RowGroup(0)->GetColumnBloomFilter(0);
+  ASSERT_NE(bloom, nullptr);
+  // Arrow rounds bitset sizes to powers of two. Rounding up would exceed the cap.
+  EXPECT_EQ(bloom->GetBitsetSize(), 2048);
+  EXPECT_TRUE(bloom->FindHash(bloom->Hash(int32_t{1})));
+  EXPECT_FALSE(metadata_->RowGroup(0)->ColumnChunk(1)->bloom_filter_offset().has_value());
+}
+
+TEST_F(ParquetBloomFilterTest, IcebergWriterSkipsBooleanAndImplicitlyDisabledColumns) {
+  SetKeyType(boolean());
+  auto properties = WriterProperties::FromMap({
+      {"write.parquet.bloom-filter-enabled.column.key", "true"},
+      {"write.parquet.bloom-filter-fpp.column.value", "0.01"},
+  });
+  ASSERT_THAT(WriteWithIceberg(std::move(properties), "[[true,0],[false,1]]"), IsOk());
+  auto group = metadata_->RowGroup(0);
+  EXPECT_FALSE(group->ColumnChunk(0)->bloom_filter_offset().has_value());
+  EXPECT_FALSE(group->ColumnChunk(1)->bloom_filter_offset().has_value());
+}
+
+TEST_F(ParquetBloomFilterTest, IcebergWriterRejectsInvalidBloomProperties) {
+  for (const auto& [key, value] : std::vector<std::pair<std::string, std::string>>{
+           {"write.parquet.bloom-filter-max-bytes", "0"},
+           {"write.parquet.bloom-filter-max-bytes", "31"},
+           {"write.parquet.bloom-filter-fpp.column.key", "0"},
+           {"write.parquet.bloom-filter-fpp.column.key", "1"},
+           {"write.parquet.bloom-filter-fpp.column.key", "nan"},
+           {"write.parquet.bloom-filter-ndv.column.key", "0"},
+           {"write.parquet.bloom-filter-ndv.column.key", "abc"}}) {
+    SCOPED_TRACE(key + "=" + value);
+    auto properties = WriterProperties::FromMap({
+        {"write.parquet.bloom-filter-enabled.column.key", "true"},
+        {key, value},
+    });
+    auto result = WriterFactoryRegistry::Open(FileFormatType::kParquet,
+                                              {.path = path_,
+                                               .schema = schema_,
+                                               .io = io_,
+                                               .properties = std::move(properties)});
+    EXPECT_THAT(result, IsError(ErrorKind::kInvalidArgument));
+  }
+}
 
 TEST_F(ParquetBloomFilterTest, EqualityMembershipAndInclusiveBooleanRules) {
   ASSERT_THAT(Write(true, "[[0,0],[10,1],[5,2],[15,3],[0,4],[10,5]]"), IsOk());
