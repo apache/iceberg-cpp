@@ -215,6 +215,24 @@ INSTANTIATE_TEST_SUITE_P(StagedUpgrades, InMemoryCatalogStagedFormatUpgradeTest,
                            return "V" + std::to_string(info.param) + "ToV3";
                          });
 
+TEST_F(InMemoryCatalogTest, RejectsV4UpgradeWithoutChangingTable) {
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeRequired(1, "id", int64())});
+  TableIdentifier ident{.name = "v3_table"};
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table,
+      catalog_->CreateTable(ident, schema, PartitionSpec::Unpartitioned(),
+                            SortOrder::Unsorted(), GenerateTestTableLocation(ident.name),
+                            {{"format-version", "3"}}));
+  ICEBERG_UNWRAP_OR_FAIL(auto update, table->NewUpdateProperties());
+  update->Set("format-version", "4");
+  EXPECT_THAT(update->Commit(), IsError(ErrorKind::kInvalidArgument));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto loaded, catalog_->LoadTable(ident));
+  EXPECT_EQ(loaded->metadata()->format_version, 3);
+  EXPECT_EQ(loaded->metadata_file_location(), table->metadata_file_location());
+}
+
 class InMemoryCatalogInvalidFormatVersionTest
     : public InMemoryCatalogTest,
       public ::testing::WithParamInterface<std::tuple<bool, std::string>> {};

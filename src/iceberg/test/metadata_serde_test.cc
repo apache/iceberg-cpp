@@ -17,9 +17,12 @@
  * under the License.
  */
 
+#include <cstdint>
 #include <limits>
-#include <optional>
+#include <memory>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -133,6 +136,20 @@ nlohmann::json HistoricalSortOrderWithDroppedFieldMetadataJson(
   })"_json;
   metadata_json["default-sort-order-id"] = default_sort_order_id;
   return metadata_json;
+}
+
+nlohmann::json RootManifestSnapshotJson() {
+  return nlohmann::json::parse(R"({
+    "snapshot-id": 1,
+    "sequence-number": 1,
+    "timestamp-ms": 1000,
+    "root-manifest": "metadata/root.avro",
+    "root-size-in-bytes": 4096,
+    "summary": {"operation": "append"},
+    "schema-id": 0,
+    "first-row-id": 0,
+    "added-rows": 10
+  })");
 }
 
 void AssertTableCounterJsonIntegers(const TableMetadata& metadata, const char* field,
@@ -556,6 +573,101 @@ TEST(MetadataSerdeTest, RejectsInvalidTableMetadataIntegers) {
   }
   for (const auto* field : {"current-snapshot-id", "last-updated-ms"}) {
     check_field(field, uint64_t{1} << 63);
+  }
+}
+
+TEST(MetadataSerdeTest, RejectsV4BeforeEnablement) {
+  ReadTableMetadataExpectError("TableMetadataV4ValidMinimal.json",
+                               "Cannot read unsupported version: 4");
+}
+
+TEST(MetadataSerdeTest, SerializationRejectsNullSnapshots) {
+  auto snapshot_json = RootManifestSnapshotJson();
+  snapshot_json.erase("root-manifest");
+  snapshot_json.erase("root-size-in-bytes");
+  snapshot_json["manifest-list"] = "s3://bucket/metadata/legacy.avro";
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, SnapshotFromJson(snapshot_json));
+  auto valid = std::shared_ptr<Snapshot>(std::move(snapshot));
+  for (int version : {1, 2, 3, 4}) {
+    SCOPED_TRACE(version);
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto metadata, ReadTableMetadataFromResource("TableMetadataV2ValidMinimal.json"));
+    metadata->format_version = version;
+    for (bool null_first : {false, true}) {
+      metadata->snapshots = null_first
+                                ? std::vector<std::shared_ptr<Snapshot>>{nullptr, valid}
+                                : std::vector<std::shared_ptr<Snapshot>>{valid, nullptr};
+      auto result = ToJson(*metadata);
+      EXPECT_THAT(result, IsError(ErrorKind::kInvalidArgument));
+      EXPECT_THAT(result, HasErrorMessage("Cannot write null snapshot"));
+    }
+  }
+}
+
+TEST(MetadataSerdeTest, ValidatesV4SnapshotCounters) {
+  auto json = RootManifestSnapshotJson();
+  json["first-row-id"] = 100;
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, SnapshotFromJson(json));
+  TableMetadata metadata;
+  metadata.format_version = 4;
+  metadata.location = "s3://bucket/table";
+  metadata.snapshots.emplace_back(std::move(snapshot));
+
+  metadata.last_sequence_number = 0;
+  metadata.next_row_id = 110;
+  EXPECT_THAT(metadata.Validate(), HasErrorMessage("last-sequence-number"));
+  metadata.last_sequence_number = 1;
+  metadata.next_row_id = 99;
+  EXPECT_THAT(metadata.Validate(), HasErrorMessage("next-row-id"));
+
+  // Added rows may overestimate assignments, and expired snapshots may have
+  // advanced the counters.
+  for (int64_t sequence : {1, 2}) {
+    for (int64_t next_row_id : {100, 105, 120}) {
+      SCOPED_TRACE(sequence);
+      SCOPED_TRACE(next_row_id);
+      metadata.last_sequence_number = sequence;
+      metadata.next_row_id = next_row_id;
+      EXPECT_THAT(metadata.Validate(), IsOk());
+    }
+  }
+}
+
+TEST(MetadataSerdeTest, V4RejectsInvalidSnapshotRoots) {
+  for (const auto* field :
+       {"root-size-in-bytes", "sequence-number", "first-row-id", "added-rows"}) {
+    for (bool missing : {false, true}) {
+      SCOPED_TRACE(field);
+      SCOPED_TRACE(missing);
+      auto json = RootManifestSnapshotJson();
+      if (missing) {
+        json.erase(field);
+      } else {
+        json[field] = -1;
+      }
+      ICEBERG_UNWRAP_OR_FAIL(auto snapshot, SnapshotFromJson(json));
+      EXPECT_THAT(snapshot->Validate(4, /*is_new_snapshot=*/false),
+                  HasErrorMessage(field));
+    }
+  }
+}
+
+TEST(MetadataSerdeTest, SnapshotValidationUsesTableFormatVersion) {
+  ICEBERG_UNWRAP_OR_FAIL(auto root, SnapshotFromJson(RootManifestSnapshotJson()));
+  ICEBERG_UNWRAP_OR_FAIL(auto legacy, SnapshotFromJson(R"({
+    "snapshot-id": 1, "timestamp-ms": 1000,
+    "manifest-list": "s3://bucket/metadata/legacy.avro"
+  })"_json));
+  for (int8_t version : {1, 2, 3, 4}) {
+    SCOPED_TRACE(version);
+    auto status = root->Validate(version, /*is_new_snapshot=*/false);
+    if (version < TableMetadata::kMinFormatVersionRootManifest) {
+      EXPECT_THAT(status, IsError(ErrorKind::kValidationFailed));
+      EXPECT_THAT(status, HasErrorMessage("root-manifest requires format version"));
+    } else {
+      EXPECT_THAT(status, IsOk());
+    }
+    EXPECT_THAT(legacy->Validate(version, /*is_new_snapshot=*/false), IsOk());
   }
 }
 
