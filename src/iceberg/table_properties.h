@@ -142,12 +142,23 @@ class ICEBERG_EXPORT TableProperties : public ConfigBase<TableProperties> {
       "write.parquet.row-group-check-max-record-count", 10'000};
   inline static Entry<int32_t> kDeleteParquetRowGroupCheckMaxRecordCount{
       "write.delete.parquet.row-group-check-max-record-count", 10'000};
+
+  /// Maximum bitset size per column and row group. Arrow requires at least 32 bytes.
   inline static Entry<int32_t> kParquetBloomFilterMaxBytes{
       "write.parquet.bloom-filter-max-bytes", 1024 * 1024};  // 1 MB
+  /// Allow the writer to shrink filters for columns without an explicit NDV.
+  inline static Entry<bool> kParquetBloomFilterAdaptiveEnabled{
+      "write.parquet.bloom-filter-adaptive-enabled", false};
+  /// Target false positive probability per column, defaulting to 0.01.
   inline static std::string_view kParquetBloomFilterColumnFppPrefix{
       "write.parquet.bloom-filter-fpp.column."};
+  /// Expected number of distinct values per row group for a column.
+  inline static std::string_view kParquetBloomFilterColumnNdvPrefix{
+      "write.parquet.bloom-filter-ndv.column."};
+  /// Append the Iceberg column name to enable a Bloom filter. Disabled by default.
   inline static std::string_view kParquetBloomFilterColumnEnabledPrefix{
       "write.parquet.bloom-filter-enabled.column."};
+
   inline static std::string_view kParquetColumnStatsEnabledPrefix{
       "write.parquet.stats-enabled.column."};
 

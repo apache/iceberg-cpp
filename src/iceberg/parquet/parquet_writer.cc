@@ -21,8 +21,11 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
+#include <numeric>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
@@ -35,6 +38,7 @@
 #include <arrow/util/compression.h>
 #include <arrow/util/key_value_metadata.h>
 #include <parquet/arrow/writer.h>
+#include <parquet/bloom_filter.h>
 #include <parquet/file_writer.h>
 #include <parquet/properties.h>
 
@@ -43,8 +47,11 @@
 #include "iceberg/parquet/parquet_metrics_internal.h"
 #include "iceberg/parquet/parquet_schema_util_internal.h"
 #include "iceberg/schema_internal.h"
+#include "iceberg/table_properties.h"
 #include "iceberg/type.h"
 #include "iceberg/util/macros.h"
+#include "iceberg/util/property_util.h"
+#include "iceberg/util/string_util.h"
 #include "iceberg/util/visit_type.h"
 
 namespace iceberg::parquet {
@@ -234,6 +241,88 @@ Result<std::optional<int32_t>> ParseCodecLevel(const WriterProperties& propertie
   return level;
 }
 
+// Arrow sizes a power-of-two bitset from NDV and FPP, with no byte-limit option.
+// Find the largest NDV that fits using the same rounding as the Parquet writer.
+int64_t LimitBloomFilterNdv(int64_t ndv, double fpp, int64_t max_bytes) {
+  using Bloom = ::parquet::BlockSplitBloomFilter;
+  if (std::cmp_less_equal(Bloom::OptimalNumOfBytes(ndv, fpp), max_bytes)) {
+    return ndv;
+  }
+  int64_t lower = 0;
+  int64_t upper = ndv;
+  while (upper - lower > 1) {
+    const auto mid = std::midpoint(lower, upper);
+    if (std::cmp_less_equal(Bloom::OptimalNumOfBytes(mid, fpp), max_bytes)) {
+      lower = mid;
+    } else {
+      upper = mid;
+    }
+  }
+  return lower;
+}
+
+Status ConfigureBloomFilters(const WriterOptions& options,
+                             const ::parquet::SchemaDescriptor& schema,
+                             ::parquet::WriterProperties::Builder& builder) {
+  const auto& properties = options.properties;
+  auto enabled =
+      properties.Extract(TableProperties::kParquetBloomFilterColumnEnabledPrefix);
+  if (enabled.empty()) {
+    return {};
+  }
+
+  const auto& limit = TableProperties::kParquetBloomFilterMaxBytes;
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto max_bytes,
+      PropertyUtil::PropertyAsInt64(properties.configs(), limit.key(), limit.value()));
+  constexpr auto kMinBytes = ::parquet::BlockSplitBloomFilter::kMinimumBloomFilterBytes;
+  ICEBERG_PRECHECK(std::cmp_greater_equal(max_bytes, kMinBytes), "{} must be at least {}",
+                   limit.key(), kMinBytes);
+  const auto& adaptive = TableProperties::kParquetBloomFilterAdaptiveEnabled;
+  const bool fold = PropertyUtil::PropertyAsBoolean(properties.configs(), adaptive.key(),
+                                                    adaptive.value());
+  auto fpps = properties.Extract(TableProperties::kParquetBloomFilterColumnFppPrefix);
+  auto ndvs = properties.Extract(TableProperties::kParquetBloomFilterColumnNdvPrefix);
+
+  // Iceberg names and physical Parquet paths differ for list and map children.
+  for (int i = 0; i < schema.num_columns(); ++i) {
+    const auto* column = schema.Column(i);
+    if (column->physical_type() == ::parquet::Type::BOOLEAN) {
+      continue;  // Arrow does not support Bloom filters for booleans.
+    }
+    ICEBERG_ASSIGN_OR_RAISE(
+        auto name, options.schema->FindColumnNameById(column->schema_node()->field_id()));
+    if (!name) {
+      continue;
+    }
+    auto entry = enabled.find(std::string(*name));
+    if (entry == enabled.end() || !StringUtils::ParseBoolean(entry->second)) {
+      continue;
+    }
+
+    double fpp = 0.01;
+    if (auto it = fpps.find(entry->first); it != fpps.end()) {
+      ICEBERG_ASSIGN_OR_RAISE(fpp, StringUtils::ParseNumber<double>(it->second));
+      ICEBERG_PRECHECK(fpp > 0 && fpp < 1,
+                       "Bloom filter FPP for {} must be between 0 and 1", *name);
+    }
+    // Without an explicit NDV, start at the byte limit and optionally let Arrow
+    // fold the filter before writing. An explicit NDV takes precedence.
+    auto ndv_it = ndvs.find(entry->first);
+    int64_t ndv = std::numeric_limits<int64_t>::max();
+    if (ndv_it != ndvs.end()) {
+      ICEBERG_ASSIGN_OR_RAISE(ndv, StringUtils::ParseNumber<int64_t>(ndv_it->second));
+      ICEBERG_PRECHECK(ndv > 0, "Bloom filter NDV for {} must be positive", *name);
+    }
+    ndv = LimitBloomFilterNdv(ndv, fpp, max_bytes);
+    ICEBERG_PRECHECK(ndv > 0, "Bloom filter for {} cannot fit in {} bytes", *name,
+                     max_bytes);
+    builder.enable_bloom_filter(
+        column->path(), {.ndv = ndv, .fpp = fpp, .fold = fold && ndv_it == ndvs.end()});
+  }
+  return {};
+}
+
 }  // namespace
 
 class ParquetWriter::Impl {
@@ -254,14 +343,17 @@ class ParquetWriter::Impl {
     if (compression_level.has_value()) {
       properties_builder.compression_level(compression_level.value());
     }
-    auto writer_properties = properties_builder.memory_pool(pool_)->build();
-    auto arrow_writer_properties = ::parquet::default_arrow_writer_properties();
 
     ArrowSchema c_schema;
     ICEBERG_RETURN_UNEXPECTED(ToArrowSchema(*schema_, &c_schema));
     ICEBERG_ARROW_ASSIGN_OR_RETURN(arrow_schema_, ::arrow::ImportSchema(&c_schema));
 
     ICEBERG_ASSIGN_OR_RAISE(parquet_schema_, ToParquetSchema(*schema_));
+    ICEBERG_RETURN_UNEXPECTED(
+        ConfigureBloomFilters(options, *parquet_schema_, properties_builder));
+    auto writer_properties = properties_builder.memory_pool(pool_)->build();
+    auto arrow_writer_properties = ::parquet::default_arrow_writer_properties();
+
     auto schema_node = std::static_pointer_cast<::parquet::schema::GroupNode>(
         parquet_schema_->schema_root());
 
