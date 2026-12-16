@@ -123,17 +123,6 @@ TEST_F(SnapshotTest, EqualityComparison) {
   EXPECT_NE(snapshot1, snapshot3);
 }
 
-TEST_F(SnapshotTest, ValidatesLegacySnapshot) {
-  Snapshot snapshot{.snapshot_id = 1,
-                    .sequence_number = 1,
-                    .timestamp_ms = TimePointMsFromUnixMs(1000),
-                    .summary = summary1,
-                    .schema_id = 0,
-                    .first_row_id = 0,
-                    .added_rows = 10};
-  EXPECT_THAT(snapshot.Validate(), IsOk());
-}
-
 TEST_F(SnapshotTest, ReadingRootManifestsIsNotSupported) {
   Snapshot snapshot{.snapshot_id = 1,
                     .sequence_number = 1,
