@@ -26,7 +26,6 @@
 #include <string>
 #include <unordered_map>
 
-#include "iceberg/catalog/rest/constant.h"
 #include "iceberg/catalog/rest/http_request.h"
 #include "iceberg/catalog/rest/iceberg_rest_export.h"
 #include "iceberg/catalog/rest/type_fwd.h"
@@ -65,23 +64,15 @@ class ICEBERG_REST_EXPORT HttpResponse {
 };
 
 /// \brief Transport settings shared by the config, init and catalog clients.
-///
-/// Property names and defaults mirror the Java `HTTPClient` (`rest.client.*`).
 struct ICEBERG_REST_EXPORT HttpClientOptions {
-  /// `rest.client.connection-timeout-ms`; Java defaults to three minutes.
-  /// Zero disables the configured connection deadline.
-  std::optional<int64_t> connection_timeout_ms = kDefaultConnectionTimeoutMs;
-  /// `rest.client.socket-timeout-ms`, the maximum transfer inactivity.
-  /// Unset or zero leaves it unbounded.
-  std::optional<int32_t> socket_timeout_ms;
+  /// `rest.client.connection-timeout-ms`. Zero uses the libcurl default.
+  int64_t connection_timeout_ms = 0;
+  /// `rest.client.socket-timeout-ms`. Total time per attempt, unlimited at zero.
+  int64_t socket_timeout_ms = 0;
   /// `rest.client.max-retries`, the maximum number of retries per request.
   int max_retries = 5;
   /// `rest.client.user-agent`; unset sends `iceberg-cpp/<version>`.
   std::optional<std::string> user_agent;
-  /// `rest.client.idempotency-key-lifetime`, parsed from an ISO-8601 duration.
-  /// A positive server-advertised lifetime enables retries based on a key.
-  /// Unset or zero prevents a key from making a non-idempotent request retryable.
-  std::optional<std::chrono::milliseconds> idempotency_key_lifetime;
 
   static Result<HttpClientOptions> FromProperties(
       const std::unordered_map<std::string, std::string>& properties);
@@ -93,15 +84,15 @@ struct ICEBERG_REST_EXPORT HttpClientOptions {
 /// concurrent calls to Authenticate().
 class ICEBERG_REST_EXPORT HttpClient {
  public:
-  /// \brief Create a client using Java-style transport options.
+  /// \brief Create a client with transport and retry options.
   static std::shared_ptr<HttpClient> Make(
       std::unordered_map<std::string, std::string> default_headers = {},
       HttpClientOptions options = {}, std::optional<std::string> base_uri = std::nullopt);
-  /// \brief Construct with a connection timeout and a legacy total request timeout.
-  /// \param connection_timeout,socket_timeout Zero leaves requests unbounded.
+
+  /// \param connection_timeout Connection time limit. Zero uses the libcurl default.
+  /// \param socket_timeout Total time per attempt. Zero leaves it unbounded.
   explicit HttpClient(std::unordered_map<std::string, std::string> default_headers = {},
-                      std::chrono::milliseconds connection_timeout =
-                          std::chrono::milliseconds(kDefaultConnectionTimeoutMs),
+                      std::chrono::milliseconds connection_timeout = {},
                       std::chrono::milliseconds socket_timeout = {},
                       std::optional<std::string> base_uri = std::nullopt);
   virtual ~HttpClient();
@@ -123,7 +114,7 @@ class ICEBERG_REST_EXPORT HttpClient {
       const std::unordered_map<std::string, std::string>& headers,
       const ErrorHandler& error_handler, auth::AuthSession& session);
 
-  /// \brief Sends a POST request with form data.
+  /// \brief Sends a form POST once. OAuth refresh manages its own retries.
   virtual Result<HttpResponse> PostForm(
       const std::string& path,
       const std::unordered_map<std::string, std::string>& form_data,
@@ -144,10 +135,6 @@ class ICEBERG_REST_EXPORT HttpClient {
 
  private:
   class ConnectionPools;
-  struct WithOptions {};
-  HttpClient(WithOptions, std::unordered_map<std::string, std::string> default_headers,
-             HttpClientOptions options, std::chrono::milliseconds request_timeout,
-             std::optional<std::string> base_uri);
 
   /// \brief Build a request URI from this client's base URI and a path.
   Result<std::string> RequestUri(const std::string& path) const;
@@ -156,12 +143,11 @@ class ICEBERG_REST_EXPORT HttpClient {
   Result<HttpResponse> Execute(HttpMethod method, const std::string& url,
                                HttpHeaders headers, std::string body,
                                const ErrorHandler& error_handler,
-                               auth::AuthSession& session);
+                               auth::AuthSession& session, int max_retries);
 
   std::optional<std::string> base_uri_;
   HttpClientOptions options_;
   HttpHeaders default_headers_;
-  std::chrono::milliseconds request_timeout_{};
   std::unique_ptr<ConnectionPools> connection_pools_;
 };
 
