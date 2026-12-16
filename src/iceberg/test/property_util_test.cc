@@ -82,7 +82,7 @@ TEST(PropertyUtilTest, ApplySchemaChangesHandlesAllColumnPrefixes) {
 
   ASSERT_EQ(TableProperties::column_property_prefixes().size(), 8);
   for (auto prefix_view : TableProperties::column_property_prefixes()) {
-    const std::string prefix(prefix_view);
+    std::string prefix(prefix_view);
     ICEBERG_UNWRAP_OR_FAIL(
         auto updated,
         PropertyUtil::ApplySchemaChanges(
