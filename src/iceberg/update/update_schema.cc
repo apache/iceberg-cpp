@@ -43,6 +43,7 @@
 #include "iceberg/util/error_collector.h"
 #include "iceberg/util/formatter.h"  // IWYU pragma: keep
 #include "iceberg/util/macros.h"
+#include "iceberg/util/property_util.h"
 #include "iceberg/util/string_util.h"
 #include "iceberg/util/type_util.h"
 #include "iceberg/util/visit_type.h"
@@ -697,9 +698,25 @@ Result<UpdateSchema::ApplyResult> UpdateSchema::Apply() {
         std::move(updated_mapping_json);
   }
 
+  ICEBERG_ASSIGN_OR_RAISE(auto new_properties, PropertyUtil::ApplySchemaChanges(
+                                                   properties, *schema_, *new_schema));
+  for (const auto& [key, value] : new_properties) {
+    auto it = properties.find(key);
+    if (it == properties.end() || it->second != value) {
+      updated_props[key] = value;
+    }
+  }
+  std::unordered_set<std::string> removed_props;
+  for (const auto& key : std::views::keys(properties)) {
+    if (!new_properties.contains(key)) {
+      removed_props.insert(key);
+    }
+  }
+
   return ApplyResult{.schema = std::move(new_schema),
                      .new_last_column_id = last_column_id_,
-                     .updated_props = std::move(updated_props)};
+                     .updated_props = std::move(updated_props),
+                     .removed_props = std::move(removed_props)};
 }
 
 UpdateSchema& UpdateSchema::AddColumnInternal(std::optional<std::string_view> parent,

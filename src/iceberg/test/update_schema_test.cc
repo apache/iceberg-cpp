@@ -38,10 +38,12 @@
 #include "iceberg/table.h"
 #include "iceberg/table_identifier.h"
 #include "iceberg/table_metadata.h"
+#include "iceberg/table_properties.h"
 #include "iceberg/test/matchers.h"
 #include "iceberg/test/mock_io.h"
 #include "iceberg/test/test_resource.h"
 #include "iceberg/type.h"
+#include "iceberg/update/update_properties.h"
 #include "iceberg/util/checked_cast.h"
 #include "iceberg/util/uuid.h"
 
@@ -1204,6 +1206,76 @@ TEST_F(UpdateSchemaTest, RenameColumnWithDotsInName) {
                          result.schema->FindFieldByName("name.with.dots"));
   ASSERT_TRUE(new_field_opt.has_value());
   EXPECT_EQ(*new_field_opt->get().type(), *string());
+}
+
+TEST_F(UpdateSchemaTest, RenameColumnUpdatesColumnProperties) {
+  const auto old_key = std::string(TableProperties::kMetricModeColumnConfPrefix) + "y";
+  const auto new_key = std::string(TableProperties::kMetricModeColumnConfPrefix) + "y2";
+
+  ICEBERG_UNWRAP_OR_FAIL(auto set_mode, table_->NewUpdateProperties());
+  set_mode->Set(old_key, "full");
+  ASSERT_THAT(set_mode->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto with_mode, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto rename, with_mode->NewUpdateSchema());
+  rename->RenameColumn("y", "y2");
+  ASSERT_THAT(rename->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto renamed, catalog_->LoadTable(table_ident_));
+  const auto& properties = renamed->metadata()->properties.configs();
+  EXPECT_FALSE(properties.contains(old_key));
+  EXPECT_THAT(properties, ::testing::Contains(::testing::Pair(new_key, "full")));
+}
+
+TEST_F(UpdateSchemaTest, RenameParentUpdatesNestedColumnProperties) {
+  const std::string prefix(TableProperties::kMetricModeColumnConfPrefix);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto add, table_->NewUpdateSchema());
+  add->AddColumn("point", std::make_shared<StructType>(std::vector<SchemaField>{
+                              SchemaField::MakeOptional(100, "lat", float64())}));
+  ASSERT_THAT(add->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto with_struct, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto set_mode, with_struct->NewUpdateProperties());
+  set_mode->Set(prefix + "point.lat", "full");
+  ASSERT_THAT(set_mode->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto with_mode, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto rename, with_mode->NewUpdateSchema());
+  rename->RenameColumn("point", "location");
+  ASSERT_THAT(rename->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto renamed, catalog_->LoadTable(table_ident_));
+  EXPECT_THAT(
+      renamed->metadata()->properties.configs(),
+      ::testing::UnorderedElementsAre(::testing::Pair(prefix + "location.lat", "full")));
+}
+
+TEST_F(UpdateSchemaTest, ChainedRenameAndDeleteUpdateColumnProperties) {
+  const std::string prefix(TableProperties::kMetricModeColumnConfPrefix);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto add, table_->NewUpdateSchema());
+  add->AddColumn("extra", string());
+  ASSERT_THAT(add->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto with_extra, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto set_mode, with_extra->NewUpdateProperties());
+  set_mode->Set(prefix + "x", "full")
+      .Set(prefix + "y", "counts")
+      .Set(prefix + "extra", "none")
+      .Set("unrelated", "value");
+  ASSERT_THAT(set_mode->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto with_mode, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto update, with_mode->NewUpdateSchema());
+  update->RenameColumn("x", "y").RenameColumn("y", "y2").DeleteColumn("extra");
+  ASSERT_THAT(update->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto updated, catalog_->LoadTable(table_ident_));
+  EXPECT_THAT(updated->metadata()->properties.configs(),
+              ::testing::UnorderedElementsAre(::testing::Pair(prefix + "y", "full"),
+                                              ::testing::Pair(prefix + "y2", "counts"),
+                                              ::testing::Pair("unrelated", "value")));
 }
 
 TEST_F(UpdateSchemaTest, RenameMissingColumnFails) {

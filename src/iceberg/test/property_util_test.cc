@@ -26,6 +26,12 @@
 
 #include <gtest/gtest.h>
 
+#include "iceberg/schema.h"
+#include "iceberg/schema_field.h"
+#include "iceberg/table_properties.h"
+#include "iceberg/test/matchers.h"
+#include "iceberg/type.h"
+
 namespace iceberg {
 
 namespace {
@@ -64,6 +70,43 @@ TEST(PropertyUtilTest, NonBooleanValueReadsAsFalse) {
     EXPECT_EQ(PropertyUtil::PropertyAsOptionalBoolean(Properties(value), kKey), false)
         << value;
   }
+}
+
+TEST(PropertyUtilTest, ApplySchemaChangesHandlesAllColumnPrefixes) {
+  const Schema old_schema({SchemaField::MakeOptional(1, "a", int64()),
+                           SchemaField::MakeOptional(2, "b", int64()),
+                           SchemaField::MakeOptional(3, "c", int64())});
+  const Schema new_schema({SchemaField::MakeOptional(1, "a2", int64()),  // renamed
+                                                                         // deleted b
+                           SchemaField::MakeOptional(3, "c", int64())});
+
+  ASSERT_EQ(TableProperties::column_property_prefixes().size(), 8);
+  for (auto prefix_view : TableProperties::column_property_prefixes()) {
+    const std::string prefix(prefix_view);
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto updated,
+        PropertyUtil::ApplySchemaChanges(
+            {{prefix + "a", "1"}, {prefix + "b", "2"}, {prefix + "c", "3"}, {"a", "4"}},
+            old_schema, new_schema));
+    const std::unordered_map<std::string, std::string> expected = {
+        {prefix + "a2", "1"}, {prefix + "c", "3"}, {"a", "4"}};
+    EXPECT_EQ(updated, expected);
+  }
+}
+
+TEST(PropertyUtilTest, ApplySchemaChangesWithUnresolvedColumn) {
+  const std::string prefix(TableProperties::kMetricModeColumnConfPrefix);
+  const Schema old_schema({SchemaField::MakeOptional(1, "a", int64())});
+  const Schema new_schema({SchemaField::MakeOptional(1, "b", int64())});
+
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto updated,
+      PropertyUtil::ApplySchemaChanges(
+          {{prefix + "a", "full"}, {prefix + "b", "none"}, {prefix + "other", "counts"}},
+          old_schema, new_schema));
+  const std::unordered_map<std::string, std::string> expected = {
+      {prefix + "b", "full"}, {prefix + "other", "counts"}};
+  EXPECT_EQ(updated, expected);
 }
 
 }  // namespace iceberg
