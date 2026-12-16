@@ -16,6 +16,7 @@
 # under the License.
 
 .github/copilot-instructions.md
+.github/pull_request_template.md
 .gitignore
 .gitmodules
 CLAUDE.md
