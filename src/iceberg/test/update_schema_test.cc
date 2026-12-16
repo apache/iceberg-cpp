@@ -32,6 +32,7 @@
 #include <gtest/gtest.h>
 
 #include "iceberg/catalog/memory/in_memory_catalog.h"
+#include "iceberg/constants.h"
 #include "iceberg/expression/literal.h"
 #include "iceberg/schema.h"
 #include "iceberg/schema_field.h"
@@ -160,7 +161,7 @@ class UpdateSchemaDefaultValueTest : public UpdateSchemaTest {
 
     ICEBERG_UNWRAP_OR_FAIL(auto metadata,
                            ReadTableMetadataFromResource("TableMetadataV2Valid.json"));
-    metadata->format_version = TableMetadata::kMinFormatVersionDefaultValues;
+    metadata->format_version = kMinFormatVersionDefaultValues;
     metadata->next_row_id = TableMetadata::kInitialRowId;
     RegisterTable(std::move(metadata));
   }

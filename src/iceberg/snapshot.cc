@@ -27,7 +27,6 @@
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/manifest/manifest_list.h"
 #include "iceberg/manifest/manifest_reader.h"
-#include "iceberg/table_metadata.h"
 #include "iceberg/util/macros.h"
 #include "iceberg/util/string_util.h"
 
@@ -166,34 +165,32 @@ Result<std::optional<int64_t>> Snapshot::FirstRowId() const { return first_row_i
 
 Result<std::optional<int64_t>> Snapshot::AddedRows() const { return added_rows; }
 
-Status Snapshot::Validate(int8_t format_version, bool is_new_snapshot) const {
-  if (is_new_snapshot && format_version >= TableMetadata::kMinFormatVersionRootManifest) {
-    ICEBERG_CHECK(root_manifest.has_value(),
-                  "New v{} snapshots require root-manifest instead of manifest-list",
-                  format_version);
-  }
+Status Snapshot::Validate() const {
   if (root_manifest.has_value()) {
-    ICEBERG_CHECK(format_version >= TableMetadata::kMinFormatVersionRootManifest,
-                  "root-manifest requires format version {}",
-                  TableMetadata::kMinFormatVersionRootManifest);
     ICEBERG_CHECK(manifest_list.empty(),
                   "root-manifest cannot coexist with manifest-list");
     ICEBERG_CHECK(!root_manifest->empty(), "Snapshot root-manifest cannot be empty");
     ICEBERG_CHECK(root_size_in_bytes.has_value() && root_size_in_bytes.value() >= 0,
                   "Snapshot requires a non-negative root-size-in-bytes");
-    ICEBERG_CHECK(sequence_number > 0, "V{} snapshots require a positive sequence-number",
-                  format_version);
-    ICEBERG_CHECK(first_row_id.has_value() && first_row_id.value() >= 0,
-                  "V{} snapshots require a non-negative first-row-id", format_version);
-    ICEBERG_CHECK(added_rows.has_value() && added_rows.value() >= 0,
-                  "V{} snapshots require non-negative added-rows", format_version);
-    const auto operation = Operation();
-    ICEBERG_CHECK(operation.has_value() && (operation == DataOperation::kAppend ||
-                                            operation == DataOperation::kReplace ||
-                                            operation == DataOperation::kOverwrite ||
-                                            operation == DataOperation::kDelete),
-                  "V{} snapshots require a valid operation in summary", format_version);
+    ICEBERG_CHECK(sequence_number > 0,
+                  "Snapshot with a root manifest requires a positive sequence-number");
+    ICEBERG_CHECK(first_row_id.has_value(),
+                  "Snapshot with a root manifest requires first-row-id");
   }
+
+  const auto operation = Operation();
+  if (root_manifest || operation) {
+    ICEBERG_CHECK(
+        operation == DataOperation::kAppend || operation == DataOperation::kReplace ||
+            operation == DataOperation::kOverwrite || operation == DataOperation::kDelete,
+        "Invalid snapshot operation in snapshot summary");
+  }
+  ICEBERG_CHECK(!first_row_id || *first_row_id >= 0,
+                "Invalid first-row-id (cannot be negative): {}", *first_row_id);
+  ICEBERG_CHECK(!added_rows || *added_rows >= 0,
+                "Invalid added-rows (cannot be negative): {}", *added_rows);
+  ICEBERG_CHECK(!first_row_id || added_rows,
+                "Invalid added-rows (required when first-row-id is set): null");
   return {};
 }
 

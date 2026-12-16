@@ -27,6 +27,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include "iceberg/constants.h"
 #include "iceberg/expression/literal.h"
 #include "iceberg/json_serde_internal.h"
 #include "iceberg/partition_field.h"
@@ -646,28 +647,36 @@ TEST(MetadataSerdeTest, V4RejectsInvalidSnapshotRoots) {
         json[field] = -1;
       }
       ICEBERG_UNWRAP_OR_FAIL(auto snapshot, SnapshotFromJson(json));
-      EXPECT_THAT(snapshot->Validate(4, /*is_new_snapshot=*/false),
-                  HasErrorMessage(field));
+      EXPECT_THAT(snapshot->Validate(), HasErrorMessage(field));
     }
   }
 }
 
 TEST(MetadataSerdeTest, SnapshotValidationUsesTableFormatVersion) {
-  ICEBERG_UNWRAP_OR_FAIL(auto root, SnapshotFromJson(RootManifestSnapshotJson()));
-  ICEBERG_UNWRAP_OR_FAIL(auto legacy, SnapshotFromJson(R"({
-    "snapshot-id": 1, "timestamp-ms": 1000,
+  ICEBERG_UNWRAP_OR_FAIL(std::shared_ptr<Snapshot> root,
+                         SnapshotFromJson(RootManifestSnapshotJson()));
+  EXPECT_THAT(root->Validate(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(std::shared_ptr<Snapshot> legacy, SnapshotFromJson(R"({
+    "snapshot-id": 2, "timestamp-ms": 1000,
     "manifest-list": "s3://bucket/metadata/legacy.avro"
   })"_json));
+  TableMetadata metadata{};
+  metadata.location = "s3://bucket/table";
+  metadata.next_row_id = 10;
   for (int8_t version : {1, 2, 3, 4}) {
     SCOPED_TRACE(version);
-    auto status = root->Validate(version, /*is_new_snapshot=*/false);
-    if (version < TableMetadata::kMinFormatVersionRootManifest) {
+    metadata.format_version = version;
+    metadata.last_sequence_number = version == 1 ? 0 : 1;
+    metadata.snapshots = {legacy};
+    EXPECT_THAT(metadata.Validate(), IsOk());
+    metadata.snapshots.push_back(root);
+    auto status = metadata.Validate();
+    if (version < kMinFormatVersionRootManifest) {
       EXPECT_THAT(status, IsError(ErrorKind::kValidationFailed));
       EXPECT_THAT(status, HasErrorMessage("root-manifest requires format version"));
     } else {
       EXPECT_THAT(status, IsOk());
     }
-    EXPECT_THAT(legacy->Validate(version, /*is_new_snapshot=*/false), IsOk());
   }
 }
 
