@@ -17,9 +17,14 @@
  * under the License.
  */
 
+#include <cstdint>
+#include <fstream>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -133,6 +138,25 @@ nlohmann::json HistoricalSortOrderWithDroppedFieldMetadataJson(
   })"_json;
   metadata_json["default-sort-order-id"] = default_sort_order_id;
   return metadata_json;
+}
+
+nlohmann::json V4MetadataJson() {
+  std::ifstream file(GetResourcePath("TableMetadataV4ValidMinimal.json"));
+  return nlohmann::json::parse(file);
+}
+
+nlohmann::json RootManifestSnapshotJson() {
+  return nlohmann::json::parse(R"({
+    "snapshot-id": 1,
+    "sequence-number": 1,
+    "timestamp-ms": 1000,
+    "root-manifest": "metadata/root.avro",
+    "root-size-in-bytes": 4096,
+    "summary": {"operation": "append"},
+    "schema-id": 0,
+    "first-row-id": 0,
+    "added-rows": 10
+  })");
 }
 
 void AssertTableCounterJsonIntegers(const TableMetadata& metadata, const char* field,
@@ -556,6 +580,235 @@ TEST(MetadataSerdeTest, RejectsInvalidTableMetadataIntegers) {
   }
   for (const auto* field : {"current-snapshot-id", "last-updated-ms"}) {
     check_field(field, uint64_t{1} << 63);
+  }
+}
+
+TEST(MetadataSerdeTest, V4RoundTrip) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto metadata, ReadTableMetadataFromResource("TableMetadataV4ValidMinimal.json"));
+  EXPECT_EQ(metadata->format_version, 4);
+  EXPECT_EQ(metadata->next_row_id, 0);
+  EXPECT_TRUE(metadata->snapshots.empty());
+  EXPECT_FALSE(metadata->table_uuid.empty());
+  ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(*metadata));
+  EXPECT_EQ(json["format-version"], 4);
+  EXPECT_EQ(json["next-row-id"], 0);
+  ICEBERG_UNWRAP_OR_FAIL(auto parsed, TableMetadataFromJson(json));
+  EXPECT_EQ(*metadata, *parsed);
+}
+
+TEST(MetadataSerdeTest, SerializationRejectsNullSnapshots) {
+  auto snapshot_json = RootManifestSnapshotJson();
+  snapshot_json.erase("root-manifest");
+  snapshot_json.erase("root-size-in-bytes");
+  snapshot_json["manifest-list"] = "s3://bucket/metadata/legacy.avro";
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, SnapshotFromJson(snapshot_json));
+  auto valid = std::shared_ptr<Snapshot>(std::move(snapshot));
+  for (int version : {1, 2, 3, 4}) {
+    SCOPED_TRACE(version);
+    auto json = V4MetadataJson();
+    json["format-version"] = version;
+    ICEBERG_UNWRAP_OR_FAIL(auto metadata, TableMetadataFromJson(json));
+    for (bool null_first : {false, true}) {
+      metadata->snapshots = null_first
+                                ? std::vector<std::shared_ptr<Snapshot>>{nullptr, valid}
+                                : std::vector<std::shared_ptr<Snapshot>>{valid, nullptr};
+      auto result = ToJson(*metadata);
+      EXPECT_THAT(result, IsError(ErrorKind::kInvalidArgument));
+      EXPECT_THAT(result, HasErrorMessage("Cannot write null snapshot"));
+    }
+  }
+}
+
+TEST(MetadataSerdeTest, V4RequiresLocationUntilSupported) {
+  for (bool explicit_null : {false, true}) {
+    auto json = V4MetadataJson();
+    if (explicit_null) {
+      json["location"] = nullptr;
+    } else {
+      json.erase("location");
+    }
+    ICEBERG_UNWRAP_OR_FAIL(auto metadata, TableMetadataFromJson(json));
+    EXPECT_THAT(metadata->Validate(), IsError(ErrorKind::kNotSupported));
+  }
+}
+
+TEST(MetadataSerdeTest, V4RejectsRelativeLocationAndMissingRequiredFields) {
+  auto json = V4MetadataJson();
+  json["location"] = "relative/table";
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata, TableMetadataFromJson(json));
+  auto status = metadata->Validate();
+  EXPECT_THAT(status, IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(status, HasErrorMessage("location must be absolute"));
+  json = V4MetadataJson();
+  json.erase("next-row-id");
+  EXPECT_FALSE(TableMetadataFromJson(json).has_value());
+}
+
+TEST(MetadataSerdeTest, V4RootManifestRoundTrip) {
+  auto snapshot_json = RootManifestSnapshotJson();
+  snapshot_json["first-row-id"] = 100;
+  auto json = V4MetadataJson();
+  json["snapshots"] = nlohmann::json::array({snapshot_json});
+  json["last-sequence-number"] = 1;
+  json["next-row-id"] = 110;
+  for (std::string_view field : {"last-sequence-number", "next-row-id"}) {
+    SCOPED_TRACE(field);
+    auto invalid = json;
+    invalid[field] = field == "last-sequence-number" ? 0 : 99;
+    ICEBERG_UNWRAP_OR_FAIL(auto metadata, TableMetadataFromJson(invalid));
+    auto result = metadata->Validate();
+    EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(result, HasErrorMessage(field));
+  }
+  // added-rows may overestimate assignments. Newer expired snapshots may also
+  // have advanced the counters.
+  for (int64_t sequence : {1, 2}) {
+    for (int64_t next_row_id : {100, 105, 120}) {
+      SCOPED_TRACE(sequence);
+      SCOPED_TRACE(next_row_id);
+      json["last-sequence-number"] = sequence;
+      json["next-row-id"] = next_row_id;
+      ICEBERG_UNWRAP_OR_FAIL(auto metadata, TableMetadataFromJson(json));
+      EXPECT_THAT(metadata->Validate(), IsOk());
+      ASSERT_EQ(metadata->snapshots.size(), 1);
+      auto snapshot = metadata->snapshots.front();
+      EXPECT_EQ(snapshot->root_manifest, "metadata/root.avro");
+      EXPECT_EQ(snapshot->root_size_in_bytes, 4096);
+      EXPECT_TRUE(snapshot->manifest_list.empty());
+      ICEBERG_UNWRAP_OR_FAIL(auto serialized, ToJson(*metadata));
+      EXPECT_EQ(serialized["snapshots"][0], snapshot_json);
+      EXPECT_FALSE(serialized["snapshots"][0].contains("manifest-list"));
+      ICEBERG_UNWRAP_OR_FAIL(auto parsed, TableMetadataFromJson(serialized));
+      EXPECT_EQ(parsed->snapshots.front()->root_manifest, snapshot->root_manifest);
+      EXPECT_EQ(parsed->last_sequence_number, sequence);
+      EXPECT_EQ(parsed->next_row_id, next_row_id);
+    }
+  }
+}
+
+TEST(MetadataSerdeTest, V4RejectsInvalidSnapshotRoots) {
+  for (const auto* field :
+       {"root-size-in-bytes", "sequence-number", "first-row-id", "added-rows"}) {
+    for (bool missing : {false, true}) {
+      SCOPED_TRACE(field);
+      SCOPED_TRACE(missing);
+      auto json = RootManifestSnapshotJson();
+      if (missing) {
+        json.erase(field);
+      } else {
+        json[field] = -1;
+      }
+      auto table_json = V4MetadataJson();
+      table_json["last-sequence-number"] = 1;
+      table_json["next-row-id"] = 10;
+      table_json["snapshots"] = nlohmann::json::array({json});
+      ICEBERG_UNWRAP_OR_FAIL(auto metadata, TableMetadataFromJson(table_json));
+      EXPECT_THAT(metadata->Validate(), HasErrorMessage(field));
+    }
+  }
+}
+
+TEST(MetadataSerdeTest, SnapshotValidationUsesTableFormatVersion) {
+  for (int version : {1, 2, 3, 4}) {
+    SCOPED_TRACE(version);
+    auto json = V4MetadataJson();
+    json["format-version"] = version;
+    json["last-sequence-number"] = 1;
+    json["next-row-id"] = 10;
+    json["snapshots"] = nlohmann::json::array({RootManifestSnapshotJson()});
+    ICEBERG_UNWRAP_OR_FAIL(auto metadata, TableMetadataFromJson(json));
+    auto status = metadata->Validate();
+    if (version < TableMetadata::kMinFormatVersionRootManifest) {
+      EXPECT_THAT(status, IsError(ErrorKind::kValidationFailed));
+      EXPECT_THAT(status, HasErrorMessage("root-manifest requires format version"));
+    } else {
+      EXPECT_THAT(status, IsOk());
+    }
+    // A snapshot written in v1 can be retained after a table upgrade.
+    json["snapshots"] = R"([{
+      "snapshot-id": 1, "timestamp-ms": 1000,
+      "manifest-list": "s3://bucket/metadata/legacy.avro"
+    }])"_json;
+    ICEBERG_UNWRAP_OR_FAIL(auto legacy_metadata, TableMetadataFromJson(json));
+    EXPECT_THAT(legacy_metadata->Validate(), IsOk());
+  }
+}
+
+TEST(MetadataSerdeTest, V4IgnoresLegacyIdentifiersAndRejectsUnimplementedConstraints) {
+  auto json = V4MetadataJson();
+  json["schemas"][0]["identifier-field-ids"] = {999};
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata, TableMetadataFromJson(json));
+  EXPECT_THAT(metadata->Validate(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto schema, metadata->Schema());
+  EXPECT_TRUE(schema->IdentifierFieldIds().empty());
+  ICEBERG_UNWRAP_OR_FAIL(auto serialized, ToJson(*metadata));
+  EXPECT_FALSE(serialized["schemas"][0].contains("identifier-field-ids"));
+  for (const auto* field : {"constraints", "last-constraint-id"}) {
+    json = V4MetadataJson();
+    json[field] = field == std::string_view("constraints")
+                      ? nlohmann::json::array({{{"constraint-id", 1}}})
+                      : nlohmann::json(1);
+    EXPECT_THAT(TableMetadataFromJson(json), IsError(ErrorKind::kNotSupported));
+  }
+  for (const auto& malformed_schema : std::vector<nlohmann::json>{nullptr, 1, "schema"}) {
+    json = V4MetadataJson();
+    json["schemas"] = nlohmann::json::array({malformed_schema});
+    EXPECT_FALSE(TableMetadataFromJson(json).has_value());
+  }
+}
+
+TEST(MetadataSerdeTest, V4ConstraintFieldsRequireTheirDeclaredJsonTypes) {
+  auto json = V4MetadataJson();
+  json["constraints"] = nlohmann::json::array();
+  json["last-constraint-id"] = 0;
+  EXPECT_THAT(TableMetadataFromJson(json), IsOk());
+  for (const auto* field : {"constraints", "last-constraint-id"}) {
+    auto nullable = json;
+    nullable[field] = nullptr;
+    EXPECT_THAT(TableMetadataFromJson(nullable), IsOk());
+  }
+  for (const auto& value : std::vector<nlohmann::json>{"constraints", true, 0, 0.0,
+                                                       nlohmann::json::object()}) {
+    SCOPED_TRACE(value.dump());
+    json = V4MetadataJson();
+    json["constraints"] = value;
+    auto result = TableMetadataFromJson(json);
+    EXPECT_THAT(result, IsError(ErrorKind::kJsonParseError));
+    EXPECT_THAT(result, HasErrorMessage("constraints"));
+  }
+  for (const auto& value : std::vector<nlohmann::json>{
+           "0", true, 0.0, 1.5, 2147483648LL, -2147483649LL, 18446744073709551615ULL,
+           nlohmann::json::array(), nlohmann::json::object()}) {
+    SCOPED_TRACE(value.dump());
+    json = V4MetadataJson();
+    json["last-constraint-id"] = value;
+    auto result = TableMetadataFromJson(json);
+    EXPECT_THAT(result, IsError(ErrorKind::kJsonParseError));
+    EXPECT_THAT(result, HasErrorMessage("last-constraint-id"));
+  }
+}
+
+TEST(MetadataSerdeTest, V4RootOperationValidationIsSharedAcrossMetadataPaths) {
+  for (const auto& operation :
+       std::vector<std::optional<std::string>>{std::nullopt, "", "invalid"}) {
+    auto json = RootManifestSnapshotJson();
+    if (operation.has_value()) {
+      json["summary"]["operation"] = operation.value();
+    } else {
+      json["summary"].erase("operation");
+    }
+    auto table_json = V4MetadataJson();
+    table_json["last-sequence-number"] = 1;
+    table_json["next-row-id"] = 10;
+    table_json["snapshots"] = nlohmann::json::array({json});
+    ICEBERG_UNWRAP_OR_FAIL(auto metadata, TableMetadataFromJson(table_json));
+    EXPECT_THAT(metadata->Validate(), HasErrorMessage("valid operation"));
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto base, ReadTableMetadataFromResource("TableMetadataV4ValidMinimal.json"));
+    auto builder = TableMetadataBuilder::BuildFrom(base.get());
+    builder->AddSnapshot(metadata->snapshots.front());
+    EXPECT_THAT(builder->Build(), HasErrorMessage("valid operation"));
   }
 }
 

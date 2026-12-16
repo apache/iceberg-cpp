@@ -72,9 +72,13 @@ struct ICEBERG_EXPORT MetadataLogEntry {
 /// (4) Map<String, SnapshotRef>
 struct ICEBERG_EXPORT TableMetadata {
   static constexpr int8_t kDefaultTableFormatVersion = 2;
-  static constexpr int8_t kSupportedTableFormatVersion = 3;
   static constexpr int8_t kMinFormatVersionRowLineage = 3;
   static constexpr int8_t kMinFormatVersionDefaultValues = 3;
+  static constexpr int8_t kMinFormatVersionOptionalLocation = 4;
+  static constexpr int8_t kMinFormatVersionRootManifest = 4;
+  static constexpr int8_t kMinFormatVersionMonotonicTimestamps = 4;
+  static constexpr int8_t kMinFormatVersionConstraints = 4;
+  static constexpr int8_t kSupportedTableFormatVersion = 4;
   static constexpr int64_t kInitialSequenceNumber = 0;
   static constexpr int64_t kInitialRowId = 0;
 
@@ -92,7 +96,8 @@ struct ICEBERG_EXPORT TableMetadata {
   int8_t format_version;
   /// A UUID that identifies the table
   std::string table_uuid;
-  /// The table's base location
+  /// The table's base location. An absolute URI is required in format version 4
+  /// and later.
   std::string location;
   /// The table's highest assigned sequence number
   int64_t last_sequence_number;
