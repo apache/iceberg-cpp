@@ -19,22 +19,91 @@
 
 #include "iceberg/catalog/rest/http_client.h"
 
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <climits>
+#include <cstdint>
+#include <ctime>
+#include <iomanip>
+#include <locale>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <random>
+#include <sstream>
+#include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include <cpr/cpr.h>
+#include <curl/curl.h>
 
 #include "iceberg/catalog/rest/auth/auth_session.h"
+#include "iceberg/catalog/rest/catalog_properties.h"
 #include "iceberg/catalog/rest/constant.h"
 #include "iceberg/catalog/rest/error_handlers.h"
+#include "iceberg/catalog/rest/http_client_internal.h"
 #include "iceberg/catalog/rest/rest_util.h"
 #include "iceberg/result.h"
 #include "iceberg/util/macros.h"
 #include "iceberg/util/url_encoder.h"
 
 namespace iceberg::rest {
+
+namespace {
+
+// Property names follow the Java HTTPClient.
+constexpr std::string_view kRestMaxRetries = "rest.client.max-retries";
+constexpr std::string_view kRestUserAgent = "rest.client.user-agent";
+
+// Parse an integer property. Error messages name the property but never
+// echo its value, since server-provided configuration may reach these options.
+template <typename Int>
+Status ParseIntegerProperty(
+    const std::unordered_map<std::string, std::string>& properties, std::string_view name,
+    Int& target) {
+  auto it = properties.find(std::string(name));
+  if (it == properties.end()) return {};
+  std::string_view value = it->second;
+  // Integer.parseInt/parseLong accept an explicit leading plus sign.
+  if (value.starts_with('+')) {
+    value.remove_prefix(1);
+    if (value.starts_with('-')) {
+      return InvalidArgument("Invalid integer HTTP client property '{}'", name);
+    }
+  }
+  Int parsed{};
+  auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), parsed);
+  if (ec != std::errc{} || end != value.data() + value.size()) {
+    return InvalidArgument("Invalid integer HTTP client property '{}'", name);
+  }
+  target = parsed;
+  return {};
+}
+
+}  // namespace
+
+Result<HttpClientOptions> HttpClientOptions::FromProperties(
+    const std::unordered_map<std::string, std::string>& properties) {
+  HttpClientOptions options;
+  ICEBERG_RETURN_UNEXPECTED(ParseIntegerProperty(
+      properties, RestCatalogProperties::kClientConnectionTimeoutMs.key(),
+      options.connection_timeout_ms));
+  ICEBERG_RETURN_UNEXPECTED(ParseIntegerProperty(
+      properties, RestCatalogProperties::kClientSocketTimeoutMs.key(),
+      options.socket_timeout_ms));
+  ICEBERG_RETURN_UNEXPECTED(
+      ParseIntegerProperty(properties, kRestMaxRetries, options.max_retries));
+  if (options.max_retries <= 0) {
+    return InvalidArgument("HTTP client property '{}' must be positive", kRestMaxRetries);
+  }
+  if (auto it = properties.find(std::string(kRestUserAgent)); it != properties.end()) {
+    options.user_agent = it->second;
+  }
+  return options;
+}
 
 class HttpResponse::Impl {
  public:
@@ -60,7 +129,6 @@ class HttpResponse::Impl {
 };
 
 HttpResponse::HttpResponse() = default;
-
 HttpResponse::HttpResponse(int32_t status_code, std::string body) {
   cpr::Response cpr_response;
   cpr_response.status_code = status_code;
@@ -82,6 +150,147 @@ std::unordered_map<std::string, std::string> HttpResponse::headers() const {
 
 namespace {
 
+constexpr std::string_view kHeaderRetryAfter = "Retry-After";
+
+/// \brief HTTP methods whose repetition is safe (RFC 9110 idempotent methods).
+bool IsIdempotent(HttpMethod method) {
+  switch (method) {
+    case HttpMethod::kGet:
+    case HttpMethod::kHead:
+    case HttpMethod::kDelete:
+    case HttpMethod::kPut:
+      return true;
+    default:
+      return false;
+  }
+}
+
+/// \brief Request-execution I/O failures eligible for Java-style retries.
+/// An empty reply corresponds to NoHttpResponseException. Premature entity
+/// closure, malformed responses, DNS, connect, TLS and timeout errors are excluded.
+bool IsRetriableTransportError(cpr::ErrorCode code) {
+  switch (code) {
+    case cpr::ErrorCode::GOT_NOTHING:
+    case cpr::ErrorCode::SEND_ERROR:
+    case cpr::ErrorCode::RECV_ERROR:
+    case cpr::ErrorCode::HTTP2:
+    case cpr::ErrorCode::HTTP2_STREAM:
+      return true;
+    default:
+      return false;
+  }
+}
+
+std::chrono::milliseconds Backoff(int64_t exec_count) {
+  if (exec_count <= 0) return std::chrono::milliseconds::zero();
+  return std::chrono::milliseconds(
+      1000 * (exec_count > 7 ? int64_t{64} : int64_t{1} << (exec_count - 1)));
+}
+
+// Parse the three HTTP-date formats. curl_getdate also accepts non-HTTP
+// formats and normalizes invalid dates such as February 31.
+std::optional<std::chrono::sys_seconds> ParseHttpDate(
+    std::string_view value, std::chrono::system_clock::time_point now) {
+  namespace chrono = std::chrono;
+  if (value.size() < 24 || value.size() > 33) return std::nullopt;
+
+  std::string text(value);
+  const char* format = "%a, %d %b %Y %H:%M:%S GMT";  // IMF-fixdate
+  const bool rfc850 = value.size() != 24 && value[3] != ',';
+  if (value.size() == 24) {
+    format = "%a %b %d %H:%M:%S %Y";  // asctime
+    // Normalize the space-padded day without relying on platform support for %e.
+    if (text[8] == '0') return std::nullopt;
+    if (text[8] == ' ') text[8] = '0';
+  } else if (rfc850) {
+    format = "%A, %d-%b-%y %H:%M:%S GMT";
+  }
+
+  std::tm tm{};
+  std::istringstream input(text);
+  input.imbue(std::locale::classic());
+  if (!(input >> std::get_time(&tm, format)) || tm.tm_sec > 59) return std::nullopt;
+  if (rfc850) {
+    // RFC 9110 uses a rolling 50-year cutoff for two-digit years.
+    const auto today = chrono::floor<chrono::days>(now);
+    const int cutoff = static_cast<int>(chrono::year_month_day{today}.year()) + 50;
+    const int yy = tm.tm_year % 100;
+    tm.tm_year = (cutoff - yy) / 100 * 100 + yy - 1900;
+  }
+
+  if (tm.tm_year < 0 || tm.tm_year > 8099) return std::nullopt;
+  const auto date = chrono::year{tm.tm_year + 1900} / (tm.tm_mon + 1) / tm.tm_mday;
+  if (!date.ok()) return std::nullopt;
+  const chrono::sys_days day{date};
+  // get_time accepts flexible spacing and field widths. Require an exact match,
+  // including the actual weekday, before honoring a potentially long delay.
+  tm.tm_wday = static_cast<int>(chrono::weekday{day}.c_encoding());
+  std::ostringstream canonical;
+  canonical.imbue(std::locale::classic());
+  canonical << std::put_time(&tm, format);
+  if (canonical.str() != text) return std::nullopt;
+
+  return day + chrono::hours{tm.tm_hour} + chrono::minutes{tm.tm_min} +
+         chrono::seconds{tm.tm_sec};
+}
+
+std::optional<std::chrono::milliseconds> RetryAfter(
+    const cpr::Response& response, std::chrono::system_clock::time_point now) {
+  auto it = response.header.find(std::string(kHeaderRetryAfter));
+  if (it == response.header.end()) return std::nullopt;
+  auto value = std::string_view(it->second);
+  if (value.starts_with('+')) value.remove_prefix(1);
+  int64_t seconds = 0;
+  auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), seconds);
+  if (ec == std::errc{} && end == value.data() + value.size()) {
+    if (seconds <= 0) return std::nullopt;
+    if (seconds > INT64_MAX / 1000) return std::chrono::milliseconds{INT64_MAX};
+    return std::chrono::milliseconds(seconds * 1000);
+  }
+  const auto date = ParseHttpDate(it->second, now);
+  if (!date) return std::nullopt;
+  const auto now_ms = std::chrono::time_point_cast<std::chrono::milliseconds>(now);
+  if (*date <= now_ms) return std::nullopt;
+  return *date - now_ms;
+}
+
+}  // namespace
+
+namespace detail {
+
+bool ShouldRetry(const cpr::Response& response, HttpMethod method, int64_t exec_count,
+                 int max_retries, bool final_headers_complete) {
+  if (exec_count > max_retries) return false;
+  if (response.error) {
+    // A reset during the final headers is an execution failure. A failure while
+    // reading the response body must be propagated without replaying the request.
+    return (!final_headers_complete || response.status_code == 0) &&
+           IsIdempotent(method) && IsRetriableTransportError(response.error.code);
+  }
+  // A 503 with Retry-After does not establish whether a commit was applied.
+  // Replaying a POST can turn an unknown commit outcome into a conflict.
+  const auto code = response.status_code;
+  return code == 429 ||
+         (IsIdempotent(method) &&
+          (code == 408 || code == 500 || code == 502 || code == 503 || code == 504));
+}
+
+std::chrono::milliseconds RetryInterval(const cpr::Response& response, int64_t exec_count,
+                                        std::chrono::system_clock::time_point now) {
+  // HttpRequestRetryStrategy's I/O-exception overload defaults to no delay.
+  if (response.error) return std::chrono::milliseconds::zero();
+  if (auto retry_after = RetryAfter(response, now)) return *retry_after;
+  const auto delay = Backoff(exec_count);
+  thread_local std::mt19937 generator{std::random_device{}()};
+  std::uniform_int_distribution<int64_t> jitter(
+      0, std::max<int64_t>(1, delay.count() / 10) - 1);
+  return delay + std::chrono::milliseconds(jitter(generator));
+}
+
+}  // namespace detail
+
+namespace {
+
 /// \brief Default error type for unparseable REST responses.
 constexpr std::string_view kRestExceptionType = "RESTException";
 
@@ -98,7 +307,7 @@ const cpr::Redirect kNoFollowRedirects{/*maximum=*/0L, /*follow=*/false,
 
 /// \brief Merge default headers with per-request headers (per-request wins).
 HttpHeaders MergeHeaders(
-    const std::unordered_map<std::string, std::string>& default_headers,
+    const HttpHeaders& default_headers,
     const std::unordered_map<std::string, std::string>& request_headers) {
   HttpHeaders merged;
   for (const auto& [key, val] : default_headers) {
@@ -112,6 +321,80 @@ HttpHeaders MergeHeaders(
 
 cpr::Header ToCprHeader(const HttpRequest& request) {
   return {request.headers.begin(), request.headers.end()};
+}
+
+// CPR converts milliseconds to a native long, which is 32 bits on Windows.
+std::chrono::milliseconds Timeout(int64_t ms) {
+  return std::chrono::milliseconds(std::clamp<int64_t>(ms, 0, LONG_MAX));
+}
+
+struct Attempt {
+  cpr::Response response;
+  bool retry = false;
+};
+
+Result<Attempt> SendOnce(const cpr::ConnectionPool& pool, const HttpRequest& request,
+                         const HttpClientOptions& options, int64_t exec_count,
+                         int max_retries) {
+  Attempt attempt;
+  auto& response = attempt.response;
+  bool final_headers_complete = false;
+  cpr::Session session;
+  session.SetConnectionPool(pool);
+  session.SetConnectTimeout(cpr::ConnectTimeout{Timeout(options.connection_timeout_ms)});
+  session.SetTimeout(cpr::Timeout{Timeout(options.socket_timeout_ms)});
+  session.SetRedirect(kNoFollowRedirects);
+  session.SetUrl(cpr::Url{request.url});
+  session.SetHeader(ToCprHeader(request));
+  session.SetHeaderCallback(
+      cpr::HeaderCallback{[&](std::string_view header, intptr_t /*userdata*/) {
+        response.raw_header.append(header);
+        // Decide once at the end of the final headers. Trailers cannot enable retries.
+        if (final_headers_complete || (header != "\r\n" && header != "\n")) {
+          return true;
+        }
+        curl_easy_getinfo(session.GetCurlHolder()->handle, CURLINFO_RESPONSE_CODE,
+                          &response.status_code);
+        if (response.status_code < 200) return true;
+        final_headers_complete = true;
+        if (response.status_code < 400) return true;
+        attempt.retry =
+            detail::ShouldRetry(response, request.method, exec_count, max_retries);
+        // Stop before reading a potentially stalled error body.
+        return !attempt.retry;
+      }});
+
+  cpr::Response completed;
+  switch (request.method) {
+    case HttpMethod::kGet:
+      completed = session.Get();
+      break;
+    case HttpMethod::kHead:
+      completed = session.Head();
+      break;
+    case HttpMethod::kPost:
+      session.SetBody(cpr::Body{request.body});
+      completed = session.Post();
+      break;
+    case HttpMethod::kDelete:
+      completed = session.Delete();
+      break;
+    default:
+      return NotSupported("Unsupported HTTP method");
+  }
+
+  // Keep the CPR handle local to this attempt. An intentional abort at the
+  // final headers reports a write error that must not mask the HTTP status.
+  response.status_code = completed.status_code;
+  response.text = std::move(completed.text);
+  response.header = cpr::util::parseHeader(response.raw_header, &response.status_line,
+                                           &response.reason);
+  if (!attempt.retry) response.error = std::move(completed.error);
+  if (!final_headers_complete && response.error) {
+    attempt.retry = detail::ShouldRetry(response, request.method, exec_count, max_retries,
+                                        /*final_headers_complete=*/false);
+  }
+  return attempt;
 }
 
 /// \brief Append URL-encoded query parameters to a URL, sorted by key.
@@ -215,8 +498,10 @@ class HttpClient::ConnectionPools {
   template <typename Send>
   Result<HttpResponse> Run(const Send& send, const ErrorHandler& error_handler) {
     std::unique_ptr<cpr::ConnectionPool> pool = Acquire();
-    // Make() consumes the CPR response, freeing its curl handle before pool reuse.
-    Result<HttpResponse> response = HttpResponse::Impl::Make(send(*pool), error_handler);
+    Result<HttpResponse> response = [&]() -> Result<HttpResponse> {
+      ICEBERG_ASSIGN_OR_RAISE(auto result, send(*pool));
+      return HttpResponse::Impl::Make(std::move(result), error_handler);
+    }();
     Release(std::move(pool));
     return response;
   }
@@ -244,19 +529,28 @@ class HttpClient::ConnectionPools {
   std::vector<std::unique_ptr<cpr::ConnectionPool>> idle_;
 };
 
+std::shared_ptr<HttpClient> HttpClient::Make(
+    std::unordered_map<std::string, std::string> default_headers,
+    HttpClientOptions options, std::optional<std::string> base_uri) {
+  auto client = std::make_shared<HttpClient>(std::move(default_headers));
+  client->options_ = std::move(options);
+  client->base_uri_ = std::move(base_uri);
+  return client;
+}
+
 HttpClient::HttpClient(std::unordered_map<std::string, std::string> default_headers,
                        std::chrono::milliseconds connection_timeout,
                        std::chrono::milliseconds socket_timeout,
                        std::optional<std::string> base_uri)
-    : base_uri_{std::move(base_uri)},
-      default_headers_{std::move(default_headers)},
-      connection_timeout_{connection_timeout},
-      socket_timeout_{socket_timeout},
+    : base_uri_(std::move(base_uri)),
+      options_{.connection_timeout_ms = connection_timeout.count(),
+               .socket_timeout_ms = socket_timeout.count()},
+      default_headers_{default_headers.begin(), default_headers.end()},
       connection_pools_{std::make_unique<ConnectionPools>()} {
   // Set default Content-Type for all requests (including GET/HEAD/DELETE).
   // Many systems require that content type is set regardless, even on an empty body.
   default_headers_[kHeaderContentType] = kMimeTypeApplicationJson;
-  default_headers_[kHeaderUserAgent] = kUserAgent;
+  default_headers_.try_emplace(kHeaderAccept, kMimeTypeApplicationJson);
 }
 
 HttpClient::~HttpClient() = default;
@@ -279,23 +573,38 @@ Result<std::string> HttpClient::RequestUri(const std::string& path) const {
   return full_path;
 }
 
+Result<HttpResponse> HttpClient::Execute(HttpMethod method, const std::string& url,
+                                         HttpHeaders headers, std::string body,
+                                         const ErrorHandler& error_handler,
+                                         auth::AuthSession& session, int max_retries) {
+  headers.try_emplace(kHeaderUserAgent,
+                      options_.user_agent ? *options_.user_agent : kUserAgent);
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto request,
+      AuthenticateRequest(session, method, url, std::move(headers), std::move(body)));
+  return connection_pools_->Run(
+      [&](const cpr::ConnectionPool& pool) -> Result<cpr::Response> {
+        for (int64_t exec_count = 1;; ++exec_count) {
+          ICEBERG_ASSIGN_OR_RAISE(
+              auto attempt, SendOnce(pool, request, options_, exec_count, max_retries));
+          if (!attempt.retry) return std::move(attempt.response);
+          const auto delay = detail::RetryInterval(attempt.response, exec_count);
+          if (delay > std::chrono::milliseconds::zero()) {
+            std::this_thread::sleep_for(delay);
+          }
+        }
+      },
+      error_handler);
+}
+
 Result<HttpResponse> HttpClient::Get(
     const std::string& path, const std::unordered_map<std::string, std::string>& params,
     const std::unordered_map<std::string, std::string>& headers,
     const ErrorHandler& error_handler, auth::AuthSession& session) {
   ICEBERG_ASSIGN_OR_RAISE(auto request_uri, RequestUri(path));
   ICEBERG_ASSIGN_OR_RAISE(auto url, AppendQueryString(request_uri, params));
-  ICEBERG_ASSIGN_OR_RAISE(auto authenticated,
-                          AuthenticateRequest(session, HttpMethod::kGet, std::move(url),
-                                              MergeHeaders(default_headers_, headers)));
-  return connection_pools_->Run(
-      [&](const cpr::ConnectionPool& pool) {
-        return cpr::Get(cpr::Url{authenticated.url}, ToCprHeader(authenticated),
-                        kNoFollowRedirects, pool,
-                        cpr::ConnectTimeout{connection_timeout_},
-                        cpr::Timeout{socket_timeout_});
-      },
-      error_handler);
+  return Execute(HttpMethod::kGet, url, MergeHeaders(default_headers_, headers), "",
+                 error_handler, session, options_.max_retries);
 }
 
 Result<HttpResponse> HttpClient::Post(
@@ -303,18 +612,8 @@ Result<HttpResponse> HttpClient::Post(
     const std::unordered_map<std::string, std::string>& headers,
     const ErrorHandler& error_handler, auth::AuthSession& session) {
   ICEBERG_ASSIGN_OR_RAISE(auto request_uri, RequestUri(path));
-  ICEBERG_ASSIGN_OR_RAISE(
-      auto authenticated,
-      AuthenticateRequest(session, HttpMethod::kPost, std::move(request_uri),
-                          MergeHeaders(default_headers_, headers), body));
-  return connection_pools_->Run(
-      [&](const cpr::ConnectionPool& pool) {
-        return cpr::Post(cpr::Url{authenticated.url}, cpr::Body{authenticated.body},
-                         ToCprHeader(authenticated), kNoFollowRedirects, pool,
-                         cpr::ConnectTimeout{connection_timeout_},
-                         cpr::Timeout{socket_timeout_});
-      },
-      error_handler);
+  return Execute(HttpMethod::kPost, request_uri, MergeHeaders(default_headers_, headers),
+                 body, error_handler, session, options_.max_retries);
 }
 
 Result<HttpResponse> HttpClient::PostForm(
@@ -334,37 +633,18 @@ Result<HttpResponse> HttpClient::PostForm(
     encoded_body += '=';
     encoded_body += UrlEncoder::EncodeFormComponent(value);
   }
-  ICEBERG_ASSIGN_OR_RAISE(
-      auto authenticated,
-      AuthenticateRequest(session, HttpMethod::kPost, std::move(request_uri),
-                          MergeHeaders(default_headers_, form_headers),
-                          std::move(encoded_body)));
-  return connection_pools_->Run(
-      [&](const cpr::ConnectionPool& pool) {
-        return cpr::Post(cpr::Url{authenticated.url}, cpr::Body{authenticated.body},
-                         ToCprHeader(authenticated), kNoFollowRedirects, pool,
-                         cpr::ConnectTimeout{connection_timeout_},
-                         cpr::Timeout{socket_timeout_});
-      },
-      error_handler);
+  // OAuth refresh already retries, with its own close and expiration checks.
+  return Execute(HttpMethod::kPost, request_uri,
+                 MergeHeaders(default_headers_, form_headers), std::move(encoded_body),
+                 error_handler, session, /*max_retries=*/0);
 }
 
 Result<HttpResponse> HttpClient::Head(
     const std::string& path, const std::unordered_map<std::string, std::string>& headers,
     const ErrorHandler& error_handler, auth::AuthSession& session) {
   ICEBERG_ASSIGN_OR_RAISE(auto request_uri, RequestUri(path));
-  ICEBERG_ASSIGN_OR_RAISE(
-      auto authenticated,
-      AuthenticateRequest(session, HttpMethod::kHead, std::move(request_uri),
-                          MergeHeaders(default_headers_, headers)));
-  return connection_pools_->Run(
-      [&](const cpr::ConnectionPool& pool) {
-        return cpr::Head(cpr::Url{authenticated.url}, ToCprHeader(authenticated),
-                         kNoFollowRedirects, pool,
-                         cpr::ConnectTimeout{connection_timeout_},
-                         cpr::Timeout{socket_timeout_});
-      },
-      error_handler);
+  return Execute(HttpMethod::kHead, request_uri, MergeHeaders(default_headers_, headers),
+                 "", error_handler, session, options_.max_retries);
 }
 
 Result<HttpResponse> HttpClient::Delete(
@@ -373,18 +653,8 @@ Result<HttpResponse> HttpClient::Delete(
     const ErrorHandler& error_handler, auth::AuthSession& session) {
   ICEBERG_ASSIGN_OR_RAISE(auto request_uri, RequestUri(path));
   ICEBERG_ASSIGN_OR_RAISE(auto url, AppendQueryString(request_uri, params));
-  ICEBERG_ASSIGN_OR_RAISE(
-      auto authenticated,
-      AuthenticateRequest(session, HttpMethod::kDelete, std::move(url),
-                          MergeHeaders(default_headers_, headers)));
-  return connection_pools_->Run(
-      [&](const cpr::ConnectionPool& pool) {
-        return cpr::Delete(cpr::Url{authenticated.url}, ToCprHeader(authenticated),
-                           kNoFollowRedirects, pool,
-                           cpr::ConnectTimeout{connection_timeout_},
-                           cpr::Timeout{socket_timeout_});
-      },
-      error_handler);
+  return Execute(HttpMethod::kDelete, url, MergeHeaders(default_headers_, headers), "",
+                 error_handler, session, options_.max_retries);
 }
 
 }  // namespace iceberg::rest
