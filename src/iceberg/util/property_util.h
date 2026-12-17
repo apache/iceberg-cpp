@@ -30,6 +30,7 @@
 
 #include "iceberg/iceberg_export.h"
 #include "iceberg/result.h"
+#include "iceberg/type_fwd.h"
 
 namespace iceberg {
 
@@ -69,6 +70,17 @@ class ICEBERG_EXPORT PropertyUtil {
   static std::optional<bool> PropertyAsOptionalBoolean(
       const std::unordered_map<std::string, std::string>& properties,
       std::string_view key);
+
+  /// \brief Return a copy of properties with per-column keys updated for a new schema.
+  ///
+  /// \param properties The original property map.
+  /// \param old_schema The schema that the per-column keys in properties refer to.
+  /// \param new_schema The schema that the per-column keys in the result refer to.
+  /// \return A new map with the updated and unchanged properties, without the keys of
+  /// deleted columns.
+  static Result<std::unordered_map<std::string, std::string>> ApplySchemaChanges(
+      const std::unordered_map<std::string, std::string>& properties,
+      const Schema& old_schema, const Schema& new_schema);
 };
 
 }  // namespace iceberg
