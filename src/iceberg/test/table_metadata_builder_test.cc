@@ -1630,8 +1630,10 @@ TEST(TableMetadataBuilderTest, RemoveSnapshotRef) {
   auto builder = TableMetadataBuilder::BuildFrom(base.get());
 
   // Add multiple snapshots
-  builder->AddSnapshot(std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1}));
-  builder->AddSnapshot(std::make_shared<Snapshot>(Snapshot{.snapshot_id = 2}));
+  builder->AddSnapshot(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1, .sequence_number = 1}));
+  builder->AddSnapshot(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 2, .sequence_number = 2}));
 
   // Add multiple refs
   ICEBERG_UNWRAP_OR_FAIL(auto ref1, SnapshotRef::MakeBranch(1));
@@ -1656,22 +1658,95 @@ TEST(TableMetadataBuilderTest, ValidatesSnapshotSequencesAtAddAndBuild) {
   base->snapshots.push_back(
       std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1, .sequence_number = 3}));
 
-  auto equal_sequence = TableMetadataBuilder::BuildFrom(base.get());
-  equal_sequence->AddSnapshot(
-      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 2, .sequence_number = 3}));
-  EXPECT_THAT(equal_sequence->Build(), IsOk());
+  for (int64_t stale_sequence : {2, 3}) {
+    SCOPED_TRACE(stale_sequence);
+    auto builder = TableMetadataBuilder::BuildFrom(base.get());
+    builder->AddSnapshot(std::make_shared<Snapshot>(
+        Snapshot{.snapshot_id = 2, .sequence_number = stale_sequence}));
+    EXPECT_EQ(builder->current().last_sequence_number, 3);
+    EXPECT_EQ(builder->current().snapshots.size(), 1);
+    EXPECT_TRUE(builder->changes().empty());
+    auto result = builder->Build();
+    EXPECT_THAT(result, IsError(ErrorKind::kRetryableValidationFailed));
+    EXPECT_THAT(result,
+                HasErrorMessage(std::format("Cannot add snapshot with sequence number {} "
+                                            "older than last sequence number 3",
+                                            stale_sequence)));
+  }
 
-  auto lower_sequence = TableMetadataBuilder::BuildFrom(base.get());
-  lower_sequence->AddSnapshot(
-      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 2, .sequence_number = 2}));
-  auto result = lower_sequence->Build();
-  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
-  EXPECT_THAT(result, HasErrorMessage("is below retained snapshot 1 sequence-number"));
+  auto newer_parentless = TableMetadataBuilder::BuildFrom(base.get());
+  newer_parentless->AddSnapshot(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 2, .sequence_number = 4}));
+  ICEBERG_UNWRAP_OR_FAIL(auto updated, newer_parentless->Build());
+  EXPECT_EQ(updated->last_sequence_number, 4);
+  EXPECT_EQ(updated->snapshots.size(), 2);
 
   auto stale_child = TableMetadataBuilder::BuildFrom(base.get());
   stale_child->AddSnapshot(std::make_shared<Snapshot>(
       Snapshot{.snapshot_id = 2, .parent_snapshot_id = 1, .sequence_number = 3}));
+  EXPECT_EQ(stale_child->current().last_sequence_number, 3);
+  EXPECT_TRUE(stale_child->changes().empty());
   EXPECT_THAT(stale_child->Build(), IsError(ErrorKind::kRetryableValidationFailed));
+}
+
+TEST(TableMetadataBuilderTest, AddSnapshotSequenceZeroInitialization) {
+  auto v1_base = CreateBaseMetadata();
+  v1_base->format_version = 1;
+  auto v1_builder = TableMetadataBuilder::BuildFrom(v1_base.get());
+  v1_builder->AddSnapshot(std::make_shared<Snapshot>(Snapshot{
+      .snapshot_id = 1, .sequence_number = TableMetadata::kInitialSequenceNumber}));
+  ICEBERG_UNWRAP_OR_FAIL(auto v1_metadata, v1_builder->Build());
+  EXPECT_EQ(v1_metadata->last_sequence_number, TableMetadata::kInitialSequenceNumber);
+  EXPECT_EQ(v1_metadata->snapshots.size(), 1);
+
+  for (int8_t version : {2, 3}) {
+    SCOPED_TRACE(static_cast<int>(version));
+    auto base = CreateBaseMetadata();
+    base->format_version = version;
+
+    auto zero_snapshot = std::make_shared<Snapshot>(Snapshot{
+        .snapshot_id = 1,
+        .sequence_number = TableMetadata::kInitialSequenceNumber,
+    });
+    auto first_snapshot = std::make_shared<Snapshot>(Snapshot{
+        .snapshot_id = 1,
+        .sequence_number = 1,
+    });
+    if (version == 3) {
+      zero_snapshot->first_row_id = 0;
+      zero_snapshot->added_rows = 0;
+      first_snapshot->first_row_id = 0;
+      first_snapshot->added_rows = 0;
+    }
+
+    auto zero_builder = TableMetadataBuilder::BuildFrom(base.get());
+    zero_builder->AddSnapshot(std::move(zero_snapshot));
+    EXPECT_EQ(zero_builder->current().last_sequence_number,
+              TableMetadata::kInitialSequenceNumber);
+    EXPECT_TRUE(zero_builder->current().snapshots.empty());
+    EXPECT_TRUE(zero_builder->changes().empty());
+    auto result = zero_builder->Build();
+    EXPECT_THAT(result, IsError(ErrorKind::kRetryableValidationFailed));
+    EXPECT_THAT(result, HasErrorMessage("Cannot add snapshot with sequence number 0 "
+                                        "older than last sequence number 0"));
+
+    auto first_builder = TableMetadataBuilder::BuildFrom(base.get());
+    first_builder->AddSnapshot(std::move(first_snapshot));
+    ICEBERG_UNWRAP_OR_FAIL(auto updated, first_builder->Build());
+    EXPECT_EQ(updated->last_sequence_number, 1);
+    EXPECT_EQ(updated->snapshots.size(), 1);
+  }
+
+  auto advanced_empty = CreateBaseMetadata();
+  advanced_empty->last_sequence_number = 2;
+  auto stale_zero_builder = TableMetadataBuilder::BuildFrom(advanced_empty.get());
+  stale_zero_builder->AddSnapshot(std::make_shared<Snapshot>(Snapshot{
+      .snapshot_id = 1, .sequence_number = TableMetadata::kInitialSequenceNumber}));
+  EXPECT_EQ(stale_zero_builder->current().last_sequence_number, 2);
+  EXPECT_TRUE(stale_zero_builder->current().snapshots.empty());
+  EXPECT_TRUE(stale_zero_builder->changes().empty());
+  EXPECT_THAT(stale_zero_builder->Build(),
+              IsError(ErrorKind::kRetryableValidationFailed));
 }
 
 TEST(TableMetadataBuilderTest, ValidatesFinalRetainedSnapshotSequence) {
@@ -1762,7 +1837,8 @@ TEST(TableMetadataBuilderTest, SetRefRejectsTagForMainBranch) {
   auto base = CreateBaseMetadata();
   auto builder = TableMetadataBuilder::BuildFrom(base.get());
 
-  builder->AddSnapshot(std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1}));
+  builder->AddSnapshot(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1, .sequence_number = 1}));
   ICEBERG_UNWRAP_OR_FAIL(auto main_tag, SnapshotRef::MakeTag(1));
 
   builder->SetRef(std::string(SnapshotRef::kMainBranch), std::move(main_tag));
@@ -1796,8 +1872,10 @@ TEST(TableMetadataBuilderTest, RemoveSnapshot) {
   auto builder = TableMetadataBuilder::BuildFrom(base.get());
 
   // Add multiple snapshots
-  builder->AddSnapshot(std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1}));
-  builder->AddSnapshot(std::make_shared<Snapshot>(Snapshot{.snapshot_id = 2}));
+  builder->AddSnapshot(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1, .sequence_number = 1}));
+  builder->AddSnapshot(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 2, .sequence_number = 2}));
 
   ICEBERG_UNWRAP_OR_FAIL(auto metadata, builder->Build());
   ASSERT_EQ(metadata->snapshots.size(), 2);
@@ -1816,8 +1894,10 @@ TEST(TableMetadataBuilderTest, RemoveSnapshotNotExist) {
   auto builder = TableMetadataBuilder::BuildFrom(base.get());
 
   // Add multiple snapshots
-  builder->AddSnapshot(std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1}));
-  builder->AddSnapshot(std::make_shared<Snapshot>(Snapshot{.snapshot_id = 2}));
+  builder->AddSnapshot(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1, .sequence_number = 1}));
+  builder->AddSnapshot(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 2, .sequence_number = 2}));
 
   ICEBERG_UNWRAP_OR_FAIL(auto metadata, builder->Build());
   ASSERT_EQ(metadata->snapshots.size(), 2);
@@ -1837,7 +1917,8 @@ TEST(TableMetadataBuilderTest, RemoveSnapshotNotExist) {
 TEST(TableMetadataBuilderTest, RemoveSnapshotsWithMoreIdsThanSnapshots) {
   auto base = CreateBaseMetadata();
   auto builder = TableMetadataBuilder::BuildFrom(base.get());
-  builder->AddSnapshot(std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1}));
+  builder->AddSnapshot(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1, .sequence_number = 1}));
   ICEBERG_UNWRAP_OR_FAIL(auto metadata, builder->Build());
   ASSERT_EQ(metadata->snapshots.size(), 1);
 
