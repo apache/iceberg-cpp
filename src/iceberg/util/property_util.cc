@@ -111,7 +111,13 @@ Result<std::unordered_map<std::string, std::string>> PropertyUtil::ApplySchemaCh
 
     updated.erase(key);
     if (new_name.has_value()) {
-      renamed.insert_or_assign(std::format("{}{}", *prefix, *new_name), value);
+      // A full name (items.element.x) takes precedence over a short name (items.x).
+      auto new_key = std::format("{}{}", *prefix, *new_name);
+      if (column == old_name) {
+        renamed.insert_or_assign(std::move(new_key), value);
+      } else {
+        renamed.try_emplace(std::move(new_key), value);
+      }
     }
   }
 
