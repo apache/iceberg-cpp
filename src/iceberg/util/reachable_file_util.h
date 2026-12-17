@@ -46,19 +46,13 @@ class ICEBERG_EXPORT ReachableFileUtil {
  public:
   /// \brief Returns the locations of the JSON metadata files of a table.
   ///
-  /// These are the given metadata file and the files listed in its metadata log.
+  /// Includes the current metadata file and the paths in its metadata log.
+  /// Previous metadata files are not opened.
   ///
   /// \param metadata The table metadata
-  /// \param metadata_file_location The location of the metadata file; skipped if empty
-  /// \param recursive When true, read the most recent readable previous metadata file
-  /// and continue through its metadata log, so that files pruned from the current log
-  /// are also returned. When false, only files listed in the given metadata are
-  /// returned.
-  /// \param io The FileIO used to read previous metadata files; only used when
-  /// recursive is true
-  static Result<std::unordered_set<std::string>> MetadataFileLocations(
-      const TableMetadata& metadata, std::string_view metadata_file_location,
-      bool recursive, const std::shared_ptr<FileIO>& io);
+  /// \param metadata_file_location The current metadata file location, skipped if empty
+  static std::unordered_set<std::string> MetadataFileLocations(
+      const TableMetadata& metadata, std::string_view metadata_file_location);
 
   /// \brief Returns the manifest list locations of all snapshots.
   static std::vector<std::string> ManifestListLocations(const TableMetadata& metadata);

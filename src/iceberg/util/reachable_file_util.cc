@@ -24,7 +24,6 @@
 #include <utility>
 #include <vector>
 
-#include "iceberg/file_io.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/manifest/manifest_reader.h"
 #include "iceberg/snapshot.h"
@@ -114,32 +113,16 @@ Result<std::unordered_set<ManifestFile>> ReadManifests(
 
 }  // namespace
 
-Result<std::unordered_set<std::string>> ReachableFileUtil::MetadataFileLocations(
-    const TableMetadata& metadata, std::string_view metadata_file_location,
-    bool recursive, const std::shared_ptr<FileIO>& io) {
+std::unordered_set<std::string> ReachableFileUtil::MetadataFileLocations(
+    const TableMetadata& metadata, std::string_view metadata_file_location) {
   std::unordered_set<std::string> locations;
   if (!metadata_file_location.empty()) {
     locations.emplace(metadata_file_location);
   }
-
-  const TableMetadata* current = &metadata;
-  std::unique_ptr<TableMetadata> previous;
-  while (true) {
-    for (const auto& entry : current->metadata_log) {
-      locations.insert(entry.metadata_file);
-    }
-    if (!recursive || current->metadata_log.empty()) {
-      return locations;
-    }
-    // TODO(any): stop the walk when the previous metadata file is not found, since the
-    // history then ends normally, and fail only on other read errors, whose reachable
-    // files are unknown. Both are reported as an IOError today, so the walk fails on
-    // either.
-    ICEBERG_ASSIGN_OR_RAISE(
-        previous,
-        TableMetadataUtil::Read(*io, current->metadata_log.back().metadata_file));
-    current = previous.get();
+  for (const auto& entry : metadata.metadata_log) {
+    locations.insert(entry.metadata_file);
   }
+  return locations;
 }
 
 std::vector<std::string> ReachableFileUtil::ManifestListLocations(

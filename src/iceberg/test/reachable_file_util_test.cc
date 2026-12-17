@@ -186,56 +186,24 @@ TEST_F(ReachableFileUtilTest, MetadataFileLocations) {
       {.timestamp_ms = TimePointMsFromUnixMs(1), .metadata_file = "s3://a/m/v1.json"},
       {.timestamp_ms = TimePointMsFromUnixMs(2), .metadata_file = "s3://a/m/v2.json"},
   };
-  // Only the metadata log of the given metadata is returned when not recursive.
-  ICEBERG_UNWRAP_OR_FAIL(auto locations, ReachableFileUtil::MetadataFileLocations(
-                                             *metadata_, "s3://a/m/v3.json",
-                                             /*recursive=*/false, file_io_));
-  EXPECT_THAT(locations, UnorderedElementsAre("s3://a/m/v1.json", "s3://a/m/v2.json",
-                                              "s3://a/m/v3.json"));
-  ICEBERG_UNWRAP_OR_FAIL(auto without_current,
-                         ReachableFileUtil::MetadataFileLocations(
-                             *metadata_, "", /*recursive=*/false, file_io_));
-  EXPECT_THAT(without_current,
+  EXPECT_THAT(
+      ReachableFileUtil::MetadataFileLocations(*metadata_, "s3://a/m/v3.json"),
+      UnorderedElementsAre("s3://a/m/v1.json", "s3://a/m/v2.json", "s3://a/m/v3.json"));
+  EXPECT_THAT(ReachableFileUtil::MetadataFileLocations(*metadata_, ""),
               UnorderedElementsAre("s3://a/m/v1.json", "s3://a/m/v2.json"));
 }
 
-TEST_F(ReachableFileUtilTest, MetadataFileLocationsRecursive) {
-  // The most recent previous metadata file is read, and its metadata log is followed,
-  // so that files pruned from the current log are also returned.
-  const auto prefix = table_location_ + "/metadata/";
-  auto write_metadata = [&](const std::string& path, int64_t previous_timestamp,
-                            const std::string& previous_file) {
-    auto metadata = std::make_shared<TableMetadata>(*metadata_);
-    metadata->metadata_log.clear();
-    if (!previous_file.empty()) {
-      metadata->metadata_log.push_back(
-          {.timestamp_ms = TimePointMsFromUnixMs(previous_timestamp),
-           .metadata_file = previous_file});
-    }
-    ASSERT_THAT(TableMetadataUtil::Write(*file_io_, path, *metadata), IsOk());
-  };
-  // v4 -> v3 -> v2 -> v1, where v2 and v1 are pruned from v4's metadata log.
-  write_metadata(prefix + "v1.metadata.json", 0, "");
-  write_metadata(prefix + "v2.metadata.json", 1, prefix + "v1.metadata.json");
-  write_metadata(prefix + "v3.metadata.json", 2, prefix + "v2.metadata.json");
-
+TEST_F(ReachableFileUtilTest, MetadataFileLocationsWithPrunedHistory) {
+  // Collect the remaining log entry even if the file has already been deleted.
   metadata_->metadata_log = {
-      {.timestamp_ms = TimePointMsFromUnixMs(3),
-       .metadata_file = prefix + "v3.metadata.json"},
+      {.timestamp_ms = TimePointMsFromUnixMs(2), .metadata_file = "v2.metadata.json"},
   };
-  ICEBERG_UNWRAP_OR_FAIL(auto locations, ReachableFileUtil::MetadataFileLocations(
-                                             *metadata_, prefix + "v4.metadata.json",
-                                             /*recursive=*/true, file_io_));
-  EXPECT_THAT(locations, UnorderedElementsAre(
-                             prefix + "v4.metadata.json", prefix + "v3.metadata.json",
-                             prefix + "v2.metadata.json", prefix + "v1.metadata.json"));
+  EXPECT_THAT(ReachableFileUtil::MetadataFileLocations(*metadata_, "v3.metadata.json"),
+              UnorderedElementsAre("v2.metadata.json", "v3.metadata.json"));
 
-  // A previous metadata file that cannot be read fails the walk, since its log and
-  // the files it references are then unknown.
-  ASSERT_THAT(file_io_->DeleteFile(prefix + "v3.metadata.json"), IsOk());
-  EXPECT_THAT(ReachableFileUtil::MetadataFileLocations(
-                  *metadata_, prefix + "v4.metadata.json", /*recursive=*/true, file_io_),
-              IsError(ErrorKind::kIOError));
+  metadata_->metadata_log.clear();
+  EXPECT_THAT(ReachableFileUtil::MetadataFileLocations(*metadata_, "v3.metadata.json"),
+              ElementsAre("v3.metadata.json"));
 }
 
 TEST_F(ReachableFileUtilTest, Manifests) {
