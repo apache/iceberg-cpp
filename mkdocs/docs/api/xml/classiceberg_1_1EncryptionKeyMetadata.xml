@@ -1,0 +1,113 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1EncryptionKeyMetadata" kind="class" language="C++" prot="public" abstract="yes">
+    <compoundname>iceberg::EncryptionKeyMetadata</compoundname>
+    <derivedcompoundref refid="classiceberg_1_1BaseEncryptionKeyMetadata" prot="public" virt="non-virtual">iceberg::BaseEncryptionKeyMetadata</derivedcompoundref>
+    <derivedcompoundref refid="classiceberg_1_1NativeEncryptionKeyMetadata" prot="public" virt="non-virtual">iceberg::NativeEncryptionKeyMetadata</derivedcompoundref>
+    <includes refid="encryption__key__metadata_8h" local="no">encryption_key_metadata.h</includes>
+    <sectiondef kind="public-func">
+      <memberdef kind="function" id="classiceberg_1_1EncryptionKeyMetadata_1a441bbd491ff68a02528aabf6037abf06" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type></type>
+        <definition>virtual iceberg::EncryptionKeyMetadata::~EncryptionKeyMetadata</definition>
+        <argsstring>()=default</argsstring>
+        <name>~EncryptionKeyMetadata</name>
+        <qualifiedname>iceberg::EncryptionKeyMetadata::~EncryptionKeyMetadata</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encryption_key_metadata.h" line="43" column="11"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptionKeyMetadata_1ae8a258c5ea2375d11aa08289a0138aac" prot="public" static="no" const="yes" explicit="no" inline="no" virt="pure-virtual">
+        <type>std::vector&lt; uint8_t &gt;</type>
+        <definition>virtual std::vector&lt; uint8_t &gt; iceberg::EncryptionKeyMetadata::buffer</definition>
+        <argsstring>() const =0</argsstring>
+        <name>buffer</name>
+        <qualifiedname>iceberg::EncryptionKeyMetadata::buffer</qualifiedname>
+        <reimplementedby refid="classiceberg_1_1BaseEncryptionKeyMetadata_1a3f349528a4ff0d68decb3e847f096818">buffer</reimplementedby>
+        <reimplementedby refid="classiceberg_1_1StandardKeyMetadata_1a00ce262dc3e5069fcc85a12da2bdd428">buffer</reimplementedby>
+        <briefdescription>
+<para>Return an owning copy of the current serialized key metadata. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encryption_key_metadata.h" line="46" column="23"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptionKeyMetadata_1abbfcd58a0717c25ce1da1b68f484f966" prot="public" static="no" const="yes" explicit="no" inline="yes" virt="virtual">
+        <type>bool</type>
+        <definition>virtual bool iceberg::EncryptionKeyMetadata::has_value</definition>
+        <argsstring>() const</argsstring>
+        <name>has_value</name>
+        <qualifiedname>iceberg::EncryptionKeyMetadata::has_value</qualifiedname>
+        <reimplementedby refid="classiceberg_1_1BaseEncryptionKeyMetadata_1a8febf0153b9b056af9593a3fc3e77b91">has_value</reimplementedby>
+        <briefdescription>
+<para>Whether key metadata is present. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>Absent key metadata (as for unencrypted files) has an empty <ref refid="classiceberg_1_1EncryptionKeyMetadata_1ae8a258c5ea2375d11aa08289a0138aac" kindref="member">buffer()</ref>, but so can present key metadata that is zero bytes long; this tells the two apart. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encryption_key_metadata.h" line="52" column="16" bodyfile="iceberg/encryption/encryption_key_metadata.h" bodystart="52" bodyend="52"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptionKeyMetadata_1a73880617b837e262910d6c536230009c" prot="public" static="no" const="yes" explicit="no" inline="no" virt="pure-virtual">
+        <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1EncryptionKeyMetadata" kindref="compound">EncryptionKeyMetadata</ref> &gt;</type>
+        <definition>virtual std::shared_ptr&lt; EncryptionKeyMetadata &gt; iceberg::EncryptionKeyMetadata::Copy</definition>
+        <argsstring>() const =0</argsstring>
+        <name>Copy</name>
+        <qualifiedname>iceberg::EncryptionKeyMetadata::Copy</qualifiedname>
+        <reimplementedby refid="classiceberg_1_1BaseEncryptionKeyMetadata_1a799a4216f70fc41f4326a090b3257fc5">Copy</reimplementedby>
+        <reimplementedby refid="classiceberg_1_1StandardKeyMetadata_1a78d69359c64339014f87c6c0040e8e22">Copy</reimplementedby>
+        <briefdescription>
+<para>A copy of this key metadata. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encryption_key_metadata.h" line="55" column="27"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>Opaque serialized key metadata for one file. </para>
+    </briefdescription>
+    <detaileddescription>
+<para>Implementations are free to choose any serialization; <ref refid="classiceberg_1_1EncryptionManager" kindref="compound">EncryptionManager</ref> and its callers treat the result as an opaque byte buffer. </para>
+    </detaileddescription>
+    <inheritancegraph>
+      <node id="2">
+        <label>iceberg::BaseEncryptionKeyMetadata</label>
+        <link refid="classiceberg_1_1BaseEncryptionKeyMetadata"/>
+        <childnode refid="1" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="1">
+        <label>iceberg::EncryptionKeyMetadata</label>
+        <link refid="classiceberg_1_1EncryptionKeyMetadata"/>
+      </node>
+      <node id="3">
+        <label>iceberg::NativeEncryptionKeyMetadata</label>
+        <link refid="classiceberg_1_1NativeEncryptionKeyMetadata"/>
+        <childnode refid="1" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="4">
+        <label>iceberg::StandardKeyMetadata</label>
+        <link refid="classiceberg_1_1StandardKeyMetadata"/>
+        <childnode refid="3" relation="public-inheritance">
+        </childnode>
+      </node>
+    </inheritancegraph>
+    <location file="iceberg/encryption/encryption_key_metadata.h" line="41" column="1" bodyfile="iceberg/encryption/encryption_key_metadata.h" bodystart="41" bodyend="56"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1EncryptionKeyMetadata_1ae8a258c5ea2375d11aa08289a0138aac" prot="public" virt="pure-virtual"><scope>iceberg::EncryptionKeyMetadata</scope><name>buffer</name></member>
+      <member refid="classiceberg_1_1EncryptionKeyMetadata_1a73880617b837e262910d6c536230009c" prot="public" virt="pure-virtual"><scope>iceberg::EncryptionKeyMetadata</scope><name>Copy</name></member>
+      <member refid="classiceberg_1_1EncryptionKeyMetadata_1abbfcd58a0717c25ce1da1b68f484f966" prot="public" virt="virtual"><scope>iceberg::EncryptionKeyMetadata</scope><name>has_value</name></member>
+      <member refid="classiceberg_1_1EncryptionKeyMetadata_1a441bbd491ff68a02528aabf6037abf06" prot="public" virt="virtual"><scope>iceberg::EncryptionKeyMetadata</scope><name>~EncryptionKeyMetadata</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

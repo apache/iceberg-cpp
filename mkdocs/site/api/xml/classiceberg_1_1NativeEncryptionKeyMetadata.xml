@@ -1,0 +1,128 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1NativeEncryptionKeyMetadata" kind="class" language="C++" prot="public" abstract="yes">
+    <compoundname>iceberg::NativeEncryptionKeyMetadata</compoundname>
+    <basecompoundref refid="classiceberg_1_1EncryptionKeyMetadata" prot="public" virt="non-virtual">iceberg::EncryptionKeyMetadata</basecompoundref>
+    <derivedcompoundref refid="classiceberg_1_1StandardKeyMetadata" prot="public" virt="non-virtual">iceberg::StandardKeyMetadata</derivedcompoundref>
+    <includes refid="encryption__key__metadata_8h" local="no">encryption_key_metadata.h</includes>
+    <sectiondef kind="public-func">
+      <memberdef kind="function" id="classiceberg_1_1NativeEncryptionKeyMetadata_1af5e43df01727a29b081e0ad9dbdc8a5a" prot="public" static="no" const="yes" explicit="no" inline="no" virt="pure-virtual">
+        <type>std::span&lt; const uint8_t &gt;</type>
+        <definition>virtual std::span&lt; const uint8_t &gt; iceberg::NativeEncryptionKeyMetadata::encryption_key</definition>
+        <argsstring>() const =0</argsstring>
+        <name>encryption_key</name>
+        <qualifiedname>iceberg::NativeEncryptionKeyMetadata::encryption_key</qualifiedname>
+        <reimplementedby refid="classiceberg_1_1StandardKeyMetadata_1a678e837b4690e61f736c3dda4be5550d">encryption_key</reimplementedby>
+        <briefdescription>
+<para>The data encryption key. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encryption_key_metadata.h" line="98" column="21"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1NativeEncryptionKeyMetadata_1a46ebddbcc3a3a4122f94f48c99abfd55" prot="public" static="no" const="yes" explicit="no" inline="no" virt="pure-virtual">
+        <type>std::optional&lt; std::span&lt; const uint8_t &gt; &gt;</type>
+        <definition>virtual std::optional&lt; std::span&lt; const uint8_t &gt; &gt; iceberg::NativeEncryptionKeyMetadata::aad_prefix</definition>
+        <argsstring>() const =0</argsstring>
+        <name>aad_prefix</name>
+        <qualifiedname>iceberg::NativeEncryptionKeyMetadata::aad_prefix</qualifiedname>
+        <reimplementedby refid="classiceberg_1_1StandardKeyMetadata_1ad6e2fdb69859edfcf925dd079ac07614">aad_prefix</reimplementedby>
+        <briefdescription>
+<para>The AAD prefix (file ID) used to bind ciphertext to this file, if any. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encryption_key_metadata.h" line="101" column="25"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1NativeEncryptionKeyMetadata_1ac64a7dbe60af55d3573b05e934b4ec28" prot="public" static="no" const="yes" explicit="no" inline="yes" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::optional&lt; int64_t &gt; &gt;</type>
+        <definition>virtual Result&lt; std::optional&lt; int64_t &gt; &gt; iceberg::NativeEncryptionKeyMetadata::file_length</definition>
+        <argsstring>() const</argsstring>
+        <name>file_length</name>
+        <qualifiedname>iceberg::NativeEncryptionKeyMetadata::file_length</qualifiedname>
+        <reimplementedby refid="classiceberg_1_1StandardKeyMetadata_1afa6427158fbcdd3edc60f013a52f8abb">file_length</reimplementedby>
+        <briefdescription>
+<para>The encrypted (stored) file length, or nullopt if not yet known. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>Returns NotSupported unless the implementation tracks a file length. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encryption_key_metadata.h" line="106" column="18" bodyfile="iceberg/encryption/encryption_key_metadata.h" bodystart="106" bodyend="108"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1NativeEncryptionKeyMetadata_1a5d7feb2429c019ca9f4a73edd3786894" prot="public" static="no" const="yes" explicit="no" inline="yes" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::shared_ptr&lt; <ref refid="classiceberg_1_1NativeEncryptionKeyMetadata" kindref="compound">NativeEncryptionKeyMetadata</ref> &gt; &gt;</type>
+        <definition>virtual Result&lt; std::shared_ptr&lt; NativeEncryptionKeyMetadata &gt; &gt; iceberg::NativeEncryptionKeyMetadata::CopyWithLength</definition>
+        <argsstring>(int64_t length) const</argsstring>
+        <name>CopyWithLength</name>
+        <qualifiedname>iceberg::NativeEncryptionKeyMetadata::CopyWithLength</qualifiedname>
+        <reimplementedby refid="classiceberg_1_1StandardKeyMetadata_1ac3b47045198461543fd10d8e11ad92a8">CopyWithLength</reimplementedby>
+        <param>
+          <type>int64_t</type>
+          <declname>length</declname>
+        </param>
+        <briefdescription>
+<para>A copy of this key metadata, with the same key and AAD prefix, that records the given encrypted file length. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>Writers call this after closing the file, once the stored length is known. Returns NotSupported unless the implementation tracks a file length. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encryption_key_metadata.h" line="115" column="18" bodyfile="iceberg/encryption/encryption_key_metadata.h" bodystart="115" bodyend="118"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>Key metadata for the native (AES-GCM) encryption key parameters. </para>
+    </briefdescription>
+    <detaileddescription>
+<para>Exposes the data encryption key and AAD prefix directly, for formats (such as Parquet) that perform their own native encryption rather than using the AGS1 stream format. Key and AAD views borrow storage from this object. </para>
+    </detaileddescription>
+    <inheritancegraph>
+      <node id="2">
+        <label>iceberg::EncryptionKeyMetadata</label>
+        <link refid="classiceberg_1_1EncryptionKeyMetadata"/>
+      </node>
+      <node id="1">
+        <label>iceberg::NativeEncryptionKeyMetadata</label>
+        <link refid="classiceberg_1_1NativeEncryptionKeyMetadata"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="3">
+        <label>iceberg::StandardKeyMetadata</label>
+        <link refid="classiceberg_1_1StandardKeyMetadata"/>
+        <childnode refid="1" relation="public-inheritance">
+        </childnode>
+      </node>
+    </inheritancegraph>
+    <collaborationgraph>
+      <node id="2">
+        <label>iceberg::EncryptionKeyMetadata</label>
+        <link refid="classiceberg_1_1EncryptionKeyMetadata"/>
+      </node>
+      <node id="1">
+        <label>iceberg::NativeEncryptionKeyMetadata</label>
+        <link refid="classiceberg_1_1NativeEncryptionKeyMetadata"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+      </node>
+    </collaborationgraph>
+    <location file="iceberg/encryption/encryption_key_metadata.h" line="95" column="1" bodyfile="iceberg/encryption/encryption_key_metadata.h" bodystart="95" bodyend="119"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1NativeEncryptionKeyMetadata_1a46ebddbcc3a3a4122f94f48c99abfd55" prot="public" virt="pure-virtual"><scope>iceberg::NativeEncryptionKeyMetadata</scope><name>aad_prefix</name></member>
+      <member refid="classiceberg_1_1EncryptionKeyMetadata_1ae8a258c5ea2375d11aa08289a0138aac" prot="public" virt="pure-virtual"><scope>iceberg::NativeEncryptionKeyMetadata</scope><name>buffer</name></member>
+      <member refid="classiceberg_1_1EncryptionKeyMetadata_1a73880617b837e262910d6c536230009c" prot="public" virt="pure-virtual"><scope>iceberg::NativeEncryptionKeyMetadata</scope><name>Copy</name></member>
+      <member refid="classiceberg_1_1NativeEncryptionKeyMetadata_1a5d7feb2429c019ca9f4a73edd3786894" prot="public" virt="virtual"><scope>iceberg::NativeEncryptionKeyMetadata</scope><name>CopyWithLength</name></member>
+      <member refid="classiceberg_1_1NativeEncryptionKeyMetadata_1af5e43df01727a29b081e0ad9dbdc8a5a" prot="public" virt="pure-virtual"><scope>iceberg::NativeEncryptionKeyMetadata</scope><name>encryption_key</name></member>
+      <member refid="classiceberg_1_1NativeEncryptionKeyMetadata_1ac64a7dbe60af55d3573b05e934b4ec28" prot="public" virt="virtual"><scope>iceberg::NativeEncryptionKeyMetadata</scope><name>file_length</name></member>
+      <member refid="classiceberg_1_1EncryptionKeyMetadata_1abbfcd58a0717c25ce1da1b68f484f966" prot="public" virt="virtual"><scope>iceberg::NativeEncryptionKeyMetadata</scope><name>has_value</name></member>
+      <member refid="classiceberg_1_1EncryptionKeyMetadata_1a441bbd491ff68a02528aabf6037abf06" prot="public" virt="virtual"><scope>iceberg::NativeEncryptionKeyMetadata</scope><name>~EncryptionKeyMetadata</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

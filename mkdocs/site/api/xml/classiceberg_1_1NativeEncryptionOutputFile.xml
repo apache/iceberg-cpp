@@ -1,0 +1,147 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1NativeEncryptionOutputFile" kind="class" language="C++" prot="public" abstract="yes">
+    <compoundname>iceberg::NativeEncryptionOutputFile</compoundname>
+    <basecompoundref refid="classiceberg_1_1EncryptedOutputFile" prot="public" virt="non-virtual">iceberg::EncryptedOutputFile</basecompoundref>
+    <basecompoundref refid="classiceberg_1_1OutputFile" prot="public" virt="non-virtual">iceberg::OutputFile</basecompoundref>
+    <includes refid="encrypted__file_8h" local="no">encrypted_file.h</includes>
+    <sectiondef kind="public-func">
+      <memberdef kind="function" id="classiceberg_1_1NativeEncryptionOutputFile_1ad144a97b3ec0d2fe9ff0a66536bfe8c1" prot="public" static="no" const="yes" explicit="no" inline="no" virt="pure-virtual">
+        <type><ref refid="classiceberg_1_1OutputFile" kindref="compound">OutputFile</ref> &amp;</type>
+        <definition>virtual OutputFile &amp; iceberg::NativeEncryptionOutputFile::plain_output_file</definition>
+        <argsstring>() const =0</argsstring>
+        <name>plain_output_file</name>
+        <qualifiedname>iceberg::NativeEncryptionOutputFile::plain_output_file</qualifiedname>
+        <briefdescription>
+<para>The underlying plain output file, for native writers. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_file.h" line="103" column="22"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1NativeEncryptionOutputFile_1a27aecc1b4ff08e70c33bf405e8676a2e" prot="public" static="no" const="yes" explicit="no" inline="no" virt="pure-virtual">
+        <type>const <ref refid="classiceberg_1_1NativeEncryptionKeyMetadata" kindref="compound">NativeEncryptionKeyMetadata</ref> &amp;</type>
+        <definition>const NativeEncryptionKeyMetadata &amp; iceberg::NativeEncryptionOutputFile::key_metadata</definition>
+        <argsstring>() const override=0</argsstring>
+        <name>key_metadata</name>
+        <qualifiedname>iceberg::NativeEncryptionOutputFile::key_metadata</qualifiedname>
+        <reimplements refid="classiceberg_1_1EncryptedOutputFile_1af353185788a421fb0e099c65f0f8c8de">key_metadata</reimplements>
+        <briefdescription>
+<para>The key metadata that was used to encrypt this file. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_file.h" line="105" column="37"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1NativeEncryptionOutputFile_1ac2bd0ca0ca8e3cd3ae867d3859b9436a" prot="public" static="no" const="yes" explicit="no" inline="yes" virt="virtual">
+        <type>std::string_view</type>
+        <definition>std::string_view iceberg::NativeEncryptionOutputFile::location</definition>
+        <argsstring>() const override</argsstring>
+        <name>location</name>
+        <qualifiedname>iceberg::NativeEncryptionOutputFile::location</qualifiedname>
+        <reimplements refid="classiceberg_1_1OutputFile_1a9b91b6756cda5efce0c4a82ffdf062c2">location</reimplements>
+        <briefdescription>
+<para>File location represented by this handle. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_file.h" line="108" column="20" bodyfile="iceberg/encryption/encrypted_file.h" bodystart="108" bodyend="110"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1NativeEncryptionOutputFile_1a460cb348f23638696f56bf0207d8d499" prot="public" static="no" const="no" explicit="no" inline="yes" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1PositionOutputStream" kindref="compound">PositionOutputStream</ref> &gt; &gt;</type>
+        <definition>Result&lt; std::unique_ptr&lt; PositionOutputStream &gt; &gt; iceberg::NativeEncryptionOutputFile::Create</definition>
+        <argsstring>() override</argsstring>
+        <name>Create</name>
+        <qualifiedname>iceberg::NativeEncryptionOutputFile::Create</qualifiedname>
+        <reimplements refid="classiceberg_1_1OutputFile_1ac051688db9914d35a75fb178427d38b8">Create</reimplements>
+        <briefdescription>
+<para>Create a new output stream and fail if the file already exists. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_file.h" line="112" column="10" bodyfile="iceberg/encryption/encrypted_file.h" bodystart="112" bodyend="114"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1NativeEncryptionOutputFile_1acd199900a54d4835967df44b4e5530d3" prot="public" static="no" const="no" explicit="no" inline="yes" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1PositionOutputStream" kindref="compound">PositionOutputStream</ref> &gt; &gt;</type>
+        <definition>Result&lt; std::unique_ptr&lt; PositionOutputStream &gt; &gt; iceberg::NativeEncryptionOutputFile::CreateOrOverwrite</definition>
+        <argsstring>() override</argsstring>
+        <name>CreateOrOverwrite</name>
+        <qualifiedname>iceberg::NativeEncryptionOutputFile::CreateOrOverwrite</qualifiedname>
+        <reimplements refid="classiceberg_1_1OutputFile_1a7bc8474d8acaeb7a3df73c348d4fb99a">CreateOrOverwrite</reimplements>
+        <briefdescription>
+<para>Create a new output stream, replacing any existing file. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_file.h" line="116" column="10" bodyfile="iceberg/encryption/encrypted_file.h" bodystart="116" bodyend="118"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>An encrypting output file that supports both write paths of Java&apos;s <ref refid="classiceberg_1_1NativeEncryptionOutputFile" kindref="compound">NativeEncryptionOutputFile</ref>. </para>
+    </briefdescription>
+    <detaileddescription>
+<para><itemizedlist>
+<listitem><para>Native path, for formats such as Parquet that perform their own modular encryption: <ref refid="classiceberg_1_1NativeEncryptionOutputFile_1ad144a97b3ec0d2fe9ff0a66536bfe8c1" kindref="member">plain_output_file()</ref> gives the file to write the (already encrypted) bytes to and <ref refid="classiceberg_1_1NativeEncryptionOutputFile_1a27aecc1b4ff08e70c33bf405e8676a2e" kindref="member">key_metadata()</ref> gives the key parameters (and AAD prefix) the native writer needs.</para>
+</listitem><listitem><para><ref refid="classiceberg_1_1Stream" kindref="compound">Stream</ref> path: <ref refid="classiceberg_1_1EncryptedOutputFile_1a508e5e08de144b6b424b835439a49f59" kindref="member">encrypting_output_file()</ref>, and the <ref refid="classiceberg_1_1OutputFile" kindref="compound">OutputFile</ref> methods that delegate to it, write the file as an AES GCM stream (AGS1). </para>
+</listitem></itemizedlist>
+</para>
+    </detaileddescription>
+    <inheritancegraph>
+      <node id="2">
+        <label>iceberg::EncryptedOutputFile</label>
+        <link refid="classiceberg_1_1EncryptedOutputFile"/>
+      </node>
+      <node id="1">
+        <label>iceberg::NativeEncryptionOutputFile</label>
+        <link refid="classiceberg_1_1NativeEncryptionOutputFile"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+        <childnode refid="3" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="3">
+        <label>iceberg::OutputFile</label>
+        <link refid="classiceberg_1_1OutputFile"/>
+      </node>
+    </inheritancegraph>
+    <collaborationgraph>
+      <node id="2">
+        <label>iceberg::EncryptedOutputFile</label>
+        <link refid="classiceberg_1_1EncryptedOutputFile"/>
+      </node>
+      <node id="1">
+        <label>iceberg::NativeEncryptionOutputFile</label>
+        <link refid="classiceberg_1_1NativeEncryptionOutputFile"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+        <childnode refid="3" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="3">
+        <label>iceberg::OutputFile</label>
+        <link refid="classiceberg_1_1OutputFile"/>
+      </node>
+    </collaborationgraph>
+    <location file="iceberg/encryption/encrypted_file.h" line="99" column="1" bodyfile="iceberg/encryption/encrypted_file.h" bodystart="100" bodyend="119"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1NativeEncryptionOutputFile_1a460cb348f23638696f56bf0207d8d499" prot="public" virt="virtual"><scope>iceberg::NativeEncryptionOutputFile</scope><name>Create</name></member>
+      <member refid="classiceberg_1_1NativeEncryptionOutputFile_1acd199900a54d4835967df44b4e5530d3" prot="public" virt="virtual"><scope>iceberg::NativeEncryptionOutputFile</scope><name>CreateOrOverwrite</name></member>
+      <member refid="classiceberg_1_1EncryptedOutputFile_1a508e5e08de144b6b424b835439a49f59" prot="public" virt="pure-virtual"><scope>iceberg::NativeEncryptionOutputFile</scope><name>encrypting_output_file</name></member>
+      <member refid="classiceberg_1_1NativeEncryptionOutputFile_1a27aecc1b4ff08e70c33bf405e8676a2e" prot="public" virt="pure-virtual"><scope>iceberg::NativeEncryptionOutputFile</scope><name>key_metadata</name></member>
+      <member refid="classiceberg_1_1NativeEncryptionOutputFile_1ac2bd0ca0ca8e3cd3ae867d3859b9436a" prot="public" virt="virtual"><scope>iceberg::NativeEncryptionOutputFile</scope><name>location</name></member>
+      <member refid="classiceberg_1_1NativeEncryptionOutputFile_1ad144a97b3ec0d2fe9ff0a66536bfe8c1" prot="public" virt="pure-virtual"><scope>iceberg::NativeEncryptionOutputFile</scope><name>plain_output_file</name></member>
+      <member refid="classiceberg_1_1EncryptedOutputFile_1a410e4eafd69dcd2230969831781e58c7" prot="public" virt="virtual"><scope>iceberg::NativeEncryptionOutputFile</scope><name>~EncryptedOutputFile</name></member>
+      <member refid="classiceberg_1_1OutputFile_1a48a76fcb369ba6920d30c99c84f7b1e1" prot="public" virt="virtual"><scope>iceberg::NativeEncryptionOutputFile</scope><name>~OutputFile</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>
