@@ -28,6 +28,7 @@
 #include "iceberg/manifest/manifest_list.h"
 #include "iceberg/manifest/manifest_reader.h"
 #include "iceberg/table_metadata.h"
+#include "iceberg/util/content_file_util.h"
 #include "iceberg/util/macros.h"
 #include "iceberg/util/string_util.h"
 
@@ -360,7 +361,7 @@ void SnapshotSummaryBuilder::UpdateMetrics::AddTo(
 }
 
 void SnapshotSummaryBuilder::UpdateMetrics::AddedFile(const DataFile& file) {
-  added_size_ += file.file_size_in_bytes;
+  added_size_ += ContentFileUtil::ContentSizeInBytes(file);
 
   switch (file.content) {
     case DataFile::Content::kData:
@@ -387,7 +388,7 @@ void SnapshotSummaryBuilder::UpdateMetrics::AddedFile(const DataFile& file) {
 }
 
 void SnapshotSummaryBuilder::UpdateMetrics::RemovedFile(const DataFile& file) {
-  removed_size_ += file.file_size_in_bytes;
+  removed_size_ += ContentFileUtil::ContentSizeInBytes(file);
 
   switch (file.content) {
     case DataFile::Content::kData:
