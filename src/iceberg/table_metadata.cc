@@ -359,6 +359,7 @@ Status TableMetadata::Validate() const {
                 "last-sequence-number must be 0 in v1: {}", last_sequence_number);
   ICEBERG_RETURN_UNEXPECTED(ValidateTableLocation(location, format_version));
   ICEBERG_RETURN_UNEXPECTED(ValidateIdentifierFields(schemas, format_version));
+  bool has_current_snapshot = false;
   for (const auto& snapshot : snapshots) {
     ICEBERG_CHECK(snapshot != nullptr, "Cannot validate a null snapshot");
     ICEBERG_RETURN_UNEXPECTED(
@@ -374,7 +375,33 @@ Status TableMetadata::Validate() const {
                     "next-row-id {} is below retained snapshot {} first-row-id {}",
                     next_row_id, snapshot->snapshot_id, first_row_id);
     }
+    if (snapshot->snapshot_id == current_snapshot_id) {
+      has_current_snapshot = true;
+    }
   }
+
+  const auto main_iter = refs.find(std::string(SnapshotRef::kMainBranch));
+  if (main_iter != refs.end()) {
+    ICEBERG_CHECK(main_iter->second != nullptr,
+                  "Cannot validate a null {} branch reference", SnapshotRef::kMainBranch);
+    ICEBERG_CHECK(main_iter->second->type() == SnapshotRefType::kBranch,
+                  "Reference '{}' must be a branch", SnapshotRef::kMainBranch);
+  }
+
+  if (current_snapshot_id == kInvalidSnapshotId) {
+    ICEBERG_CHECK(main_iter == refs.end(),
+                  "Current snapshot is not set, but {} branch exists with snapshot ID {}",
+                  SnapshotRef::kMainBranch, main_iter->second->snapshot_id);
+  } else {
+    ICEBERG_CHECK(has_current_snapshot,
+                  "Current snapshot ID {} does not exist in snapshots",
+                  current_snapshot_id);
+    ICEBERG_CHECK(
+        main_iter == refs.end() || main_iter->second->snapshot_id == current_snapshot_id,
+        "Current snapshot ID {} does not match {} branch snapshot ID {}",
+        current_snapshot_id, SnapshotRef::kMainBranch, main_iter->second->snapshot_id);
+  }
+
   return {};
 }
 

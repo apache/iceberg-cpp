@@ -1694,6 +1694,70 @@ TEST(TableMetadataBuilderTest, DoesNotCompareRetainedRowIdToNextRowId) {
   EXPECT_THAT(TableMetadataBuilder::BuildFrom(base.get())->Build(), IsOk());
 }
 
+TEST(TableMetadataTest, ValidateCurrentSnapshotAndMainBranch) {
+  auto metadata = CreateBaseMetadata();
+  // Empty table without a current snapshot is valid.
+  EXPECT_THAT(metadata->Validate(), IsOk());
+
+  // Dangling current-snapshot-id is rejected when snapshots is empty.
+  metadata->current_snapshot_id = 99;
+  EXPECT_THAT(metadata->Validate(),
+              ::testing::AllOf(IsError(ErrorKind::kValidationFailed),
+                               HasErrorMessage("does not exist in snapshots")));
+
+  metadata->last_sequence_number = 2;
+  metadata->snapshots.push_back(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 1, .sequence_number = 1}));
+  metadata->snapshots.push_back(
+      std::make_shared<Snapshot>(Snapshot{.snapshot_id = 2, .sequence_number = 2}));
+
+  // Unset current-snapshot-id with a non-main ref is valid.
+  metadata->current_snapshot_id = kInvalidSnapshotId;
+  ICEBERG_UNWRAP_OR_FAIL(metadata->refs["dev"], SnapshotRef::MakeBranch(1));
+  EXPECT_THAT(metadata->Validate(), IsOk());
+
+  // Existing current-snapshot-id with omitted refs.main is valid.
+  metadata->current_snapshot_id = 1;
+  EXPECT_THAT(metadata->Validate(), IsOk());
+
+  // Negative IDs other than kInvalidSnapshotId (-1) are not treated as unset.
+  metadata->current_snapshot_id = -2;
+  EXPECT_THAT(metadata->Validate(),
+              ::testing::AllOf(IsError(ErrorKind::kValidationFailed),
+                               HasErrorMessage("does not exist in snapshots")));
+
+  // Existing current-snapshot-id with matching refs.main branch is valid.
+  const std::string main_branch(SnapshotRef::kMainBranch);
+  metadata->current_snapshot_id = 1;
+  ICEBERG_UNWRAP_OR_FAIL(metadata->refs[main_branch], SnapshotRef::MakeBranch(1));
+  EXPECT_THAT(metadata->Validate(), IsOk());
+
+  // Disagreement between two existing snapshots in current-snapshot-id and refs.main.
+  metadata->current_snapshot_id = 2;
+  EXPECT_THAT(metadata->Validate(),
+              ::testing::AllOf(IsError(ErrorKind::kValidationFailed),
+                               HasErrorMessage("does not match main branch")));
+
+  // Unset current-snapshot-id cannot coexist with refs.main.
+  metadata->current_snapshot_id = kInvalidSnapshotId;
+  EXPECT_THAT(
+      metadata->Validate(),
+      ::testing::AllOf(IsError(ErrorKind::kValidationFailed),
+                       HasErrorMessage("Current snapshot is not set, but main branch")));
+
+  // refs.main must be a non-null branch.
+  metadata->current_snapshot_id = 1;
+  ICEBERG_UNWRAP_OR_FAIL(metadata->refs[main_branch], SnapshotRef::MakeTag(1));
+  EXPECT_THAT(metadata->Validate(),
+              ::testing::AllOf(IsError(ErrorKind::kValidationFailed),
+                               HasErrorMessage("must be a branch")));
+
+  metadata->refs[main_branch] = nullptr;
+  EXPECT_THAT(metadata->Validate(),
+              ::testing::AllOf(IsError(ErrorKind::kValidationFailed),
+                               HasErrorMessage("null main branch")));
+}
+
 TEST(TableMetadataBuilderTest, SetRefRejectsTagForMainBranch) {
   auto base = CreateBaseMetadata();
   auto builder = TableMetadataBuilder::BuildFrom(base.get());

@@ -611,6 +611,7 @@ TEST(MetadataSerdeTest, ValidatesV4SnapshotCounters) {
   TableMetadata metadata;
   metadata.format_version = 4;
   metadata.location = "s3://bucket/table";
+  metadata.current_snapshot_id = kInvalidSnapshotId;
   metadata.snapshots.emplace_back(std::move(snapshot));
 
   metadata.last_sequence_number = 0;
