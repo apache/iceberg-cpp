@@ -229,7 +229,7 @@ class TestMergeAppend : public MergingSnapshotUpdate {
   static Status ValidateAddedDVsForTest(
       const TableMetadata& metadata, int64_t starting_snapshot_id,
       std::shared_ptr<Expression> conflict_filter,
-      const std::unordered_set<std::string>& referenced_data_files,
+      const std::unordered_map<std::string, const DataFile*>& referenced_data_files,
       const std::shared_ptr<Snapshot>& parent, std::shared_ptr<FileIO> io) {
     return MergingSnapshotUpdate::ValidateAddedDVs(
         metadata, starting_snapshot_id, std::move(conflict_filter), referenced_data_files,
@@ -281,6 +281,7 @@ class TestOverwriteUpdate : public MergingSnapshotUpdate {
 
 class MergingSnapshotUpdateTest : public MinimalUpdateTestBase {
  protected:
+  using DVMap = std::unordered_map<std::string, const DataFile*>;
   static void SetUpTestSuite() { avro::RegisterAll(); }
 
   void SetUp() override {
@@ -2399,7 +2400,7 @@ TEST_F(MergingSnapshotUpdateTest, ValidateAddedDVsDetectsConflict) {
   metadata->current_snapshot_id = second_snapshot->snapshot_id;
   metadata->last_sequence_number = second_snapshot->sequence_number;
 
-  const std::unordered_set<std::string> referenced_data_files{file_a_->file_path};
+  const DVMap referenced_data_files{{file_a_->file_path, file_a_.get()}};
   EXPECT_THAT(TestMergeAppend::ValidateAddedDVsForTest(
                   *metadata, first_snapshot->snapshot_id, Expressions::AlwaysTrue(),
                   referenced_data_files, second_snapshot, file_io_),
@@ -2438,11 +2439,41 @@ TEST_F(MergingSnapshotUpdateTest, ValidateAddedDVsIgnoresUnrelatedDVs) {
   metadata->current_snapshot_id = second_snapshot->snapshot_id;
   metadata->last_sequence_number = second_snapshot->sequence_number;
 
-  const std::unordered_set<std::string> referenced_data_files{file_b_->file_path};
+  const DVMap referenced_data_files{{file_b_->file_path, file_b_.get()}};
   EXPECT_THAT(TestMergeAppend::ValidateAddedDVsForTest(
                   *metadata, first_snapshot->snapshot_id, Expressions::AlwaysTrue(),
                   referenced_data_files, second_snapshot, file_io_),
               IsOk());
+}
+
+TEST_F(MergingSnapshotUpdateTest, ValidateAddedDVsMatchesSharedDeletesByPartition) {
+  file_b_->partition = PartitionValues({Literal::Null(int64())});
+  auto shared = MakeDeleteFile("/delete/shared.parquet", 2L);
+  shared->partition = file_b_->partition;
+  auto eq = MakeEqualityDeleteFile("/delete/eq.parquet", 1L);
+  ICEBERG_UNWRAP_OR_FAIL(auto delta, table_->NewRowDelta());
+  delta->AddRows(file_a_).AddRows(file_b_);
+  ASSERT_THAT(delta->AddDeletes(shared).AddDeletes(eq).Commit(), IsOk());
+  ASSERT_THAT(table_->Refresh(), IsOk());
+  UpgradeTableToV3();
+
+  // C is new, so only the existing target can conflict with the shared delete.
+  file_c_->partition = file_b_->partition;
+  auto commit_dvs = [&](const auto& existing) -> Status {
+    ICEBERG_ASSIGN_OR_RAISE(auto update, table_->NewRowDelta());
+    update->AddRows(file_c_).AddDeletes(MakeDeletionVector("/c.puffin", file_c_, 1));
+    return update->AddDeletes(MakeDeletionVector("/dv.puffin", existing, 1)).Commit();
+  };
+  ExpectCommitError(commit_dvs(file_b_), ErrorKind::kValidationFailed,
+                    file_b_->file_path);
+  EXPECT_THAT(commit_dvs(file_a_), IsOk());
+  ASSERT_THAT(table_->Refresh(), IsOk());
+
+  auto file_d = MakeDataFile("/data/d.parquet", 2L);
+  file_d->partition = file_b_->partition;
+  ICEBERG_UNWRAP_OR_FAIL(auto add, table_->NewRowDelta());
+  add->AddRows(file_d).AddDeletes(MakeDeletionVector("/d.puffin", file_d, 1));
+  EXPECT_THAT(add->Commit(), IsOk());
 }
 
 TEST_F(MergingSnapshotUpdateTest, ValidateAddedDVsIgnoresOldEntrySnapshotId) {
@@ -2477,7 +2508,7 @@ TEST_F(MergingSnapshotUpdateTest, ValidateAddedDVsIgnoresOldEntrySnapshotId) {
   metadata->current_snapshot_id = second_snapshot->snapshot_id;
   metadata->last_sequence_number = second_snapshot->sequence_number;
 
-  const std::unordered_set<std::string> referenced_data_files{file_a_->file_path};
+  const DVMap referenced_data_files{{file_a_->file_path, file_a_.get()}};
   EXPECT_THAT(TestMergeAppend::ValidateAddedDVsForTest(
                   *metadata, first_snapshot->snapshot_id, Expressions::AlwaysTrue(),
                   referenced_data_files, second_snapshot, file_io_),

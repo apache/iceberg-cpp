@@ -80,6 +80,7 @@ bool MatchesOperation(std::optional<std::string_view> operation,
 struct ValidationHistoryResult {
   std::vector<ManifestFile> manifests;
   std::unordered_set<int64_t> snapshot_ids;
+  bool has_pre_v3_files = false;
 };
 
 Result<std::vector<std::shared_ptr<Snapshot>>> ValidationAncestorsBetween(
@@ -144,6 +145,7 @@ Result<ValidationHistoryResult> ValidationHistory(
     for (const auto& manifest : manifests) {
       if (manifest.added_snapshot_id == snapshot->snapshot_id) {
         result.manifests.push_back(manifest);
+        result.has_pre_v3_files |= !snapshot->first_row_id && manifest.has_added_files();
       }
     }
   }
@@ -416,7 +418,7 @@ Status ValidateAddedDVsInManifest(
     const TableMetadata& metadata, const ManifestFile& manifest,
     std::shared_ptr<Expression> conflict_detection_filter,
     const std::unordered_set<int64_t>& new_snapshot_ids,
-    const std::unordered_set<std::string>& referenced_data_files,
+    const std::unordered_map<std::string, const DataFile*>& referenced_data_files,
     const std::shared_ptr<FileIO>& io, const std::shared_ptr<Schema>& schema,
     bool case_sensitive) {
   ICEBERG_ASSIGN_OR_RAISE(auto spec,
@@ -431,14 +433,31 @@ Status ValidateAddedDVsInManifest(
         !new_snapshot_ids.contains(entry.snapshot_id.value())) {
       continue;
     }
-    if (entry.data_file == nullptr || !ContentFileUtil::IsDV(*entry.data_file) ||
-        !entry.data_file->referenced_data_file.has_value()) {
+    if (entry.data_file == nullptr ||
+        entry.data_file->content != DataFile::Content::kPositionDeletes) {
       continue;
     }
-    if (referenced_data_files.contains(*entry.data_file->referenced_data_file)) {
-      return ValidationFailed("Found concurrently added DV for {}: {}",
-                              *entry.data_file->referenced_data_file,
-                              ContentFileUtil::DVDesc(*entry.data_file));
+    const auto& file = *entry.data_file;
+    std::optional<std::string> inferred;
+    if (!file.referenced_data_file) {
+      ICEBERG_ASSIGN_OR_RAISE(inferred, ContentFileUtil::ReferencedDataFile(file));
+    }
+    const auto& path = file.referenced_data_file ? file.referenced_data_file : inferred;
+    if (path) {
+      const bool is_dv = ContentFileUtil::IsDV(file);
+      ICEBERG_CHECK(!referenced_data_files.contains(*path),
+                    "Found concurrently added {} for {}: {}",
+                    is_dv ? "DV" : "position delete", *path,
+                    is_dv ? ContentFileUtil::DVDesc(file) : file.file_path);
+    } else {
+      // A shared delete can apply to any data file in its partition.
+      for (const auto& [target, dv] : referenced_data_files) {
+        if (dv->partition_spec_id == manifest.partition_spec_id) {
+          ICEBERG_ASSIGN_OR_RAISE(bool same,
+                                  StructLikeEqual(dv->partition, file.partition));
+          ICEBERG_CHECK(!same, "Position delete {} may match {}", file.file_path, target);
+        }
+      }
     }
   }
   return {};
@@ -1363,7 +1382,7 @@ Status MergingSnapshotUpdate::ValidateDeletedDataFiles(
 Status MergingSnapshotUpdate::ValidateAddedDVs(
     const TableMetadata& metadata, std::optional<int64_t> starting_snapshot_id,
     std::shared_ptr<Expression> conflict_detection_filter,
-    const std::unordered_set<std::string>& referenced_data_files,
+    const std::unordered_map<std::string, const DataFile*>& referenced_data_files,
     const std::shared_ptr<Snapshot>& parent, std::shared_ptr<FileIO> io,
     bool case_sensitive) {
   if (parent == nullptr || referenced_data_files.empty()) {
@@ -1376,6 +1395,10 @@ Status MergingSnapshotUpdate::ValidateAddedDVs(
                         kValidateAddedDVsOperations, ManifestContent::kDeletes, io));
   ICEBERG_ASSIGN_OR_RAISE(auto schema, metadata.Schema());
 
+  // A DV supersedes pre-v3 position deletes even outside the conflict filter.
+  if (history.has_pre_v3_files) {
+    conflict_detection_filter = Expressions::AlwaysTrue();
+  }
   ICEBERG_ASSIGN_OR_RAISE(auto matching_manifests,
                           FilterManifestsByPartition(metadata, conflict_detection_filter,
                                                      history.manifests, case_sensitive));
@@ -1394,16 +1417,20 @@ Status MergingSnapshotUpdate::ValidateAddedDVs(
     const TableMetadata& metadata, std::optional<int64_t> starting_snapshot_id,
     std::shared_ptr<Expression> conflict_filter, const std::shared_ptr<Snapshot>& parent,
     std::shared_ptr<FileIO> io) const {
-  if (parent == nullptr) {
+  if (parent == nullptr || dvs_by_referenced_file_.empty() ||
+      starting_snapshot_id == parent->snapshot_id) {
     return {};
   }
 
-  std::unordered_set<std::string> referenced_data_files;
+  std::unordered_map<std::string, const DataFile*> referenced_data_files;
   for (const auto& entry : dvs_by_referenced_file_.entries()) {
-    referenced_data_files.insert(entry.referenced_file);
+    referenced_data_files.emplace(entry.referenced_file, entry.files.front().file.get());
   }
-  if (referenced_data_files.empty()) {
-    return {};
+  // Earlier position deletes cannot apply to files added by this RowDelta.
+  for (const auto& [_, files] : new_data_files_by_spec_) {
+    for (const auto& file : files) {
+      referenced_data_files.erase(file->file_path);
+    }
   }
   return ValidateAddedDVs(metadata, starting_snapshot_id, std::move(conflict_filter),
                           referenced_data_files, parent, std::move(io), case_sensitive_);
