@@ -113,18 +113,6 @@ Result<std::unordered_set<ManifestFile>> ReadManifests(
 
 }  // namespace
 
-std::unordered_set<std::string> ReachableFileUtil::MetadataFileLocations(
-    const TableMetadata& metadata, std::string_view metadata_file_location) {
-  std::unordered_set<std::string> locations;
-  if (!metadata_file_location.empty()) {
-    locations.emplace(metadata_file_location);
-  }
-  for (const auto& entry : metadata.metadata_log) {
-    locations.insert(entry.metadata_file);
-  }
-  return locations;
-}
-
 std::vector<std::string> ReachableFileUtil::ManifestListLocations(
     const TableMetadata& metadata) {
   return ManifestListLocationsIf(metadata, [](int64_t) { return true; });

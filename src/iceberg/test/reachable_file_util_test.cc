@@ -181,31 +181,6 @@ TEST_F(ReachableFileUtilTest, LocationsFromMetadata) {
               ElementsAre("s3://a/b/partition-stats-2.parquet"));
 }
 
-TEST_F(ReachableFileUtilTest, MetadataFileLocations) {
-  metadata_->metadata_log = {
-      {.timestamp_ms = TimePointMsFromUnixMs(1), .metadata_file = "s3://a/m/v1.json"},
-      {.timestamp_ms = TimePointMsFromUnixMs(2), .metadata_file = "s3://a/m/v2.json"},
-  };
-  EXPECT_THAT(
-      ReachableFileUtil::MetadataFileLocations(*metadata_, "s3://a/m/v3.json"),
-      UnorderedElementsAre("s3://a/m/v1.json", "s3://a/m/v2.json", "s3://a/m/v3.json"));
-  EXPECT_THAT(ReachableFileUtil::MetadataFileLocations(*metadata_, ""),
-              UnorderedElementsAre("s3://a/m/v1.json", "s3://a/m/v2.json"));
-}
-
-TEST_F(ReachableFileUtilTest, MetadataFileLocationsWithPrunedHistory) {
-  // Collect the remaining log entry even if the file has already been deleted.
-  metadata_->metadata_log = {
-      {.timestamp_ms = TimePointMsFromUnixMs(2), .metadata_file = "v2.metadata.json"},
-  };
-  EXPECT_THAT(ReachableFileUtil::MetadataFileLocations(*metadata_, "v3.metadata.json"),
-              UnorderedElementsAre("v2.metadata.json", "v3.metadata.json"));
-
-  metadata_->metadata_log.clear();
-  EXPECT_THAT(ReachableFileUtil::MetadataFileLocations(*metadata_, "v3.metadata.json"),
-              ElementsAre("v3.metadata.json"));
-}
-
 TEST_F(ReachableFileUtilTest, Manifests) {
   WriteSnapshotManifests();
 

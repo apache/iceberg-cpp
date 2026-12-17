@@ -25,7 +25,6 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -39,21 +38,10 @@ namespace iceberg {
 
 /// \brief Utility functions for locating files reachable from table metadata.
 ///
-/// The location functions collect the metadata, manifest list and statistics files
-/// that a table references. The manifest functions read manifest lists and manifests
-/// to find the manifests and content files that snapshots reference.
+/// Collects manifest list and statistics file paths from table metadata and
+/// reads manifests to find live data and delete files.
 class ICEBERG_EXPORT ReachableFileUtil {
  public:
-  /// \brief Returns the locations of the JSON metadata files of a table.
-  ///
-  /// Includes the current metadata file and the paths in its metadata log.
-  /// Previous metadata files are not opened.
-  ///
-  /// \param metadata The table metadata
-  /// \param metadata_file_location The current metadata file location, skipped if empty
-  static std::unordered_set<std::string> MetadataFileLocations(
-      const TableMetadata& metadata, std::string_view metadata_file_location);
-
   /// \brief Returns the manifest list locations of all snapshots.
   static std::vector<std::string> ManifestListLocations(const TableMetadata& metadata);
 
