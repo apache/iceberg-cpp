@@ -663,6 +663,7 @@ TEST(MetadataSerdeTest, SnapshotValidationUsesTableFormatVersion) {
   })"_json));
   TableMetadata metadata{};
   metadata.location = "s3://bucket/table";
+  metadata.current_snapshot_id = kInvalidSnapshotId;
   metadata.next_row_id = 10;
   for (int8_t version : {1, 2, 3, 4}) {
     SCOPED_TRACE(version);
