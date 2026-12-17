@@ -23,6 +23,7 @@
 #include <functional>
 #include <stack>
 
+#include "iceberg/constants.h"
 #include "iceberg/result.h"
 #include "iceberg/row/struct_like.h"
 #include "iceberg/schema_internal.h"
@@ -471,12 +472,11 @@ Status Schema::Validate(int32_t format_version) const {
     // value), so it requires the v3 reader contract. A write-default only affects
     // values written going forward and does not reinterpret existing data.
     if (field.initial_default() != nullptr &&
-        format_version < TableMetadata::kMinFormatVersionDefaultValues) {
+        format_version < kMinFormatVersionDefaultValues) {
       return InvalidSchema(
           "Invalid initial default for {}: non-null default ({}) is not supported "
           "until v{}",
-          field.name(), *field.initial_default(),
-          TableMetadata::kMinFormatVersionDefaultValues);
+          field.name(), *field.initial_default(), kMinFormatVersionDefaultValues);
     }
     if (field.initial_default() != nullptr || field.write_default() != nullptr) {
       ICEBERG_RETURN_UNEXPECTED(field.Validate());

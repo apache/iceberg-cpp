@@ -68,7 +68,7 @@ constexpr int32_t kLastAdded = -1;
 constexpr std::string_view kMetadataFolderName = "metadata";
 
 Status ValidateTableLocation(std::string_view location, int8_t format_version) {
-  if (format_version >= TableMetadata::kMinFormatVersionOptionalLocation) {
+  if (format_version >= kMinFormatVersionOptionalLocation) {
     if (location.empty()) {
       return NotSupported("V{} tables without a location are not supported yet",
                           format_version);
@@ -81,7 +81,7 @@ Status ValidateTableLocation(std::string_view location, int8_t format_version) {
 
 Status ValidateIdentifierFields(const std::vector<std::shared_ptr<Schema>>& schemas,
                                 int8_t format_version) {
-  if (format_version >= TableMetadata::kMinFormatVersionConstraints) {
+  if (format_version >= kMinFormatVersionConstraints) {
     // The spec migrates the current schema's identifier fields to a primary-key
     // constraint on upgrade. Reject retained identifiers until migration is supported.
     // https://iceberg.apache.org/spec/#constraints
@@ -96,6 +96,13 @@ Status ValidateIdentifierFields(const std::vector<std::shared_ptr<Schema>>& sche
     }
   }
   return {};
+}
+
+Status ValidateSnapshot(const Snapshot& snapshot, int8_t format_version) {
+  ICEBERG_CHECK(
+      !snapshot.root_manifest || format_version >= kMinFormatVersionRootManifest,
+      "root-manifest requires format version {}", kMinFormatVersionRootManifest);
+  return snapshot.Validate();
 }
 
 // TableMetadata private static methods
@@ -362,8 +369,7 @@ Status TableMetadata::Validate() const {
   bool has_current_snapshot = false;
   for (const auto& snapshot : snapshots) {
     ICEBERG_CHECK(snapshot != nullptr, "Cannot validate a null snapshot");
-    ICEBERG_RETURN_UNEXPECTED(
-        snapshot->Validate(format_version, /*is_new_snapshot=*/false));
+    ICEBERG_RETURN_UNEXPECTED(ValidateSnapshot(*snapshot, format_version));
     ICEBERG_CHECK(
         snapshot->sequence_number <= last_sequence_number,
         "last-sequence-number {} is below retained snapshot {} sequence-number {}",
@@ -1202,8 +1208,12 @@ Status TableMetadataBuilder::Impl::AddSnapshot(std::shared_ptr<Snapshot> snapsho
                 "Attempting to add a snapshot before a sort order is added");
   ICEBERG_CHECK(!snapshots_by_id_.contains(snapshot->snapshot_id),
                 "Snapshot already exists for id: {}", snapshot->snapshot_id);
-  ICEBERG_RETURN_UNEXPECTED(
-      snapshot->Validate(metadata_.format_version, /*is_new_snapshot=*/true));
+  if (metadata_.format_version >= kMinFormatVersionRootManifest) {
+    ICEBERG_CHECK(snapshot->root_manifest.has_value(),
+                  "New v{} snapshots require root-manifest instead of manifest-list",
+                  metadata_.format_version);
+  }
+  ICEBERG_RETURN_UNEXPECTED(ValidateSnapshot(*snapshot, metadata_.format_version));
   if (metadata_.format_version != 1 &&
       snapshot->sequence_number <= metadata_.last_sequence_number &&
       (snapshot->parent_snapshot_id.has_value() || snapshot->root_manifest.has_value())) {
@@ -1211,14 +1221,13 @@ Status TableMetadataBuilder::Impl::AddSnapshot(std::shared_ptr<Snapshot> snapsho
         "Cannot add snapshot with sequence number {} older than last sequence number {}",
         snapshot->sequence_number, metadata_.last_sequence_number);
   }
-  if (metadata_.format_version >= TableMetadata::kMinFormatVersionMonotonicTimestamps &&
+  if (metadata_.format_version >= kMinFormatVersionMonotonicTimestamps &&
       snapshot->parent_snapshot_id.has_value()) {
     auto parent = snapshots_by_id_.find(snapshot->parent_snapshot_id.value());
-    if (parent != snapshots_by_id_.end() &&
-        snapshot->timestamp_ms <= parent->second->timestamp_ms) {
-      return ValidationFailed(
-          "V{} snapshot timestamp must be greater than its parent timestamp",
-          metadata_.format_version);
+    if (parent != snapshots_by_id_.end()) {
+      ICEBERG_CHECK(snapshot->timestamp_ms > parent->second->timestamp_ms,
+                    "V{} snapshot timestamp must be greater than its parent timestamp",
+                    metadata_.format_version);
     }
   }
   if (snapshot->root_manifest.has_value()) {
@@ -1236,7 +1245,7 @@ Status TableMetadataBuilder::Impl::AddSnapshot(std::shared_ptr<Snapshot> snapsho
   snapshots_by_id_.emplace(snapshot->snapshot_id, snapshot);
   changes_.push_back(std::make_unique<table::AddSnapshot>(snapshot));
 
-  if (metadata_.format_version >= TableMetadata::kMinFormatVersionRowLineage) {
+  if (metadata_.format_version >= kMinFormatVersionRowLineage) {
     ICEBERG_ASSIGN_OR_RAISE(auto first_row_id, snapshot->FirstRowId());
     ICEBERG_CHECK(first_row_id.has_value(),
                   "Cannot add a snapshot: first-row-id is null");

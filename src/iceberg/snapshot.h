@@ -424,12 +424,8 @@ struct ICEBERG_EXPORT Snapshot {
   /// Size of the root manifest in bytes. Required when root_manifest is set.
   std::optional<int64_t> root_size_in_bytes;
 
-  /// \brief Validate snapshot metadata against a table format version.
-  /// New snapshots require a root manifest in format version 4 and later.
-  /// Existing snapshots from earlier formats may retain their manifest list.
-  /// \param format_version The table's current format version.
-  /// \param is_new_snapshot Whether the snapshot is being added to the table.
-  Status Validate(int8_t format_version, bool is_new_snapshot) const;
+  /// \brief Validate the snapshot metadata.
+  Status Validate() const;
 
   /// \brief Create a new Snapshot instance with validation on the inputs.
   static Result<std::unique_ptr<Snapshot>> Make(
