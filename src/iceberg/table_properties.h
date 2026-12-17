@@ -24,8 +24,10 @@
 
 #include <limits>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "iceberg/iceberg_export.h"
 #include "iceberg/util/config.h"
@@ -148,8 +150,16 @@ class ICEBERG_EXPORT TableProperties : public ConfigBase<TableProperties> {
       "write.parquet.bloom-filter-fpp.column."};
   inline static std::string_view kParquetBloomFilterColumnEnabledPrefix{
       "write.parquet.bloom-filter-enabled.column."};
+  inline static std::string_view kParquetBloomFilterColumnNdvPrefix{
+      "write.parquet.bloom-filter-ndv.column."};
   inline static std::string_view kParquetColumnStatsEnabledPrefix{
       "write.parquet.stats-enabled.column."};
+  inline static std::string_view kParquetColumnCompressionCodecPrefix{
+      "write.parquet.compression-codec.column."};
+  inline static std::string_view kParquetColumnCompressionLevelPrefix{
+      "write.parquet.compression-level.column."};
+  inline static std::string_view kParquetDictEncodingEnabledColumnPrefix{
+      "write.parquet.dict-encoding-enabled.column."};
 
   // Avro properties
   inline static Entry<std::string> kAvroCompression{"write.avro.compression-codec",
@@ -293,6 +303,9 @@ class ICEBERG_EXPORT TableProperties : public ConfigBase<TableProperties> {
 
   /// \brief Get the set of commit table property keys.
   static const std::unordered_set<std::string>& commit_properties();
+
+  /// \brief Get the prefixes of table properties that are keyed by column name.
+  static const std::vector<std::string_view>& column_property_prefixes();
 
   /// \brief Create a TableProperties instance from a map of key-value pairs.
   ///
