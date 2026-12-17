@@ -52,14 +52,15 @@
 #  include <netinet/in.h>
 #  include <sys/socket.h>
 #  include <sys/time.h>
+
+#  include "iceberg/catalog/rest/auth/auth_session_internal.h"
+#  include "iceberg/test/executor.h"
 #endif
 
 #include "iceberg/catalog/rest/auth/auth_session.h"
-#include "iceberg/catalog/rest/auth/auth_session_internal.h"
 #include "iceberg/catalog/rest/catalog_properties.h"
 #include "iceberg/catalog/rest/error_handlers.h"
 #include "iceberg/catalog/rest/http_client_internal.h"
-#include "iceberg/test/executor.h"
 #include "iceberg/test/matchers.h"
 #include "iceberg/util/url_encoder.h"
 
@@ -873,8 +874,9 @@ TEST(HttpClientTest, RetriesAnEmptyReplyWithoutReauthenticating) {
     const auto& handler = *DefaultErrorHandler::Instance();
     auto send = [&] {
       if (method == HttpMethod::kHead) return client->Head(url, {}, handler, session);
-      if (method == HttpMethod::kDelete)
+      if (method == HttpMethod::kDelete) {
         return client->Delete(url, {}, {}, handler, session);
+      }
       return client->Get(url, {}, {}, handler, session);
     };
     ICEBERG_UNWRAP_OR_FAIL(auto response, send());
