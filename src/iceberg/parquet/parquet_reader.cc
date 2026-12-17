@@ -23,6 +23,7 @@
 #include <numeric>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <arrow/array.h>
@@ -52,6 +53,7 @@
 #include "iceberg/result.h"
 #include "iceberg/schema_internal.h"
 #include "iceberg/schema_util.h"
+#include "iceberg/util/checked_cast.h"
 #include "iceberg/util/macros.h"
 
 namespace iceberg::parquet {
@@ -88,21 +90,43 @@ Result<SchemaProjection> BuildProjection(
 
 // Stored ARROW:schema metadata can override ArrowReaderProperties::set_list_type().
 // Reject a conflicting output layout before any arrays are interpreted or emitted.
-Status ValidateListTypes(const ::arrow::Field& field, bool use_large_list,
-                         const std::string& path) {
-  const auto& type = *field.type();
-  const auto expected = use_large_list ? ::arrow::Type::LARGE_LIST : ::arrow::Type::LIST;
-  if ((type.id() == ::arrow::Type::LIST || type.id() == ::arrow::Type::LARGE_LIST) &&
-      type.id() != expected) {
-    return NotSupported(
-        "Parquet reader cannot honor read.arrow.use-large-list={} for field '{}': "
-        "expected {}, but the stored Arrow schema produces {}. "
-        "Converting list offset widths is not supported",
-        use_large_list, path, use_large_list ? "large_list" : "list", type.name());
-  }
-  for (const auto& child : type.fields()) {
-    ICEBERG_RETURN_UNEXPECTED(
-        ValidateListTypes(*child, use_large_list, path + "." + child->name()));
+Status ValidateListTypes(const ::arrow::FieldVector& fields,
+                         const std::vector<FieldProjection>& projections,
+                         bool use_large_list, const std::string& prefix = "") {
+  const auto disallowed =
+      use_large_list ? ::arrow::Type::LIST : ::arrow::Type::LARGE_LIST;
+  for (const auto& proj : projections) {
+    if (proj.kind != FieldProjection::Kind::kProjected) {
+      continue;
+    }
+    const auto index = std::get<size_t>(proj.from);
+    ICEBERG_PRECHECK(index < fields.size(), "Parquet field index {} out of bound {}",
+                     index, fields.size());
+    const auto& field = *fields[index];
+    const auto& type = *field.type();
+    const auto path = prefix.empty() ? field.name() : prefix + "." + field.name();
+    if (type.id() == disallowed) {
+      return NotSupported(
+          "Parquet reader cannot honor read.arrow.use-large-list={} for field '{}': "
+          "expected {}, but the stored Arrow schema produces {}. "
+          "Converting list offset widths is not supported",
+          use_large_list, path, use_large_list ? "large_list" : "list", type.name());
+    }
+    if (proj.children.empty()) {
+      continue;
+    }
+    if (type.id() == ::arrow::Type::MAP) {
+      // Map projections place key/value directly in children, skipping the entries
+      // struct.
+      const auto& entries =
+          *internal::checked_cast<const ::arrow::MapType&>(type).value_field();
+      ICEBERG_RETURN_UNEXPECTED(ValidateListTypes(entries.type()->fields(), proj.children,
+                                                  use_large_list,
+                                                  path + "." + entries.name()));
+    } else {
+      ICEBERG_RETURN_UNEXPECTED(
+          ValidateListTypes(type.fields(), proj.children, use_large_list, path));
+    }
   }
   return {};
 }
@@ -364,12 +388,11 @@ class ParquetReader::Impl {
     ICEBERG_ARROW_ASSIGN_OR_RETURN(context->output_arrow_schema_,
                                    ::arrow::ImportSchema(&arrow_schema));
 
-    // Validate only the fields selected from the file. Missing fields are built with
-    // the configured type by ProjectRecordBatch using output_arrow_schema_.
-    for (const auto& field : context->record_batch_reader_->schema()->fields()) {
-      ICEBERG_RETURN_UNEXPECTED(
-          ValidateListTypes(*field, use_large_list_, field->name()));
-    }
+    // Validate only projected fields read from the file. Missing fields and unprojected
+    // anchor columns are not read into output arrays by ProjectRecordBatch.
+    ICEBERG_RETURN_UNEXPECTED(
+        ValidateListTypes(context->record_batch_reader_->schema()->fields(),
+                          projection_.fields, use_large_list_));
     context_ = std::move(context);
     return {};
   }

@@ -29,7 +29,6 @@
 #include "iceberg/util/macros.h"
 #include "iceberg/util/string_util.h"
 #include "iceberg/util/type_util.h"
-#include "iceberg/util/uuid.h"
 #include "iceberg/util/visit_type.h"
 
 namespace iceberg {
@@ -55,23 +54,11 @@ Status ValidateViewSchema(const Schema& schema) {
 
 }  // namespace
 
-/// TODO(view): Current validation is much stricter than Java implementation.
 Status ViewMetadata::Validate() const {
-  if (format_version != kSupportedViewFormatVersion) {
+  if (format_version != ViewMetadata::kSupportedViewFormatVersion) {
     return ValidationFailed("Unsupported view format version: {}",
                             static_cast<int>(format_version));
   }
-  if (auto uuid = Uuid::FromString(view_uuid); !uuid.has_value()) {
-    return ValidationFailed("Invalid view UUID '{}': {}", view_uuid,
-                            uuid.error().message);
-  }
-  if (location.empty()) {
-    return ValidationFailed("View location must not be empty");
-  }
-  if (schemas.empty()) {
-    return ValidationFailed("View metadata must list at least one schema");
-  }
-
   std::unordered_set<int32_t> schema_ids;
   for (const auto& schema : schemas) {
     if (schema == nullptr) {
@@ -85,10 +72,6 @@ Status ViewMetadata::Validate() const {
                               status.error().message);
     }
   }
-
-  if (versions.empty()) {
-    return ValidationFailed("View metadata must list at least one version");
-  }
   std::unordered_set<int32_t> version_ids;
   for (const auto& version : versions) {
     if (version == nullptr) {
@@ -96,54 +79,6 @@ Status ViewMetadata::Validate() const {
     }
     if (!version_ids.insert(version->version_id).second) {
       return ValidationFailed("Duplicate view version ID: {}", version->version_id);
-    }
-  }
-  if (!version_ids.contains(current_version_id)) {
-    return ValidationFailed("Current version ID {} is not a listed view version",
-                            current_version_id);
-  }
-  for (const auto& entry : version_log) {
-    if (!version_ids.contains(entry.version_id)) {
-      return ValidationFailed("View history references unlisted version ID {}",
-                              entry.version_id);
-    }
-  }
-
-  for (const auto& version : versions) {
-    if (!schema_ids.contains(version->schema_id)) {
-      return ValidationFailed("View version {} references unlisted schema ID {}",
-                              version->version_id, version->schema_id);
-    }
-    std::unordered_set<std::string> dialects;
-    for (const auto& repr : version->representations) {
-      if (const auto* sql = GetSql(repr)) {
-        if (sql->sql.empty()) {
-          return ValidationFailed("View version {} has an SQL representation without SQL",
-                                  version->version_id);
-        }
-        if (sql->dialect.empty()) {
-          return ValidationFailed(
-              "View version {} has an SQL representation without a dialect",
-              version->version_id);
-        }
-        if (!dialects.insert(StringUtils::ToLower(sql->dialect)).second) {
-          return ValidationFailed(
-              "View version {} has multiple SQL representations for dialect '{}'",
-              version->version_id, sql->dialect);
-        }
-      } else {
-        const auto& unknown = std::get<UnknownViewRepresentation>(repr);
-        if (unknown.type.empty()) {
-          return ValidationFailed(
-              "View version {} has an unknown representation without a type",
-              version->version_id);
-        }
-        if (StringUtils::EqualsIgnoreCase(unknown.type, kSqlRepresentationType)) {
-          return ValidationFailed(
-              "View version {} must use an SQL representation for type '{}'",
-              version->version_id, unknown.type);
-        }
-      }
     }
   }
   return {};
@@ -193,7 +128,8 @@ bool ViewMetadata::Equals(const ViewMetadata& other) const {
          versions.size() == other.versions.size() &&
          std::equal(versions.begin(), versions.end(), other.versions.begin(),
                     shared_ptr_equals) &&
-         version_log == other.version_log && properties == other.properties;
+         version_log == other.version_log &&
+         properties.configs() == other.properties.configs();
 }
 
 }  // namespace iceberg

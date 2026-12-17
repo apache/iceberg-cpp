@@ -180,20 +180,33 @@ TEST_F(SnapshotSummaryBuilderTest, AddEqualityDeleteFile) {
   EXPECT_EQ(summary.count(SnapshotSummaryFields::kAddedPosDeleteFiles), 0);
 }
 
-// Test deletion vectors
-TEST_F(SnapshotSummaryBuilderTest, AddDeletionVector) {
+TEST_F(SnapshotSummaryBuilderTest, AddAndRemoveDeletionVectorsInSharedPuffin) {
   SnapshotSummaryBuilder builder;
 
-  auto dv = CreateDeletionVector("/path/to/dv.puffin", 50, 5);
-  ASSERT_THAT(builder.AddedFile(*spec_, dv), IsOk());
+  auto dv1 = CreateDeletionVector("/path/to/dv.puffin", 256, 5);
+  dv1.referenced_data_file = "/path/to/data-1.parquet";
+  dv1.content_offset = 4;
+  dv1.content_size_in_bytes = 32;
+  auto dv2 = CreateDeletionVector(dv1.file_path, 256, 7);
+  dv2.referenced_data_file = "/path/to/data-2.parquet";
+  dv2.content_offset = 36;
+  dv2.content_size_in_bytes = 48;
+
+  ASSERT_THAT(builder.AddedFile(*spec_, dv1), IsOk());
+  ASSERT_THAT(builder.AddedFile(*spec_, dv2), IsOk());
+  ASSERT_THAT(builder.DeletedFile(*spec_, dv1), IsOk());
 
   auto summary = builder.Build();
 
-  EXPECT_EQ(summary[SnapshotSummaryFields::kAddedDVs], "1");
-  EXPECT_EQ(summary[SnapshotSummaryFields::kAddedDeleteFiles], "1");
-  EXPECT_EQ(summary[SnapshotSummaryFields::kAddedPosDeletes], "5");
-  EXPECT_EQ(summary[SnapshotSummaryFields::kAddedFileSize], "50");
+  EXPECT_EQ(summary[SnapshotSummaryFields::kAddedDVs], "2");
+  EXPECT_EQ(summary[SnapshotSummaryFields::kAddedDeleteFiles], "2");
+  EXPECT_EQ(summary[SnapshotSummaryFields::kAddedPosDeletes], "12");
+  EXPECT_EQ(summary[SnapshotSummaryFields::kAddedFileSize], "80");
   EXPECT_EQ(summary.count(SnapshotSummaryFields::kAddedPosDeleteFiles), 0);
+  EXPECT_EQ(summary[SnapshotSummaryFields::kRemovedDVs], "1");
+  EXPECT_EQ(summary[SnapshotSummaryFields::kRemovedDeleteFiles], "1");
+  EXPECT_EQ(summary[SnapshotSummaryFields::kRemovedPosDeletes], "5");
+  EXPECT_EQ(summary[SnapshotSummaryFields::kRemovedFileSize], "32");
 }
 
 // Test removing deletion vectors

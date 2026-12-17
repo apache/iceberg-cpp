@@ -613,6 +613,7 @@ Result<std::vector<ManifestEntry>> DeleteFileIndex::Builder::LoadDeleteFiles() {
         return projected;
       },
       cache_capacity);
+  ICEBERG_RETURN_UNEXPECTED(get_projected_expr);
 
   auto get_manifest_evaluator = internal::MemoizeLru(
       [this, &and_filters, &get_projected_expr](
@@ -622,7 +623,8 @@ Result<std::vector<ManifestEntry>> DeleteFileIndex::Builder::LoadDeleteFiles() {
                       "Partition spec ID {} not found when creating manifest evaluator",
                       spec_id);
 
-        ICEBERG_ASSIGN_OR_RAISE(auto projected_data_filter, get_projected_expr(spec_id));
+        ICEBERG_ASSIGN_OR_RAISE(auto projected_data_filter,
+                                (*get_projected_expr)(spec_id));
         ICEBERG_ASSIGN_OR_RAISE(auto filter,
                                 and_filters(partition_filter_, projected_data_filter));
         if (!filter) {
@@ -635,6 +637,7 @@ Result<std::vector<ManifestEntry>> DeleteFileIndex::Builder::LoadDeleteFiles() {
         return std::shared_ptr<ManifestEvaluator>(std::move(evaluator));
       },
       cache_capacity);
+  ICEBERG_RETURN_UNEXPECTED(get_manifest_evaluator);
 
   return ParallelCollect(
       executor_, delete_manifests_,
@@ -656,10 +659,12 @@ Result<std::vector<ManifestEntry>> DeleteFileIndex::Builder::LoadDeleteFiles() {
 
         const auto& spec = spec_iter->second;
 
-        ICEBERG_ASSIGN_OR_RAISE(auto projected_data_filter, get_projected_expr(spec_id));
+        ICEBERG_ASSIGN_OR_RAISE(auto projected_data_filter,
+                                (*get_projected_expr)(spec_id));
         ICEBERG_ASSIGN_OR_RAISE(auto delete_partition_filter,
                                 and_filters(partition_filter_, projected_data_filter));
-        ICEBERG_ASSIGN_OR_RAISE(auto manifest_evaluator, get_manifest_evaluator(spec_id));
+        ICEBERG_ASSIGN_OR_RAISE(auto manifest_evaluator,
+                                (*get_manifest_evaluator)(spec_id));
         if (manifest_evaluator != nullptr) {
           ICEBERG_ASSIGN_OR_RAISE(auto should_match,
                                   manifest_evaluator->Evaluate(manifest));

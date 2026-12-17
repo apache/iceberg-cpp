@@ -434,6 +434,37 @@ TEST_P(TestManifestReader, DecimalPartitionValuesRoundTrip) {
   }
 }
 
+TEST_P(TestManifestReader, IntegerPartitionValuesRoundTrip) {
+  std::vector<Literal> values{Literal::Int(17),         Literal::Date(-7),
+                              Literal::Long(1LL << 32), Literal::Time(123456),
+                              Literal::Timestamp(-1),   Literal::TimestampTz(42)};
+  if (GetParam() >= 3) {
+    values.push_back(Literal::TimestampNs(1001));
+    values.push_back(Literal::TimestampTzNs(1001));
+  }
+
+  ICEBERG_UNWRAP_OR_FAIL(
+      spec_,
+      PartitionSpec::Make(0, {PartitionField(1, 1000, "value", Transform::Identity())}));
+  for (const auto& expected : values) {
+    SCOPED_TRACE(expected.type()->ToString());
+    schema_ = std::make_shared<Schema>(
+        std::vector<SchemaField>{SchemaField::MakeRequired(1, "value", expected.type())});
+    auto file = MakeDataFile("data.parquet", PartitionValues(expected));
+    auto manifest = WriteManifest(
+        GetParam(), 1000, {MakeEntry(ManifestStatus::kAdded, 1000, std::move(file))});
+    ICEBERG_UNWRAP_OR_FAIL(auto reader,
+                           ManifestReader::Make(manifest, file_io_, schema_, spec_));
+    ICEBERG_UNWRAP_OR_FAIL(auto entries, reader->Entries());
+
+    ASSERT_EQ(entries.size(), 1);
+    const auto& partition = entries[0].data_file->partition;
+    ASSERT_EQ(partition.num_fields(), 1);
+    EXPECT_EQ(*partition.values()[0].type(), *expected.type());
+    EXPECT_EQ(partition.values()[0].value(), expected.value());
+  }
+}
+
 TEST_P(TestManifestReader, NullPartitionValuePreservedPositionallyAcrossRows) {
   auto version = GetParam();
 

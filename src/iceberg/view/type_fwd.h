@@ -30,4 +30,6 @@ struct ViewHistoryEntry;
 struct ViewMetadata;
 struct ViewVersion;
 
+class ViewProperties;
+
 }  // namespace iceberg

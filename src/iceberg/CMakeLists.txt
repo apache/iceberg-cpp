@@ -26,6 +26,7 @@ set(ICEBERG_SOURCES
     catalog/memory/in_memory_catalog.cc
     catalog/session_catalog.cc
     catalog/session_context.cc
+    content_cache.cc
     data_table_scan.cc
     delete_file_index.cc
     deletes/dv_util.cc
@@ -182,7 +183,9 @@ set(ICEBERG_SOURCES
     util/url_encoder.cc
     util/uuid.cc
     util/zstd_internal.cc
+    view/json_serde.cc
     view/view_metadata.cc
+    view/view_properties.cc
     view/view_version.cc)
 
 set(ICEBERG_STATIC_BUILD_INTERFACE_LIBS)
@@ -458,6 +461,17 @@ if(ICEBERG_BUILD_BUNDLE)
         target_compile_definitions(${target} PRIVATE ICEBERG_ENCRYPTION_ENABLED=0)
       endif()
       if(ICEBERG_S3)
+        if(ARROW_VENDORED)
+          target_link_libraries(${target} PUBLIC arrow_s3_static)
+        elseif(target STREQUAL "iceberg_bundle_static")
+          target_link_libraries(${target}
+                                PUBLIC "$<IF:$<TARGET_EXISTS:ArrowS3::arrow_s3_static>,ArrowS3::arrow_s3_static,ArrowS3::arrow_s3_shared>"
+          )
+        else()
+          target_link_libraries(${target}
+                                PUBLIC "$<IF:$<TARGET_EXISTS:ArrowS3::arrow_s3_shared>,ArrowS3::arrow_s3_shared,ArrowS3::arrow_s3_static>"
+          )
+        endif()
         target_compile_definitions(${target}
                                    PUBLIC "$<BUILD_INTERFACE:ICEBERG_S3_ENABLED=1>")
       else()

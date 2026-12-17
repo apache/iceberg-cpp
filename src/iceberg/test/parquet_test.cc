@@ -703,19 +703,23 @@ TEST_F(ParquetReaderTest, ReadMissingFieldsWithDefaults) {
 }
 
 TEST_F(ParquetReaderTest, ReadOnlyDefaultColumn) {
-  // The projected schema selects a single column that is absent from the file, so no
-  // physical column is read. The default must still be filled once per row, using the
-  // file's row count as the anchor.
+  // The file predates score. Selecting score alone must return its initial default
+  // for every row in the file.
   CreateSimpleParquetFile();
 
-  auto schema = std::make_shared<Schema>(std::vector<SchemaField>{
-      SchemaField(3, "score", int64(), /*optional=*/false, /*doc=*/{},
-                  std::make_shared<const Literal>(Literal::Long(100))),
+  Schema schema({
+      SchemaField::MakeRequired(1, "id", int32()),
+      SchemaField::MakeOptional(2, "name", string()),
+      SchemaField(3, "score", int64(), /*optional=*/true, /*doc=*/{},
+                  std::make_shared<const Literal>(Literal::Long(100)),
+                  std::make_shared<const Literal>(Literal::Long(200))),
   });
+  ICEBERG_UNWRAP_OR_FAIL(auto projection,
+                         schema.Select(std::vector<std::string>{"score"}));
 
   auto reader_result = ReaderFactoryRegistry::Open(
       FileFormatType::kParquet,
-      {.path = temp_parquet_file_, .io = file_io_, .projection = schema});
+      {.path = temp_parquet_file_, .io = file_io_, .projection = std::move(projection)});
   ASSERT_THAT(reader_result, IsOk())
       << "Failed to create reader: " << reader_result.error().message;
   auto reader = std::move(reader_result.value());
@@ -1028,6 +1032,99 @@ TEST_F(ParquetReaderTest, StoredNestedListWidthsRespectProjection) {
         ASSERT_NO_FATAL_FAILURE(VerifyExhausted(*reader));
       }
     }
+  }
+}
+
+TEST_F(ParquetReaderTest, StoredListValidationIgnoresUnprojectedAnchorColumns) {
+  auto field_id = [](std::string id) {
+    return ::arrow::KeyValueMetadata::Make({"PARQUET:field_id"}, {std::move(id)});
+  };
+  auto make_list = [](bool large, const std::shared_ptr<::arrow::Field>& elem)
+      -> std::shared_ptr<::arrow::DataType> {
+    return large ? std::static_pointer_cast<::arrow::DataType>(::arrow::large_list(elem))
+                 : std::static_pointer_cast<::arrow::DataType>(::arrow::list(elem));
+  };
+
+  auto projection = std::make_shared<Schema>(std::vector<SchemaField>{
+      SchemaField::MakeRequired(1, "id", int32()),
+      SchemaField::MakeOptional(
+          2, "wrapper",
+          struct_({SchemaField::MakeOptional(100, "missing_col", int32()),
+                   SchemaField::MakeOptional(101, "default_col", int32())
+                       .WithInitialDefault(std::make_shared<Literal>(Literal::Int(7))),
+                   SchemaField::MakeOptional(3, "anchor_list", unknown())})),
+      SchemaField::MakeOptional(5, "outer_list",
+                                list(SchemaField::MakeOptional(6, "element", unknown()))),
+      SchemaField::MakeOptional(8, "mapping",
+                                map(SchemaField::MakeRequired(9, "key", string()),
+                                    SchemaField::MakeOptional(10, "value", unknown()))),
+  });
+
+  const std::string file_json =
+      R"([[1, [[10, 20]], [[1], [2, 3]], [["a", [100]], ["b", []]]],
+          [2, null, [], []],
+          [3, [null], null, null]])";
+  const std::string expected_json =
+      R"([[1, [null, 7, null], [null, null], [["a", null], ["b", null]]],
+          [2, null, [], []],
+          [3, [null, 7, null], null, null]])";
+
+  for (bool use_large_list : {false, true}) {
+    SCOPED_TRACE(use_large_list);
+    auto opposite_list = [&](const std::string& elem_id) {
+      return make_list(!use_large_list,
+                       ::arrow::field("element", ::arrow::int32(), /*nullable=*/true,
+                                      field_id(elem_id)));
+    };
+    auto file_type = ::arrow::struct_({
+        ::arrow::field("id", ::arrow::int32(), /*nullable=*/false, field_id("1")),
+        ::arrow::field(
+            "wrapper",
+            ::arrow::struct_({::arrow::field("anchor_list", opposite_list("4"),
+                                             /*nullable=*/true, field_id("3"))}),
+            /*nullable=*/true, field_id("2")),
+        ::arrow::field(
+            "outer_list",
+            make_list(use_large_list, ::arrow::field("element", opposite_list("7"),
+                                                     /*nullable=*/true, field_id("6"))),
+            /*nullable=*/true, field_id("5")),
+        ::arrow::field(
+            "mapping",
+            std::make_shared<::arrow::MapType>(
+                ::arrow::field("key", ::arrow::utf8(), /*nullable=*/false, field_id("9")),
+                ::arrow::field("value", opposite_list("11"), /*nullable=*/true,
+                               field_id("10"))),
+            /*nullable=*/true, field_id("8")),
+    });
+    ASSERT_NO_FATAL_FAILURE(CreateParquetFileWithArrowSchema(file_type, file_json));
+
+    ReaderProperties matching_properties;
+    matching_properties.Set(ReaderProperties::kArrowUseLargeList, use_large_list);
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto reader, ReaderFactoryRegistry::Open(FileFormatType::kParquet,
+                                                 {.path = temp_parquet_file_,
+                                                  .io = file_io_,
+                                                  .projection = projection,
+                                                  .properties = matching_properties}));
+    ArrowSchema expected_c_schema;
+    ASSERT_THAT(ToArrowSchema(*projection, &expected_c_schema, use_large_list), IsOk());
+    auto expected_type = ::arrow::ImportType(&expected_c_schema).ValueOrDie();
+    ICEBERG_UNWRAP_OR_FAIL(auto read_c_schema, reader->Schema());
+    auto read_type = ::arrow::ImportType(&read_c_schema).ValueOrDie();
+    EXPECT_TRUE(read_type->Equals(expected_type));
+    ASSERT_NO_FATAL_FAILURE(VerifyNextBatch(*reader, expected_json));
+    ASSERT_NO_FATAL_FAILURE(VerifyExhausted(*reader));
+
+    // The projected outer list still enforces its configured width.
+    ReaderProperties mismatching_properties;
+    mismatching_properties.Set(ReaderProperties::kArrowUseLargeList, !use_large_list);
+    auto rejected = ReaderFactoryRegistry::Open(FileFormatType::kParquet,
+                                                {.path = temp_parquet_file_,
+                                                 .io = file_io_,
+                                                 .projection = projection,
+                                                 .properties = mismatching_properties});
+    EXPECT_THAT(rejected, IsError(ErrorKind::kNotSupported));
+    EXPECT_THAT(rejected, HasErrorMessage("outer_list"));
   }
 }
 

@@ -167,7 +167,11 @@ endif()
 add_iceberg_test(scheduled_executor_test SOURCES scheduled_executor_test.cc)
 set_tests_properties(scheduled_executor_test PROPERTIES TIMEOUT 60)
 
-add_iceberg_test(view_metadata_test SOURCES view_metadata_test.cc)
+add_iceberg_test(view_metadata_test
+                 SOURCES
+                 view_metadata_test.cc
+                 view_metadata_json_test.cc
+                 view_properties_test.cc)
 
 add_iceberg_test(util_test
                  USE_DATA
@@ -189,6 +193,7 @@ add_iceberg_test(util_test
                  lazy_test.cc
                  location_util_test.cc
                  math_util_internal_test.cc
+                 metadata_cache_test.cc
                  mumbling_bitmap_test.cc
                  executor_util_test.cc
                  roaring_position_bitmap_test.cc

@@ -187,10 +187,8 @@ const std::string kCommitTableResponse =
 // --------------------------------------------------------------------------
 // Use the regular catalog initialization with a mock HTTP client.
 // --------------------------------------------------------------------------
-class RestCatalogLoadTableTest : public ::testing::Test {
+class RestCatalogTestBase : public ::testing::Test {
  protected:
-  void TearDown() override { installed_provider.reset(); }
-
   void SetUp() override {
     mock_client_ = std::make_shared<MockHttpClient>();
     FileIORegistry::Register(
@@ -199,14 +197,6 @@ class RestCatalogLoadTableTest : public ::testing::Test {
              -> Result<std::unique_ptr<FileIO>> {
           return std::make_unique<NoOpFileIO>();
         }});
-
-    identifier_ = TableIdentifier{.ns = Namespace{{"default"}}, .name = "my_table"};
-
-    all_plan_endpoints_ = {Endpoint::LoadTable(),      Endpoint::UpdateTable(),
-                           Endpoint::PlanTableScan(),  Endpoint::FetchPlanningResult(),
-                           Endpoint::CancelPlanning(), Endpoint::FetchScanTasks()};
-
-    no_plan_endpoint_set_ = {Endpoint::LoadTable()};
   }
 
   // Builds a RestCatalog with the given supported endpoints and an optional
@@ -230,6 +220,71 @@ class RestCatalogLoadTableTest : public ::testing::Test {
   }
 
   std::shared_ptr<MockHttpClient> mock_client_;
+};
+
+class RestCatalogListTest : public RestCatalogTestBase {
+ protected:
+  using QueryParams = std::unordered_map<std::string, std::string>;
+};
+
+TEST_F(RestCatalogListTest, ListNamespacesAcrossPages) {
+  ICEBERG_UNWRAP_OR_FAIL(auto root, MakeCatalog({Endpoint::ListNamespaces()}));
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, root->AsCatalog());
+  ::testing::InSequence order;
+  EXPECT_CALL(*mock_client_,
+              Get("http://test-server/v1/namespaces",
+                  ::testing::Eq(QueryParams{{"parent", "accounting"}}), _, _, _))
+      .WillOnce(Return(HttpResponse(
+          200,
+          R"({"namespaces":[["accounting","tax"]],"next-page-token":"opaque+/="})")));
+  EXPECT_CALL(*mock_client_, Get("http://test-server/v1/namespaces",
+                                 ::testing::Eq(QueryParams{{"pageToken", "opaque+/="},
+                                                           {"parent", "accounting"}}),
+                                 _, _, _))
+      .WillOnce(Return(HttpResponse(
+          200, R"({"namespaces":[["accounting","payroll"]],"next-page-token":null})")));
+  ICEBERG_UNWRAP_OR_FAIL(auto namespaces,
+                         catalog->ListNamespaces(Namespace{{"accounting"}}));
+  EXPECT_THAT(namespaces, ::testing::ElementsAre(Namespace{{"accounting", "tax"}},
+                                                 Namespace{{"accounting", "payroll"}}));
+}
+
+TEST_F(RestCatalogListTest, ListTablesAcrossPages) {
+  ICEBERG_UNWRAP_OR_FAIL(auto root, MakeCatalog({Endpoint::ListTables()}));
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, root->AsCatalog());
+  const Namespace ns{{"accounting"}};
+  ::testing::InSequence order;
+  EXPECT_CALL(*mock_client_, Get("http://test-server/v1/namespaces/accounting/tables",
+                                 ::testing::Eq(QueryParams{}), _, _, _))
+      .WillOnce(Return(HttpResponse(
+          200,
+          R"({"identifiers":[{"namespace":["accounting"],"name":"tax"}],"next-page-token":"page-2"})")));
+  EXPECT_CALL(*mock_client_,
+              Get("http://test-server/v1/namespaces/accounting/tables",
+                  ::testing::Eq(QueryParams{{"pageToken", "page-2"}}), _, _, _))
+      .WillOnce(Return(HttpResponse(
+          200, R"({"identifiers":[{"namespace":["accounting"],"name":"payroll"}]})")));
+  ICEBERG_UNWRAP_OR_FAIL(auto tables, catalog->ListTables(ns));
+  EXPECT_THAT(tables,
+              ::testing::ElementsAre(TableIdentifier{.ns = ns, .name = "tax"},
+                                     TableIdentifier{.ns = ns, .name = "payroll"}));
+}
+
+class RestCatalogLoadTableTest : public RestCatalogTestBase {
+ protected:
+  void TearDown() override { installed_provider.reset(); }
+
+  void SetUp() override {
+    RestCatalogTestBase::SetUp();
+    identifier_ = TableIdentifier{.ns = Namespace{{"default"}}, .name = "my_table"};
+
+    all_plan_endpoints_ = {Endpoint::LoadTable(),      Endpoint::UpdateTable(),
+                           Endpoint::PlanTableScan(),  Endpoint::FetchPlanningResult(),
+                           Endpoint::CancelPlanning(), Endpoint::FetchScanTasks()};
+
+    no_plan_endpoint_set_ = {Endpoint::LoadTable()};
+  }
+
   TableIdentifier identifier_;
   std::unordered_set<Endpoint> all_plan_endpoints_;
   std::unordered_set<Endpoint> no_plan_endpoint_set_;

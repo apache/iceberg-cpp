@@ -28,6 +28,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -43,6 +44,7 @@ namespace iceberg {
 namespace {
 
 using mumbling_test::BuildBitmap;
+using mumbling_test::BuildBitmapFromPositions;
 using mumbling_test::Bytes;
 using mumbling_test::Dense;
 using mumbling_test::DenseRange;
@@ -137,6 +139,24 @@ std::vector<Fixture> ReadFixtures(const std::string& file_name, int hex_column) 
                         .values = ParseValues(columns[1 - hex_column])});
   }
   return fixtures;
+}
+
+// Builds a mutable bitmap from positions, in the given order.
+MutableMumblingBitmap MakeMutable(const std::vector<int64_t>& positions) {
+  MutableMumblingBitmap bitmap;
+  for (int64_t pos : positions) {
+    EXPECT_THAT(bitmap.Set(pos), IsOk()) << "pos=" << pos;
+  }
+  return bitmap;
+}
+
+// Serializes `positions` (sorted, unique), checks the bytes against the test
+// encoder (which matches Java), and checks the result through the reader.
+void ExpectRoundTrip(const std::vector<int64_t>& positions) {
+  const Bytes bytes = MakeMutable(positions).Serialize();
+  EXPECT_EQ(bytes, BuildBitmapFromPositions(positions));
+  ICEBERG_UNWRAP_OR_FAIL(auto view, MumblingBitmapView::Make(bytes));
+  ExpectPositions(view, positions);
 }
 
 }  // namespace
@@ -557,6 +577,239 @@ TEST(MumblingBitmapTest, JavaFixtures) {
     ICEBERG_UNWRAP_OR_FAIL(auto bitmap, MumblingBitmapView::Make(fixture.bytes));
     ExpectPositions(bitmap, fixture.values);
   }
+}
+
+// Encoder output for the examples in Appendix A. For [6, 34, 8, 7] the spec
+// shows one valid encoding; the Java encoder picks b1 = 5 because equal sizes
+// go to the larger width (TestPFOREncoding#testExample5).
+TEST(PforEncodeTest, SpecExamples) {
+  EXPECT_EQ(EncodePforBytes(std::vector<uint8_t>(256, 0)), (Bytes{0x00, 0x00, 0x00}));
+  EXPECT_EQ(EncodePforBytes(std::vector<uint8_t>(51, 5)), (Bytes{0x00, 0x00, 0x05}));
+  EXPECT_EQ(EncodePforBytes(Bytes{0, 0, 0, 0, 0xFF, 0, 0, 0xFE}),
+            (Bytes{0x80, 0x02, 0x00, 0x04, 0x07, 0xFF, 0xFE}));
+  EXPECT_EQ(EncodePforBytes(Bytes{6, 7, 8}), (Bytes{0x02, 0x00, 0x06, 0x18}));
+  EXPECT_EQ(EncodePforBytes(Bytes{6, 34, 8, 7}),
+            (Bytes{0x05, 0x00, 0x06, 0x07, 0x04, 0x10}));
+  EXPECT_TRUE(EncodePforBytes({}).empty());
+}
+
+// Byte-for-byte equality with the Java encoder.
+TEST(PforEncodeTest, JavaFixtures) {
+  auto fixtures = ReadFixtures("mumbling/pfor-java-fixtures.tsv", /*hex_column=*/1);
+  ASSERT_EQ(fixtures.size(), 130);
+  for (const auto& fixture : fixtures) {
+    SCOPED_TRACE("line " + std::to_string(fixture.line));
+    const std::vector<uint8_t> values(fixture.values.begin(), fixture.values.end());
+    EXPECT_EQ(EncodePforBytes(values), fixture.bytes);
+  }
+}
+
+TEST(PforEncodeTest, RoundTrip) {
+  std::mt19937 rng(11);
+  for (size_t count : {1, 2, 8, 255, 256, 257, 511, 8192}) {
+    for (int max_value : {0, 1, 3, 31, 255}) {
+      std::vector<uint8_t> values(count);
+      for (auto& value : values) {
+        // Mostly small values with some large ones, to produce exceptions.
+        value =
+            static_cast<uint8_t>(rng() % 10 == 0 ? rng() % 256 : rng() % (max_value + 1));
+      }
+      const Bytes encoded = EncodePforBytes(values);
+      EXPECT_EQ(encoded, EncodePfor(values, kBestWidth))
+          << "count=" << count << " max=" << max_value;
+      ICEBERG_UNWRAP_OR_FAIL(auto decoded, DecodePfor(encoded, count, encoded.size()));
+      EXPECT_EQ(decoded, values) << "count=" << count << " max=" << max_value;
+    }
+  }
+}
+
+TEST(MutableMumblingBitmapTest, Empty) {
+  EXPECT_EQ(MutableMumblingBitmap().Serialize(),
+            (Bytes{0x01, 0x00, 0x00, 0x00, 0x00, 0x00}));
+  ExpectRoundTrip({});
+}
+
+TEST(MutableMumblingBitmapTest, Set) {
+  MutableMumblingBitmap bitmap;
+  ICEBERG_UNWRAP_OR_FAIL(auto added, bitmap.Set(300));
+  EXPECT_TRUE(added);
+  ICEBERG_UNWRAP_OR_FAIL(auto added_again, bitmap.Set(300));
+  EXPECT_FALSE(added_again);
+  EXPECT_EQ(bitmap.Serialize(), BuildBitmapFromPositions({300}));
+}
+
+TEST(MutableMumblingBitmapTest, InvalidPositions) {
+  MutableMumblingBitmap bitmap;
+  EXPECT_THAT(bitmap.Set(-1), IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(bitmap.Set(MumblingBitmapView::kMaxCardinality),
+              HasErrorMessage("Invalid Mumbling bitmap position: 2097152 (must be in [0, "
+                              "2097152))"));
+  EXPECT_THAT(bitmap.Set(std::numeric_limits<int64_t>::max()),
+              IsError(ErrorKind::kInvalidArgument));
+  // Failed calls leave the bitmap unchanged.
+  EXPECT_EQ(bitmap.Serialize(), BuildBitmapFromPositions({}));
+  EXPECT_THAT(bitmap.Set(MumblingBitmapView::kMaxCardinality - 1), IsOk());
+}
+
+// Serializing the spec's sparse example gives the bytes the reader test uses.
+TEST(MutableMumblingBitmapTest, SpecExample) {
+  const MutableMumblingBitmap bitmap = MakeMutable({0, 34, 255});
+  EXPECT_EQ(bitmap.Serialize(), (Bytes{0x01, 0x03, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+                                       0x03, 0x00, 0x22, 0xFF}));
+}
+
+// 31 positions are written sparse, 32 dense.
+TEST(MutableMumblingBitmapTest, SparseDenseBoundary) {
+  for (int64_t count : {31, 32, 33}) {
+    SCOPED_TRACE(count);
+    const auto positions = Range(0, count * 7, 7);  // one container
+    const Bytes bytes = MakeMutable(positions).Serialize();
+    // The single descriptor is PFOR-encoded as `00 00 <descriptor>`.
+    EXPECT_EQ(bytes[8], count < 32 ? count : 32);
+    EXPECT_EQ(bytes.size(), 9 + (count < 32 ? count : 32));
+    ExpectRoundTrip(positions);
+  }
+}
+
+// Byte-for-byte equality with the Java writer.
+TEST(MutableMumblingBitmapTest, JavaFixtures) {
+  auto fixtures = ReadFixtures("mumbling/bitmap-java-fixtures.tsv", /*hex_column=*/0);
+  ASSERT_EQ(fixtures.size(), 6);
+  for (const auto& fixture : fixtures) {
+    SCOPED_TRACE("line " + std::to_string(fixture.line));
+    EXPECT_EQ(MakeMutable(fixture.values).Serialize(), fixture.bytes);
+  }
+}
+
+TEST(MutableMumblingBitmapTest, RoundTripLayouts) {
+  // Contiguous, clustered (runs), one position per container, the last
+  // container only, and both ends of the range.
+  ExpectRoundTrip(Range(0, 1000));
+  std::vector<int64_t> runs;
+  for (int64_t start = 0; start < 100'000; start += 4096) {
+    auto run = Range(start, start + 64);
+    runs.insert(runs.end(), run.begin(), run.end());
+  }
+  ExpectRoundTrip(runs);
+  ExpectRoundTrip(Range(0, 8192 * 256, 256));
+  ExpectRoundTrip({MumblingBitmapView::kMaxCardinality - 1});
+  ExpectRoundTrip({0, MumblingBitmapView::kMaxCardinality - 1});
+
+  // Random positions at several densities.
+  std::mt19937_64 rng(5);
+  for (int64_t count : {1, 100, 10'000, 200'000}) {
+    std::set<int64_t> unique;
+    std::uniform_int_distribution<int64_t> dist(0,
+                                                MumblingBitmapView::kMaxCardinality - 1);
+    while (std::cmp_less(unique.size(), count)) {
+      unique.insert(dist(rng));
+    }
+    ExpectRoundTrip(std::vector<int64_t>(unique.begin(), unique.end()));
+  }
+}
+
+TEST(MutableMumblingBitmapTest, MaximumSize) {
+  MutableMumblingBitmap bitmap;
+  for (int64_t pos = 0; pos < MumblingBitmapView::kMaxCardinality; ++pos) {
+    ASSERT_THAT(bitmap.Set(pos), IsOk());
+  }
+  const Bytes bytes = bitmap.Serialize();
+  // Header, 32 PFOR chunks of `00 00 20`, and 8192 dense containers.
+  EXPECT_EQ(bytes.size(), 6 + 32 * 3 + 8192 * 32);
+  EXPECT_EQ(bytes,
+            BuildBitmapFromPositions(Range(0, MumblingBitmapView::kMaxCardinality)));
+  ICEBERG_UNWRAP_OR_FAIL(auto view, MumblingBitmapView::Make(bytes));
+  EXPECT_EQ(view.Cardinality(), MumblingBitmapView::kMaxCardinality);
+  EXPECT_TRUE(view.Contains(0));
+  EXPECT_TRUE(view.Contains(MumblingBitmapView::kMaxCardinality - 1));
+}
+
+// The output doesn't depend on the order positions are set in.
+TEST(MutableMumblingBitmapTest, OrderIndependent) {
+  auto positions = Range(0, 20'000, 7);
+  std::mt19937 rng(3);
+  std::ranges::shuffle(positions, rng);
+  const Bytes shuffled = MakeMutable(positions).Serialize();
+  std::ranges::sort(positions);
+  EXPECT_EQ(shuffled, MakeMutable(positions).Serialize());
+}
+
+namespace {
+
+// Merges `other` into a bitmap holding `base` and checks the result against
+// the union.
+void ExpectMerge(const std::vector<int64_t>& base, const std::vector<int64_t>& other) {
+  MutableMumblingBitmap bitmap = MakeMutable(base);
+  const Bytes other_bytes = BuildBitmapFromPositions(other);
+  ICEBERG_UNWRAP_OR_FAIL(auto other_view, MumblingBitmapView::Make(other_bytes));
+  bitmap.Merge(other_view);
+
+  std::set<int64_t> expected(base.begin(), base.end());
+  expected.insert(other.begin(), other.end());
+  ExpectRoundTrip(std::vector<int64_t>(expected.begin(), expected.end()));
+  EXPECT_EQ(bitmap.Serialize(), BuildBitmapFromPositions(std::vector<int64_t>(
+                                    expected.begin(), expected.end())));
+}
+
+}  // namespace
+
+TEST(MutableMumblingBitmapTest, Merge) {
+  // Start from an existing bitmap (as a writer updating a manifest DV does),
+  // then set more positions.
+  const Bytes existing = BuildBitmapFromPositions({1, 2, 300, 600});
+  ICEBERG_UNWRAP_OR_FAIL(auto view, MumblingBitmapView::Make(existing));
+  MutableMumblingBitmap bitmap;
+  bitmap.Merge(view);
+  EXPECT_EQ(bitmap.Serialize(), existing);
+  ASSERT_THAT(bitmap.Set(3), IsOk());
+  EXPECT_EQ(bitmap.Serialize(), BuildBitmapFromPositions({1, 2, 3, 300, 600}));
+}
+
+// Bitmaps of different sizes merge into the union; the result has as many
+// containers as the larger one needs.
+TEST(MutableMumblingBitmapTest, MergeSizes) {
+  // `base` has 3 containers: a sparse one, an empty one and a dense one.
+  std::vector<int64_t> base = {1, 2, 3};
+  auto dense = Range(512, 512 + 40);
+  base.insert(base.end(), dense.begin(), dense.end());
+
+  const std::vector<std::tuple<std::string, std::vector<int64_t>, std::vector<int64_t>>>
+      cases = {
+          {"same size, overlapping sparse and dense", base, {2, 4, 300, 520, 700}},
+          {"same size, sparse + sparse becomes dense", Range(0, 20), Range(20, 40)},
+          {"smaller than the base", base, {0, 5}},
+          {"larger than the base",
+           base,
+           {3, 100'000, MumblingBitmapView::kMaxCardinality - 1}},
+          {"empty into a bitmap", base, {}},
+          {"bitmap into an empty one", {}, base},
+          {"disjoint, very different sizes",
+           {MumblingBitmapView::kMaxCardinality - 1},
+           Range(0, 10)},
+      };
+  for (const auto& [name, base_positions, other_positions] : cases) {
+    SCOPED_TRACE(name);
+    ExpectMerge(base_positions, other_positions);
+  }
+}
+
+// A bitmap whose last containers are empty doesn't make the result longer.
+TEST(MutableMumblingBitmapTest, MergeTrailingEmptyContainers) {
+  const Bytes trailing_empty = BuildBitmap({{7}, {}, {}});
+  ICEBERG_UNWRAP_OR_FAIL(auto view, MumblingBitmapView::Make(trailing_empty));
+  MutableMumblingBitmap bitmap;
+  bitmap.Merge(view);
+  EXPECT_EQ(bitmap.Serialize(), BuildBitmapFromPositions({7}));
+}
+
+// Merging input that breaks the spec's content rules still gives a valid
+// bitmap: duplicates count once, and an empty dense container adds nothing.
+TEST(MutableMumblingBitmapTest, MergeNonConformingInput) {
+  const Bytes unsorted = BuildBitmap({{5, 3, 3}, Bytes(32, 0)}, 8, 99);
+  ICEBERG_UNWRAP_OR_FAIL(auto view, MumblingBitmapView::Make(unsorted));
+  MutableMumblingBitmap bitmap;
+  bitmap.Merge(view);
+  EXPECT_EQ(bitmap.Serialize(), BuildBitmapFromPositions({3, 5}));
 }
 
 }  // namespace iceberg

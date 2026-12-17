@@ -374,6 +374,12 @@ class ICEBERG_EXPORT UpdateSchema : public PendingUpdate {
  private:
   explicit UpdateSchema(std::shared_ptr<TransactionContext> ctx);
 
+  /// \brief Whether this update deletes the field or any of its ancestors.
+  bool IsDeleted(int32_t field_id) const;
+
+  /// \brief Whether field_id is ancestor_id or is nested inside it.
+  bool IsSelfOrNestedIn(int32_t field_id, int32_t ancestor_id) const;
+
   /// \brief Internal implementation for adding a column with full control.
   ///
   /// \param parent Optional parent field name (nullopt for top-level).
