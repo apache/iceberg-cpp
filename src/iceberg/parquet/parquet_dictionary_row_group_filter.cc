@@ -31,6 +31,7 @@
 
 #include "iceberg/arrow/arrow_status_internal.h"
 #include "iceberg/expression/expression_visitor.h"
+#include "iceberg/expression/predicate_value_internal.h"
 #include "iceberg/expression/rewrite_not.h"
 #include "iceberg/metadata_columns.h"
 #include "iceberg/parquet/parquet_dictionary_row_group_filter_internal.h"
@@ -258,7 +259,7 @@ class DictionaryVisitor : public BoundVisitor<bool> {
     if (!dictionary) {
       return kRowsMightMatch;
     }
-    return std::ranges::any_of(*dictionary, predicate);
+    return std::ranges::any_of(*dictionary, predicate, internal::PredicateValue);
   }
 
   static bool MayContainNull(const ::parquet::ColumnChunkMetaData& column) {

@@ -33,6 +33,7 @@
 #include "iceberg/expression/binder.h"
 #include "iceberg/expression/expression_visitor.h"
 #include "iceberg/expression/predicate.h"
+#include "iceberg/expression/predicate_value_internal.h"
 #include "iceberg/expression/term.h"
 #include "iceberg/row/struct_like.h"
 #include "iceberg/schema.h"
@@ -44,7 +45,7 @@ namespace iceberg {
 
 namespace {
 
-class EvalVisitor : public BoundVisitor<bool> {
+class EvalVisitor : public ExpressionVisitor<bool> {
  public:
   explicit EvalVisitor(const StructLike& row) : row_(row) {}
 
@@ -62,94 +63,23 @@ class EvalVisitor : public BoundVisitor<bool> {
     return left_result || right_result;
   }
 
-  Result<bool> IsNull(const std::shared_ptr<Bound>& expr) override {
-    // References can expose validity without converting their value to a literal.
-    // This also supports composite and geospatial fields. Transforms must still
-    // evaluate their result, which may be null even when the input is not.
-    if (auto ref = std::dynamic_pointer_cast<BoundReference>(expr)) {
-      ICEBERG_ASSIGN_OR_RAISE(auto value, ref->accessor().Get(row_));
-      return std::holds_alternative<std::monostate>(value);
+  Result<bool> Predicate(const std::shared_ptr<BoundPredicate>& pred) override {
+    // Check reference validity without materializing composite or geospatial values.
+    using Op = Expression::Operation;
+    if (pred->kind() == BoundPredicate::Kind::kUnary &&
+        (pred->op() == Op::kIsNull || pred->op() == Op::kNotNull)) {
+      if (auto ref = std::dynamic_pointer_cast<BoundReference>(pred->term())) {
+        ICEBERG_ASSIGN_OR_RAISE(auto value, ref->accessor().Get(row_));
+        const bool is_null = std::holds_alternative<std::monostate>(value);
+        return pred->op() == Op::kIsNull ? is_null : !is_null;
+      }
     }
-    ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(row_));
-    return value.IsNull();
+    ICEBERG_ASSIGN_OR_RAISE(auto value, pred->term()->Evaluate(row_));
+    return pred->Test(value);
   }
 
-  Result<bool> NotNull(const std::shared_ptr<Bound>& expr) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto value, IsNull(expr));
-    return !value;
-  }
-
-  Result<bool> IsNaN(const std::shared_ptr<Bound>& expr) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(row_));
-    return value.IsNaN();
-  }
-
-  Result<bool> NotNaN(const std::shared_ptr<Bound>& expr) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto value, IsNaN(expr));
-    return !value;
-  }
-
-  Result<bool> Lt(const std::shared_ptr<Bound>& expr, const Literal& lit) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(row_));
-    return value < lit;
-  }
-
-  Result<bool> LtEq(const std::shared_ptr<Bound>& expr, const Literal& lit) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(row_));
-    return value <= lit;
-  }
-
-  Result<bool> Gt(const std::shared_ptr<Bound>& expr, const Literal& lit) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(row_));
-    return value > lit;
-  }
-
-  Result<bool> GtEq(const std::shared_ptr<Bound>& expr, const Literal& lit) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(row_));
-    return value >= lit;
-  }
-
-  Result<bool> Eq(const std::shared_ptr<Bound>& expr, const Literal& lit) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(row_));
-    return value == lit;
-  }
-
-  Result<bool> NotEq(const std::shared_ptr<Bound>& expr, const Literal& lit) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto eq_result, Eq(expr, lit));
-    return !eq_result;
-  }
-
-  Result<bool> In(const std::shared_ptr<Bound>& expr,
-                  const BoundSetPredicate::LiteralSet& literal_set) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(row_));
-    return literal_set.contains(value);
-  }
-
-  Result<bool> NotIn(const std::shared_ptr<Bound>& expr,
-                     const BoundSetPredicate::LiteralSet& literal_set) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto in_result, In(expr, literal_set));
-    return !in_result;
-  }
-
-  Result<bool> StartsWith(const std::shared_ptr<Bound>& expr,
-                          const Literal& lit) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto value, expr->Evaluate(row_));
-
-    // Both value and literal should be strings
-    if (!std::holds_alternative<std::string>(value.value()) ||
-        !std::holds_alternative<std::string>(lit.value())) {
-      return false;
-    }
-
-    const auto& str_value = std::get<std::string>(value.value());
-    const auto& str_prefix = std::get<std::string>(lit.value());
-    return str_value.starts_with(str_prefix);
-  }
-
-  Result<bool> NotStartsWith(const std::shared_ptr<Bound>& expr,
-                             const Literal& lit) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto starts_result, StartsWith(expr, lit));
-    return !starts_result;
+  Result<bool> Predicate(const std::shared_ptr<UnboundPredicate>& pred) override {
+    return NotSupported("Not a bound predicate: {}", pred->ToString());
   }
 
  private:
@@ -291,10 +221,7 @@ int32_t DecimalScale(const Type& type) {
 }
 
 // A literal or unary predicate on a field reference, evaluated on the field's raw
-// scalar instead of a Literal built for each row. Matches Literal ordering: null
-// and out-of-range literals are unordered, floats use the total order, decimals
-// compare across scales, and strings and bytes compare as unsigned bytes. Any
-// value it cannot compare that way is evaluated by the fallback.
+// scalar. The fallback evaluates values without a compatible raw representation.
 class ReferencePredicateNode : public EvaluatorNode {
  public:
   ReferencePredicateNode(const BoundReference& reference, Operation op,
@@ -396,7 +323,7 @@ class ReferencePredicateNode : public EvaluatorNode {
   }
 
  private:
-  // Orders `value` against the literal like Literal::operator<=>, or returns
+  // Orders `value` against the bound predicate literal, or returns
   // std::nullopt when the scalar does not hold the field type's representation.
   std::optional<std::partial_ordering> Compare(const Scalar& value) const {
     const auto& literal = literal_->value();
@@ -416,8 +343,8 @@ class ReferencePredicateNode : public EvaluatorNode {
     auto three_way = [](const auto& lhs, const auto& rhs) -> std::partial_ordering {
       return lhs <=> rhs;
     };
-    auto total_order = [](auto lhs, auto rhs) -> std::partial_ordering {
-      return std::strong_order(lhs, rhs);
+    auto float_order = [](auto lhs, auto rhs) -> std::partial_ordering {
+      return std::strong_order(internal::PredicateFloat(lhs), rhs);
     };
     auto bytes = [](std::string_view lhs, const auto& rhs) -> std::partial_ordering {
       return CompareBytes(lhs, rhs.data(), rhs.size());
@@ -437,9 +364,9 @@ class ReferencePredicateNode : public EvaluatorNode {
       case TypeId::kTimestampTzNs:
         return compare.template operator()<int64_t, int64_t>(three_way);
       case TypeId::kFloat:
-        return compare.template operator()<float, float>(total_order);
+        return compare.template operator()<float, float>(float_order);
       case TypeId::kDouble:
-        return compare.template operator()<double, double>(total_order);
+        return compare.template operator()<double, double>(float_order);
       case TypeId::kDecimal:
         return compare.template operator()<Decimal, Decimal>(
             [this](const Decimal& lhs, const Decimal& rhs) {
@@ -480,9 +407,7 @@ class ReferencePredicateNode : public EvaluatorNode {
   const Literal* literal_;
   // The literal's decimal scale, or 0 for other types or unary predicates.
   int32_t literal_scale_;
-  // Evaluates the whole predicate with Literal semantics for rows whose scalar
-  // does not have the field type's representation, so they keep the same result
-  // or error as before.
+  // Fall back to the bound predicate if the scalar representation differs.
   VisitorNode fallback_;
 };
 

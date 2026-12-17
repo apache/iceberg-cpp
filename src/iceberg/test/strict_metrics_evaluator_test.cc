@@ -619,6 +619,13 @@ TEST_F(StrictMetricsEvaluatorMigratedTest, SomeNulls) {
                    file_with_equal_bounds_);
 }
 
+TEST_F(StrictMetricsEvaluatorMigratedTest, NaNsOutsideBounds) {
+  const auto nan = Literal::Double(-std::numeric_limits<double>::quiet_NaN());
+  ExpectShouldRead(Expressions::NotIn("all_nans", {nan}), false);
+  ExpectShouldRead(Expressions::NotIn("all_nans", {nan, Literal::Double(5)}), false);
+  ExpectShouldRead(Expressions::NotIn("all_nans", {Literal::Double(5)}), true);
+}
+
 TEST_F(StrictMetricsEvaluatorMigratedTest, IsNaN) {
   ExpectShouldRead(Expressions::IsNaN("all_nans"), true);
   ExpectShouldRead(Expressions::IsNaN("some_nans"), false);

@@ -19,6 +19,7 @@
 
 #include "iceberg/expression/manifest_evaluator.h"
 
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -173,6 +174,18 @@ TEST_F(ManifestEvaluatorTest, NoNulls) {
   ExpectEval(Expressions::IsNull("some_nulls"), true);
   ExpectEval(Expressions::IsNull("no_nulls"), false);
   ExpectEval(Expressions::IsNull("both_nan_and_null"), true);
+}
+
+TEST_F(ManifestEvaluatorTest, NaNsOutsideBounds) {
+  const auto nan = Literal::Double(-std::numeric_limits<double>::quiet_NaN());
+  ExpectEval(Expressions::In("all_nans", {nan}), true);
+  ExpectEval(Expressions::In("all_nans", {nan, Literal::Double(21)}), true);
+  ExpectEval(Expressions::In("no_nan_or_null", {nan, Literal::Double(21)}), false);
+  ExpectEval(Expressions::GreaterThan("all_nans", Literal::Double(5)), true);
+  ExpectEval(Expressions::LessThan("all_nans", Literal::Double(5)), false);
+  ExpectEval(Expressions::GreaterThanOrEqual("float", Literal::Float(21)), true);
+  ExpectEval(Expressions::GreaterThanOrEqual("no_nan_or_null", Literal::Double(21)),
+             false);
 }
 
 TEST_F(ManifestEvaluatorTest, IsNaN) {

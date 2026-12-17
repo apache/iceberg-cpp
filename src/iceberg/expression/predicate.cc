@@ -24,6 +24,7 @@
 
 #include "iceberg/expression/expressions.h"
 #include "iceberg/expression/literal.h"
+#include "iceberg/expression/predicate_value_internal.h"
 #include "iceberg/result.h"
 #include "iceberg/schema.h"
 #include "iceberg/transform.h"
@@ -268,10 +269,6 @@ Result<std::shared_ptr<Expression>> UnboundPredicateImpl<B>::Bind(
 
 namespace {
 
-bool IsFloatingType(TypeId type) {
-  return type == TypeId::kFloat || type == TypeId::kDouble;
-}
-
 bool StartsWith(const Literal& lhs, const Literal& rhs) {
   const auto& lhs_value = lhs.value();
   const auto& rhs_value = rhs.value();
@@ -345,7 +342,7 @@ Result<std::shared_ptr<Expression>> UnboundPredicateImpl<B>::BindUnaryOperation(
       return BindNotNull(schema, std::move(bound_term));
     case Expression::Operation::kIsNan:
     case Expression::Operation::kNotNan:
-      if (!IsFloatingType(bound_term->type()->type_id())) {
+      if (!internal::IsFloatingType(bound_term->type()->type_id())) {
         return InvalidExpression("{} cannot be used with a non-floating-point column",
                                  BASE::op());
       }
@@ -564,11 +561,15 @@ BoundLiteralPredicate::BoundLiteralPredicate(Expression::Operation op,
                                              Literal literal)
     : BoundPredicate(op, std::move(term)), literal_(std::move(literal)) {
   ICEBERG_DCHECK(term_ != nullptr, "BoundLiteralPredicate cannot have null term");
+  if (literal_.IsNaN()) {
+    literal_ = internal::PredicateNaN(literal_.type()->type_id());
+  }
 }
 
 BoundLiteralPredicate::~BoundLiteralPredicate() = default;
 
-Result<bool> BoundLiteralPredicate::Test(const Literal& value) const {
+Result<bool> BoundLiteralPredicate::Test(const Literal& input) const {
+  const auto& value = internal::PredicateValue(input);
   switch (op()) {
     case Expression::Operation::kLt:
       return value < literal_;
@@ -713,20 +714,25 @@ Result<std::unique_ptr<BoundSetPredicate>> BoundSetPredicate::Make(
 BoundSetPredicate::BoundSetPredicate(Expression::Operation op,
                                      std::shared_ptr<BoundTerm> term,
                                      std::span<const Literal> literals)
-    : BoundPredicate(op, std::move(term)), value_set_(literals.begin(), literals.end()) {
-  ICEBERG_DCHECK(term_ != nullptr, "BoundSetPredicate cannot have null term");
-}
+    : BoundSetPredicate(op, std::move(term),
+                        LiteralSet(literals.begin(), literals.end())) {}
 
 BoundSetPredicate::BoundSetPredicate(Expression::Operation op,
                                      std::shared_ptr<BoundTerm> term,
                                      LiteralSet value_set)
     : BoundPredicate(op, std::move(term)), value_set_(std::move(value_set)) {
   ICEBERG_DCHECK(term_ != nullptr, "BoundSetPredicate cannot have null term");
+  const auto type = term_->type()->type_id();
+  if (internal::IsFloatingType(type) &&
+      std::erase_if(value_set_, [](const Literal& v) { return v.IsNaN(); }) > 0) {
+    value_set_.insert(internal::PredicateNaN(type));
+  }
 }
 
 BoundSetPredicate::~BoundSetPredicate() = default;
 
-Result<bool> BoundSetPredicate::Test(const Literal& value) const {
+Result<bool> BoundSetPredicate::Test(const Literal& input) const {
+  const auto& value = internal::PredicateValue(input);
   switch (op()) {
     case Expression::Operation::kIn:
       return value_set_.contains(value);

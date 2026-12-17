@@ -25,6 +25,7 @@
 
 #include "iceberg/expression/binder.h"
 #include "iceberg/expression/expression_visitor.h"
+#include "iceberg/expression/predicate_value_internal.h"
 #include "iceberg/expression/rewrite_not.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/schema.h"
@@ -173,8 +174,12 @@ class InclusiveMetricsVisitor : public BoundVisitor<bool> {
   Result<bool> Gt(const std::shared_ptr<Bound>& expr, const Literal& lit) override {
     // all terms are null preserving. see #isNullPreserving(Bound)
     int32_t id = expr->reference()->field().field_id();
-    if (ContainsNullsOnly(id) || ContainsNaNsOnly(id)) {
+    if (ContainsNullsOnly(id)) {
       return kRowCannotMatch;
+    }
+    // Bounds exclude NaNs, which compare above every finite value and +infinity.
+    if (internal::IsFloatingType(lit.type()->type_id()) && MayContainNaN(id)) {
+      return kRowsMightMatch;
     }
 
     ICEBERG_ASSIGN_OR_RAISE(auto upper, UpperBound(expr));
@@ -191,8 +196,11 @@ class InclusiveMetricsVisitor : public BoundVisitor<bool> {
   Result<bool> GtEq(const std::shared_ptr<Bound>& expr, const Literal& lit) override {
     // all terms are null preserving. see #isNullPreserving(Bound)
     int32_t id = expr->reference()->field().field_id();
-    if (ContainsNullsOnly(id) || ContainsNaNsOnly(id)) {
+    if (ContainsNullsOnly(id)) {
       return kRowCannotMatch;
+    }
+    if (internal::IsFloatingType(lit.type()->type_id()) && MayContainNaN(id)) {
+      return kRowsMightMatch;
     }
 
     ICEBERG_ASSIGN_OR_RAISE(auto upper, UpperBound(expr));
@@ -207,6 +215,9 @@ class InclusiveMetricsVisitor : public BoundVisitor<bool> {
   }
 
   Result<bool> Eq(const std::shared_ptr<Bound>& expr, const Literal& lit) override {
+    if (lit.IsNaN()) {
+      return IsNaN(expr);
+    }
     // all terms are null preserving. see #isNullPreserving(Bound)
     int32_t id = expr->reference()->field().field_id();
     if (ContainsNullsOnly(id) || ContainsNaNsOnly(id)) {
@@ -247,8 +258,15 @@ class InclusiveMetricsVisitor : public BoundVisitor<bool> {
   Result<bool> In(const std::shared_ptr<Bound>& expr,
                   const BoundSetPredicate::LiteralSet& literal_set) override {
     // all terms are null preserving. see #isNullPreserving(Bound)
-    int32_t id = expr->reference()->field().field_id();
-    if (ContainsNullsOnly(id) || ContainsNaNsOnly(id)) {
+    const auto ref = expr->reference();
+    const auto id = ref->field_id();
+    if (ContainsNullsOnly(id)) {
+      return kRowCannotMatch;
+    }
+    if (internal::ContainsNaN(literal_set, ref->type()->type_id()) && MayContainNaN(id)) {
+      return kRowsMightMatch;
+    }
+    if (ContainsNaNsOnly(id)) {
       return kRowCannotMatch;
     }
 
@@ -453,7 +471,7 @@ class InclusiveMetricsVisitor : public BoundVisitor<bool> {
 
     // Float and double bounds exclude NaNs, so require nan_value_counts == 0.
     const auto type_id = lower->type()->type_id();
-    if ((type_id == TypeId::kFloat || type_id == TypeId::kDouble) && MayContainNaN(id)) {
+    if (internal::IsFloatingType(type_id) && MayContainNaN(id)) {
       return std::nullopt;
     }
 

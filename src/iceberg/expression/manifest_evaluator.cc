@@ -21,6 +21,7 @@
 
 #include "iceberg/expression/binder.h"
 #include "iceberg/expression/expression_visitor.h"
+#include "iceberg/expression/predicate_value_internal.h"
 #include "iceberg/expression/projections.h"
 #include "iceberg/expression/rewrite_not.h"
 #include "iceberg/manifest/manifest_list.h"
@@ -138,6 +139,10 @@ class ManifestEvalVisitor : public BoundVisitor<bool> {
     const auto& ref = expr->reference();
     ICEBERG_ASSIGN_OR_RAISE(auto pos, GetPosition(*ref));
     const auto& summary = stats_.at(pos);
+    if (internal::IsFloatingType(ref->type()->type_id()) &&
+        summary.contains_nan.value_or(true)) {
+      return kRowsMightMatch;
+    }
     if (!summary.upper_bound.has_value()) {
       return kRowCannotMatch;  // values are all null
     }
@@ -153,6 +158,10 @@ class ManifestEvalVisitor : public BoundVisitor<bool> {
     const auto& ref = expr->reference();
     ICEBERG_ASSIGN_OR_RAISE(auto pos, GetPosition(*ref));
     const auto& summary = stats_.at(pos);
+    if (internal::IsFloatingType(ref->type()->type_id()) &&
+        summary.contains_nan.value_or(true)) {
+      return kRowsMightMatch;
+    }
     if (!summary.upper_bound.has_value()) {
       return kRowCannotMatch;  // values are all null
     }
@@ -166,6 +175,9 @@ class ManifestEvalVisitor : public BoundVisitor<bool> {
   }
 
   Result<bool> Eq(const std::shared_ptr<Bound>& expr, const Literal& lit) override {
+    if (lit.IsNaN()) {
+      return IsNaN(expr);
+    }
     const auto& ref = expr->reference();
     ICEBERG_ASSIGN_OR_RAISE(auto pos, GetPosition(*ref));
     const auto& summary = stats_.at(pos);
@@ -199,6 +211,10 @@ class ManifestEvalVisitor : public BoundVisitor<bool> {
     const auto& ref = expr->reference();
     ICEBERG_ASSIGN_OR_RAISE(auto pos, GetPosition(*ref));
     const auto& summary = stats_.at(pos);
+    if (summary.contains_nan.value_or(true) &&
+        internal::ContainsNaN(literal_set, ref->type()->type_id())) {
+      return kRowsMightMatch;
+    }
     if (!summary.lower_bound.has_value() || !summary.upper_bound.has_value()) {
       // values are all null and literalSet cannot contain null.
       return kRowCannotMatch;
@@ -327,7 +343,7 @@ class ManifestEvalVisitor : public BoundVisitor<bool> {
     // lowerBound is null if all partition values are null
     bool allNull = summary.contains_null && !summary.lower_bound.has_value();
 
-    if (allNull && (typeId == TypeId::kDouble || typeId == TypeId::kFloat)) {
+    if (allNull && internal::IsFloatingType(typeId)) {
       // floating point types may include NaN values, which we check separately.
       // In case bounds don't include NaN value, containsNaN needs to be checked against.
       allNull = summary.contains_nan.has_value() && !summary.contains_nan.value();
