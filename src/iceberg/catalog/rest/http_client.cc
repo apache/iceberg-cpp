@@ -589,8 +589,9 @@ Result<HttpResponse> HttpClient::Execute(HttpMethod method, const std::string& u
               auto attempt, SendOnce(pool, request, options_, exec_count, max_retries));
           if (!attempt.retry) return std::move(attempt.response);
           const auto delay = detail::RetryInterval(attempt.response, exec_count);
-          if (delay > std::chrono::milliseconds::zero())
+          if (delay > std::chrono::milliseconds::zero()) {
             std::this_thread::sleep_for(delay);
+          }
         }
       },
       error_handler);
