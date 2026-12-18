@@ -391,11 +391,15 @@ std::string DataFileLocations(const std::vector<ManifestEntry>& entries) {
       entries, [](const ManifestEntry& entry) { return entry.data_file->file_path; });
 }
 
-std::string DeleteFileLocations(
-    const std::vector<std::shared_ptr<DataFile>>& delete_files) {
-  return FormatLocations(delete_files, [](const std::shared_ptr<DataFile>& file) {
-    return file->file_path;
-  });
+std::string FileLocations(const std::vector<std::shared_ptr<DataFile>>& files) {
+  std::vector<std::string> locations;
+  std::unordered_set<std::string> seen;
+  for (const auto& file : files) {
+    if (file != nullptr && seen.insert(file->file_path).second) {
+      locations.push_back(file->file_path);
+    }
+  }
+  return FormatLocations(locations, [](const std::string& location) { return location; });
 }
 
 std::vector<std::shared_ptr<DataFile>> ReferencedDeleteFiles(
@@ -661,10 +665,7 @@ void MergingSnapshotUpdate::FailMissingDeletePaths() {
   delete_filter_manager_->FailMissingDeletePaths();
 }
 
-void MergingSnapshotUpdate::FailAnyDelete() {
-  data_filter_manager_->FailAnyDelete();
-  delete_filter_manager_->FailAnyDelete();
-}
+void MergingSnapshotUpdate::FailAnyDelete() { fail_any_delete_ = true; }
 
 void MergingSnapshotUpdate::SetNewDataFilesDataSequenceNumber(int64_t sequence_number) {
   new_data_files_data_seq_number_ = sequence_number;
@@ -1017,6 +1018,19 @@ Result<std::vector<ManifestFile>> MergingSnapshotUpdate::Apply(
                                                      target_schema, metadata_to_update,
                                                      snapshot, writer_factory));
 
+  if (fail_any_delete_) {
+    const auto& deleted_data_files = data_filter_manager_->DeletedFiles();
+    if (!deleted_data_files.empty()) {
+      return ValidationFailed("Operation would delete existing data: {}",
+                              FileLocations(deleted_data_files));
+    }
+    const auto& deleted_delete_files = delete_filter_manager_->DeletedFiles();
+    if (!deleted_delete_files.empty()) {
+      return ValidationFailed("Operation would delete existing delete files: {}",
+                              FileLocations(deleted_delete_files));
+    }
+  }
+
   TableMetadataCache metadata_cache(&metadata_to_update);
   ICEBERG_ASSIGN_OR_RAISE(auto specs_by_id, metadata_cache.GetPartitionSpecsById());
   ICEBERG_ASSIGN_OR_RAISE(
@@ -1305,7 +1319,7 @@ Status MergingSnapshotUpdate::ValidateNoNewDeleteFiles(
   ICEBERG_CHECK(
       delete_files.empty(),
       "Found new conflicting delete files that can apply to records matching {}: {}",
-      data_filter_text, DeleteFileLocations(delete_files));
+      data_filter_text, FileLocations(delete_files));
   return {};
 }
 
@@ -1323,7 +1337,7 @@ Status MergingSnapshotUpdate::ValidateNoNewDeleteFiles(
   ICEBERG_CHECK(delete_files.empty(),
                 "Found new conflicting delete files that can apply to records matching "
                 "validated partitions: {}",
-                DeleteFileLocations(delete_files));
+                FileLocations(delete_files));
   return {};
 }
 
