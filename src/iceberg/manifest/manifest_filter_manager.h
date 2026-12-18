@@ -199,6 +199,34 @@ class ICEBERG_EXPORT ManifestFilterManager {
   Status CleanUncommitted(const std::unordered_set<std::string>& committed);
 
  private:
+  friend struct ManifestFilterManagerTestAccess;
+
+  class MetricsEvaluators {
+   public:
+    static Result<MetricsEvaluators> Make(std::shared_ptr<Expression> residual_expr,
+                                          std::shared_ptr<Schema> schema,
+                                          bool case_sensitive);
+    ~MetricsEvaluators();
+    MetricsEvaluators(MetricsEvaluators&&) noexcept;
+    MetricsEvaluators& operator=(MetricsEvaluators&&) noexcept;
+
+    Result<bool> MustMatch(const DataFile& file) const;
+    Result<bool> MightMatch(const DataFile& file);
+
+   private:
+    friend struct ManifestFilterManagerTestAccess;
+
+    MetricsEvaluators(std::shared_ptr<Expression> residual_expr,
+                      std::shared_ptr<Schema> schema, bool case_sensitive,
+                      std::unique_ptr<StrictMetricsEvaluator> strict);
+
+    std::shared_ptr<Expression> residual_expr_;
+    std::shared_ptr<Schema> schema_;
+    bool case_sensitive_;
+    std::unique_ptr<StrictMetricsEvaluator> strict_;
+    std::unique_ptr<InclusiveMetricsEvaluator> inclusive_;
+  };
+
   ManifestFilterManager(ManifestContent content, std::shared_ptr<FileIO> file_io,
                         std::function<Status(const std::string&)> delete_file);
 
@@ -250,6 +278,7 @@ class ICEBERG_EXPORT ManifestFilterManager {
   Status ValidateRequiredDeletes() const;
 
   Status InvalidateFilteredCache();
+  void ClearEvaluatorCaches();
   void ResetDeletedFiles();
 
   /// \brief Get or create a ManifestEvaluator for the given spec.
@@ -261,6 +290,12 @@ class ICEBERG_EXPORT ManifestFilterManager {
   Result<ResidualEvaluator*> GetResidualEvaluator(const std::shared_ptr<Schema>& schema,
                                                   const PartitionSpecsById& specs_by_id,
                                                   int32_t spec_id);
+
+  /// \brief Get or create metrics evaluators for the given spec and partition.
+  Result<MetricsEvaluators*> GetMetricsEvaluators(const std::shared_ptr<Schema>& schema,
+                                                  const PartitionSpecsById& specs_by_id,
+                                                  int32_t spec_id,
+                                                  const PartitionValues& partition);
 
   /// \brief Check whether a single entry should be deleted.
   Result<bool> ShouldDelete(const ManifestEntry& entry,
@@ -308,6 +343,8 @@ class ICEBERG_EXPORT ManifestFilterManager {
       manifest_evaluator_cache_;
   std::unordered_map<int32_t, std::unique_ptr<ResidualEvaluator>>
       residual_evaluator_cache_;
+  std::unordered_map<PartitionKey, MetricsEvaluators, PartitionKeyHash, PartitionKeyEqual>
+      metrics_evaluator_cache_;
 };
 
 }  // namespace iceberg
