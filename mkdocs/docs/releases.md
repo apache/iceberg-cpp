@@ -36,7 +36,6 @@ For the full changelog of each release, see the [GitHub Releases page](https://g
 
 - Split and parallel Parquet scans with a bounded Arrow reader
 - Parquet row-group pruning using statistics, dictionaries, and Bloom filters
-- Name mapping for Parquet files written without Iceberg field IDs
 - Manifest rewriting and snapshot cherry-picking APIs
 - New `manifests` and `refs` metadata tables and column selection for metadata table scans
 - REST catalog storage credential refresh with per-prefix credential handling in FileIO
