@@ -19,7 +19,6 @@
 
 #include "iceberg/manifest/manifest_filter_manager.h"
 
-#include <algorithm>
 #include <string>
 #include <tuple>
 #include <unordered_set>
@@ -29,7 +28,6 @@
 #include "iceberg/expression/expression.h"
 #include "iceberg/expression/expressions.h"
 #include "iceberg/expression/inclusive_metrics_evaluator.h"
-#include "iceberg/expression/literal.h"
 #include "iceberg/expression/manifest_evaluator.h"
 #include "iceberg/expression/residual_evaluator.h"
 #include "iceberg/expression/strict_metrics_evaluator.h"
@@ -41,7 +39,6 @@
 #include "iceberg/result.h"
 #include "iceberg/snapshot.h"
 #include "iceberg/table_metadata.h"
-#include "iceberg/type.h"
 #include "iceberg/util/macros.h"
 
 namespace iceberg {
@@ -52,26 +49,6 @@ using PartitionSpecsById = ManifestFilterManager::PartitionSpecsById;
 
 bool HasRowFilterExpression(const std::shared_ptr<Expression>& expr) {
   return expr != nullptr && expr->op() != Expression::Operation::kFalse;
-}
-
-// Partition cache keys need reflexive equality for null/sentinel literals,
-// whereas Literal::operator== treats null comparisons as unordered (false).
-bool LiteralKeyEqual(const Literal& lhs, const Literal& rhs) {
-  if (lhs.value().index() != rhs.value().index()) {
-    return false;
-  }
-  if (lhs.type() != rhs.type() &&
-      (!lhs.type() || !rhs.type() || *lhs.type() != *rhs.type())) {
-    return false;
-  }
-  if (lhs.IsNull() || lhs.IsBelowMin() || lhs.IsAboveMax()) {
-    return true;
-  }
-  return lhs == rhs;
-}
-
-bool PartitionValuesKeyEqual(const PartitionValues& lhs, const PartitionValues& rhs) {
-  return std::ranges::equal(lhs.values(), rhs.values(), LiteralKeyEqual);
 }
 
 Result<std::shared_ptr<PartitionSpec>> PartitionSpecById(
@@ -131,10 +108,23 @@ bool AddDeletedFileToManifest(ManifestContent manifest_content,
 
 }  // namespace
 
+Result<ManifestFilterManager::MetricsEvaluators>
+ManifestFilterManager::MetricsEvaluators::Make(std::shared_ptr<Expression> residual_expr,
+                                               std::shared_ptr<Schema> schema,
+                                               bool case_sensitive) {
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto strict, StrictMetricsEvaluator::Make(residual_expr, schema, case_sensitive));
+  return MetricsEvaluators(std::move(residual_expr), std::move(schema), case_sensitive,
+                           std::move(strict));
+}
+
 ManifestFilterManager::MetricsEvaluators::MetricsEvaluators(
-    std::shared_ptr<Expression> residual_expr,
-    std::unique_ptr<StrictMetricsEvaluator> strict)
-    : residual_expr(std::move(residual_expr)), strict(std::move(strict)) {}
+    std::shared_ptr<Expression> residual_expr, std::shared_ptr<Schema> schema,
+    bool case_sensitive, std::unique_ptr<StrictMetricsEvaluator> strict)
+    : residual_expr_(std::move(residual_expr)),
+      schema_(std::move(schema)),
+      case_sensitive_(case_sensitive),
+      strict_(std::move(strict)) {}
 
 ManifestFilterManager::MetricsEvaluators::~MetricsEvaluators() = default;
 
@@ -145,24 +135,19 @@ ManifestFilterManager::MetricsEvaluators&
 ManifestFilterManager::MetricsEvaluators::operator=(MetricsEvaluators&&) noexcept =
     default;
 
-bool ManifestFilterManager::MetricsCacheKeyEqual::operator()(
-    const PartitionKey& lhs, const PartitionKey& rhs) const {
-  return lhs.first == rhs.first && PartitionValuesKeyEqual(lhs.second, rhs.second);
+Result<bool> ManifestFilterManager::MetricsEvaluators::MustMatch(
+    const DataFile& file) const {
+  return strict_->Evaluate(file);
 }
 
-bool ManifestFilterManager::MetricsCacheKeyEqual::operator()(
-    const PartitionKey& lhs, const PartitionKeyRef& rhs) const {
-  return lhs.first == rhs.spec_id && PartitionValuesKeyEqual(lhs.second, rhs.values);
-}
-
-bool ManifestFilterManager::MetricsCacheKeyEqual::operator()(
-    const PartitionKeyRef& lhs, const PartitionKey& rhs) const {
-  return lhs.spec_id == rhs.first && PartitionValuesKeyEqual(lhs.values, rhs.second);
-}
-
-bool ManifestFilterManager::MetricsCacheKeyEqual::operator()(
-    const PartitionKeyRef& lhs, const PartitionKeyRef& rhs) const {
-  return lhs.spec_id == rhs.spec_id && PartitionValuesKeyEqual(lhs.values, rhs.values);
+Result<bool> ManifestFilterManager::MetricsEvaluators::MightMatch(const DataFile& file) {
+  if (!inclusive_) {
+    ICEBERG_ASSIGN_OR_RAISE(inclusive_, InclusiveMetricsEvaluator::Make(
+                                            residual_expr_, *schema_, case_sensitive_));
+    residual_expr_.reset();
+    schema_.reset();
+  }
+  return inclusive_->Evaluate(file);
 }
 
 Result<std::unique_ptr<ManifestFilterManager>> ManifestFilterManager::Make(
@@ -381,11 +366,11 @@ ManifestFilterManager::GetMetricsEvaluators(const std::shared_ptr<Schema>& schem
   ICEBERG_ASSIGN_OR_RAISE(auto* residual_eval,
                           GetResidualEvaluator(schema, specs_by_id, spec_id));
   ICEBERG_ASSIGN_OR_RAISE(auto residual_expr, residual_eval->ResidualFor(partition));
-  ICEBERG_ASSIGN_OR_RAISE(auto strict_eval, StrictMetricsEvaluator::Make(
-                                                residual_expr, schema, case_sensitive_));
-  auto [iter, _] = metrics_evaluator_cache_.emplace(
-      PartitionKey{spec_id, partition},
-      MetricsEvaluators(std::move(residual_expr), std::move(strict_eval)));
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto evaluators,
+      MetricsEvaluators::Make(std::move(residual_expr), schema, case_sensitive_));
+  auto [iter, _] = metrics_evaluator_cache_.emplace(PartitionKey{spec_id, partition},
+                                                    std::move(evaluators));
   return &iter->second;
 }
 
@@ -439,19 +424,13 @@ Result<bool> ManifestFilterManager::ShouldDelete(const ManifestEntry& entry,
     ICEBERG_ASSIGN_OR_RAISE(
         auto* evaluators,
         GetMetricsEvaluators(schema, specs_by_id, spec_id, file.partition));
-    ICEBERG_ASSIGN_OR_RAISE(auto strict_match, evaluators->strict->Evaluate(file));
-    if (strict_match) {
+    ICEBERG_ASSIGN_OR_RAISE(auto must_match, evaluators->MustMatch(file));
+    if (must_match) {
       return marked_for_delete();
     }
 
-    if (!evaluators->inclusive) {
-      ICEBERG_ASSIGN_OR_RAISE(evaluators->inclusive,
-                              InclusiveMetricsEvaluator::Make(evaluators->residual_expr,
-                                                              *schema, case_sensitive_));
-      evaluators->residual_expr.reset();
-    }
-    ICEBERG_ASSIGN_OR_RAISE(auto incl_match, evaluators->inclusive->Evaluate(file));
-    if (incl_match) {
+    ICEBERG_ASSIGN_OR_RAISE(auto might_match, evaluators->MightMatch(file));
+    if (might_match) {
       if (manifest_content_ == ManifestContent::kDeletes) {
         return false;
       }

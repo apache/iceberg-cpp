@@ -59,7 +59,7 @@ struct ManifestFilterManagerTestAccess {
   static size_t StrictEvaluatorsCount(const ManifestFilterManager& mgr) {
     size_t count = 0;
     for (const auto& [_, entry] : mgr.metrics_evaluator_cache_) {
-      if (entry.strict != nullptr) {
+      if (entry.strict_ != nullptr) {
         ++count;
       }
     }
@@ -69,7 +69,7 @@ struct ManifestFilterManagerTestAccess {
   static size_t InclusiveEvaluatorsCount(const ManifestFilterManager& mgr) {
     size_t count = 0;
     for (const auto& [_, entry] : mgr.metrics_evaluator_cache_) {
-      if (entry.inclusive != nullptr) {
+      if (entry.inclusive_ != nullptr) {
         ++count;
       }
     }
@@ -82,7 +82,7 @@ struct ManifestFilterManagerTestAccess {
       return {nullptr, nullptr};
     }
     const auto& entry = mgr.metrics_evaluator_cache_.begin()->second;
-    return {entry.strict.get(), entry.inclusive.get()};
+    return {entry.strict_.get(), entry.inclusive_.get()};
   }
 
   static Result<bool> ShouldDelete(ManifestFilterManager& mgr, const ManifestEntry& entry,
@@ -1431,6 +1431,15 @@ TEST_F(ManifestFilterManagerTest,
   EXPECT_TRUE(del_null_1);
   EXPECT_FALSE(del_null_2);
   EXPECT_EQ(ManifestFilterManagerTestAccess::MetricsEvaluatorCacheSize(*null_mgr), 1U);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto drop_null_mgr,
+                         ManifestFilterManager::Make(ManifestContent::kData, file_io_));
+  ASSERT_THAT(drop_null_mgr->DropPartition(0, PartitionValues({Literal::Null(int64())})),
+              IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(bool drop_null,
+                         ManifestFilterManagerTestAccess::ShouldDelete(
+                             *drop_null_mgr, null_keep, optional_schema, specs_by_id, 0));
+  EXPECT_TRUE(drop_null);
 
   ICEBERG_UNWRAP_OR_FAIL(auto unpart_mgr,
                          ManifestFilterManager::Make(ManifestContent::kData, file_io_));

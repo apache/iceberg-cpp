@@ -907,4 +907,15 @@ std::size_t LiteralValueHash::operator()(const Literal::Value& value) const noex
       value);
 }
 
+bool LiteralKeyEqual::operator()(const Literal& lhs, const Literal& rhs) const {
+  if (lhs.value().index() != rhs.value().index()) {
+    return false;
+  }
+  if (lhs.IsNull() || lhs.IsBelowMin() || lhs.IsAboveMax()) {
+    return lhs.type() == rhs.type() ||
+           (lhs.type() != nullptr && rhs.type() != nullptr && *lhs.type() == *rhs.type());
+  }
+  return lhs == rhs;
+}
+
 }  // namespace iceberg

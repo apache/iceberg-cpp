@@ -201,25 +201,30 @@ class ICEBERG_EXPORT ManifestFilterManager {
  private:
   friend struct ManifestFilterManagerTestAccess;
 
-  struct MetricsEvaluators {
-    MetricsEvaluators(std::shared_ptr<Expression> residual_expr,
-                      std::unique_ptr<StrictMetricsEvaluator> strict);
+  class MetricsEvaluators {
+   public:
+    static Result<MetricsEvaluators> Make(std::shared_ptr<Expression> residual_expr,
+                                          std::shared_ptr<Schema> schema,
+                                          bool case_sensitive);
     ~MetricsEvaluators();
     MetricsEvaluators(MetricsEvaluators&&) noexcept;
     MetricsEvaluators& operator=(MetricsEvaluators&&) noexcept;
 
-    std::shared_ptr<Expression> residual_expr;
-    std::unique_ptr<StrictMetricsEvaluator> strict;
-    std::unique_ptr<InclusiveMetricsEvaluator> inclusive;
-  };
+    Result<bool> MustMatch(const DataFile& file) const;
+    Result<bool> MightMatch(const DataFile& file);
 
-  struct MetricsCacheKeyEqual {
-    using is_transparent = void;
+   private:
+    friend struct ManifestFilterManagerTestAccess;
 
-    bool operator()(const PartitionKey& lhs, const PartitionKey& rhs) const;
-    bool operator()(const PartitionKey& lhs, const PartitionKeyRef& rhs) const;
-    bool operator()(const PartitionKeyRef& lhs, const PartitionKey& rhs) const;
-    bool operator()(const PartitionKeyRef& lhs, const PartitionKeyRef& rhs) const;
+    MetricsEvaluators(std::shared_ptr<Expression> residual_expr,
+                      std::shared_ptr<Schema> schema, bool case_sensitive,
+                      std::unique_ptr<StrictMetricsEvaluator> strict);
+
+    std::shared_ptr<Expression> residual_expr_;
+    std::shared_ptr<Schema> schema_;
+    bool case_sensitive_;
+    std::unique_ptr<StrictMetricsEvaluator> strict_;
+    std::unique_ptr<InclusiveMetricsEvaluator> inclusive_;
   };
 
   ManifestFilterManager(ManifestContent content, std::shared_ptr<FileIO> file_io,
@@ -338,8 +343,7 @@ class ICEBERG_EXPORT ManifestFilterManager {
       manifest_evaluator_cache_;
   std::unordered_map<int32_t, std::unique_ptr<ResidualEvaluator>>
       residual_evaluator_cache_;
-  std::unordered_map<PartitionKey, MetricsEvaluators, PartitionKeyHash,
-                     MetricsCacheKeyEqual>
+  std::unordered_map<PartitionKey, MetricsEvaluators, PartitionKeyHash, PartitionKeyEqual>
       metrics_evaluator_cache_;
 };
 

@@ -1069,4 +1069,62 @@ TEST(LiteralTest, LiteralHashUnorderedSet) {
   EXPECT_EQ(string_set.size(), 2);
 }
 
+TEST(LiteralTest, LiteralKeyEqual) {
+  LiteralKeyEqual equal;
+
+  // Null literals compare reflexively by type, including non-singleton types.
+  EXPECT_TRUE(equal(Literal::Null(int32()), Literal::Null(int32())));
+  EXPECT_TRUE(equal(Literal::Null(decimal(10, 2)), Literal::Null(decimal(10, 2))));
+  EXPECT_TRUE(equal(Literal::Null(fixed(4)), Literal::Null(fixed(4))));
+  EXPECT_FALSE(equal(Literal::Null(int32()), Literal::Null(int64())));
+  EXPECT_FALSE(equal(Literal::Null(int32()), Literal::Null(date())));
+  EXPECT_FALSE(equal(Literal::Null(decimal(10, 2)), Literal::Null(decimal(10, 3))));
+  EXPECT_FALSE(equal(Literal::Null(decimal(10, 2)), Literal::Null(decimal(12, 2))));
+  EXPECT_FALSE(equal(Literal::Null(fixed(4)), Literal::Null(fixed(8))));
+  EXPECT_FALSE(equal(Literal::Null(int32()), Literal::Int(0)));
+
+  // Sentinel literals compare reflexively by sentinel kind and type.
+  ASSERT_THAT(Literal::Long(std::numeric_limits<int64_t>::min()).CastTo(int32()), IsOk());
+  auto below_min_int =
+      Literal::Long(std::numeric_limits<int64_t>::min()).CastTo(int32()).value();
+  auto below_min_int_2 =
+      Literal::Long(std::numeric_limits<int64_t>::min()).CastTo(int32()).value();
+  auto below_min_date =
+      Literal::Long(std::numeric_limits<int64_t>::min()).CastTo(date()).value();
+  auto above_max_int =
+      Literal::Long(std::numeric_limits<int64_t>::max()).CastTo(int32()).value();
+  auto above_max_int_2 =
+      Literal::Long(std::numeric_limits<int64_t>::max()).CastTo(int32()).value();
+
+  EXPECT_TRUE(equal(below_min_int, below_min_int_2));
+  EXPECT_TRUE(equal(above_max_int, above_max_int_2));
+  EXPECT_FALSE(equal(below_min_int, below_min_date));
+  EXPECT_FALSE(equal(below_min_int, above_max_int));
+  EXPECT_FALSE(equal(below_min_int, Literal::Null(int32())));
+  EXPECT_FALSE(equal(below_min_int, Literal::Int(0)));
+
+  // Non-null literals sharing a variant index preserve type distinctions.
+  EXPECT_FALSE(equal(Literal::Timestamp(100), Literal::TimestampTz(100)));
+  EXPECT_FALSE(equal(Literal::Long(100), Literal::Timestamp(100)));
+  EXPECT_FALSE(equal(Literal::Binary({0x01, 0x02}), Literal::Fixed({0x01, 0x02})));
+  EXPECT_FALSE(equal(Literal::Decimal(123, 5, 2), Literal::Decimal(123, 5, 3)));
+  EXPECT_TRUE(equal(Literal::Decimal(123, 5, 2), Literal::Decimal(123, 10, 2)));
+  EXPECT_TRUE(equal(Literal::Double(std::numeric_limits<double>::quiet_NaN()),
+                    Literal::Double(std::numeric_limits<double>::quiet_NaN())));
+  EXPECT_FALSE(equal(Literal::Double(-0.0), Literal::Double(0.0)));
+
+  std::unordered_set<Literal, LiteralHash, LiteralKeyEqual> literal_set;
+  literal_set.insert(Literal::Null(int32()));
+  literal_set.insert(Literal::Null(int32()));
+  literal_set.insert(Literal::Null(decimal(10, 2)));
+  literal_set.insert(Literal::Null(decimal(10, 2)));
+  literal_set.insert(below_min_int);
+  literal_set.insert(below_min_int_2);
+  EXPECT_EQ(literal_set.size(), 3U);
+  EXPECT_TRUE(literal_set.contains(Literal::Null(int32())));
+  EXPECT_TRUE(literal_set.contains(Literal::Null(decimal(10, 2))));
+  EXPECT_TRUE(literal_set.contains(below_min_int));
+  EXPECT_FALSE(literal_set.contains(Literal::Null(int64())));
+}
+
 }  // namespace iceberg

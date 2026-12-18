@@ -22,10 +22,12 @@
 /// \file iceberg/util/partition_value_util.h
 /// Wrapper classes for partition value related data structures.
 
+#include <algorithm>
 #include <functional>
 #include <unordered_map>
 #include <unordered_set>
 
+#include "iceberg/expression/literal.h"
 #include "iceberg/row/partition_values.h"
 
 namespace iceberg {
@@ -59,9 +61,12 @@ struct PartitionValuesHash {
 };
 
 /// \brief Equality functor for PartitionValues.
+///
+/// Compares partition values using LiteralKeyEqual so null and sentinel partition
+/// values compare equal reflexively when their types match.
 struct PartitionValuesEqual {
   bool operator()(const PartitionValues& lhs, const PartitionValues& rhs) const {
-    return lhs == rhs;
+    return std::ranges::equal(lhs.values(), rhs.values(), LiteralKeyEqual{});
   }
 };
 
@@ -89,22 +94,22 @@ struct PartitionKeyEqual {
 
   // Equality for PartitionKey vs PartitionKey
   bool operator()(const PartitionKey& lhs, const PartitionKey& rhs) const {
-    return lhs.first == rhs.first && lhs.second == rhs.second;
+    return lhs.first == rhs.first && PartitionValuesEqual{}(lhs.second, rhs.second);
   }
 
   // Equality for PartitionKey vs PartitionKeyRef (heterogeneous lookup)
   bool operator()(const PartitionKey& lhs, const PartitionKeyRef& rhs) const {
-    return lhs.first == rhs.spec_id && lhs.second == rhs.values;
+    return lhs.first == rhs.spec_id && PartitionValuesEqual{}(lhs.second, rhs.values);
   }
 
   // Equality for PartitionKeyRef vs PartitionKey (heterogeneous lookup)
   bool operator()(const PartitionKeyRef& lhs, const PartitionKey& rhs) const {
-    return lhs.spec_id == rhs.first && lhs.values == rhs.second;
+    return lhs.spec_id == rhs.first && PartitionValuesEqual{}(lhs.values, rhs.second);
   }
 
   // Equality for PartitionKeyRef vs PartitionKeyRef (heterogeneous lookup)
   bool operator()(const PartitionKeyRef& lhs, const PartitionKeyRef& rhs) const {
-    return lhs.spec_id == rhs.spec_id && lhs.values == rhs.values;
+    return lhs.spec_id == rhs.spec_id && PartitionValuesEqual{}(lhs.values, rhs.values);
   }
 };
 
