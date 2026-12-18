@@ -24,12 +24,21 @@ Visit [Downloads](downloads.md) for the latest source release.
 
 | Version | Date | Links |
 |---------|------|-------|
-| 0.4.0 | September 26, 2026 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.4.0) · [Source](https://dist.apache.org/repos/dist/release/iceberg/apache-iceberg-cpp-0.4.0/) · [Blog Post](https://iceberg.apache.org/blog/apache-iceberg-cpp-0.4.0-release/) |
+| 0.5.0 | December 18, 2026 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.5.0) · [Source](https://dist.apache.org/repos/dist/release/iceberg/apache-iceberg-cpp-0.5.0/) |
+| 0.4.0 | September 26, 2026 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.4.0) · [Source](https://archive.apache.org/dist/iceberg/apache-iceberg-cpp-0.4.0/) · [Blog Post](https://iceberg.apache.org/blog/apache-iceberg-cpp-0.4.0-release/) |
 | 0.3.0 | June 14, 2026 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.3.0) · [Source](https://archive.apache.org/dist/iceberg/apache-iceberg-cpp-0.3.0/) · [Blog Post](https://iceberg.apache.org/blog/apache-iceberg-cpp-0.3.0-release/) |
 | 0.2.0 | January 26, 2026 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.2.0) · [Source](https://archive.apache.org/dist/iceberg/apache-iceberg-cpp-0.2.0/) · [Blog Post](https://iceberg.apache.org/blog/apache-iceberg-cpp-0.2.0-release/) |
 | 0.1.0 | September 10, 2025 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.1.0) · [Source](https://archive.apache.org/dist/iceberg/apache-iceberg-cpp-0.1.0/) |
 
 For the full changelog of each release, see the [GitHub Releases page](https://github.com/apache/iceberg-cpp/releases).
+
+## 0.5.0
+
+- Parquet read enhancements: parallel scans, row-group pruning, and name mapping for files without field IDs
+- New maintenance APIs: manifest rewriting and snapshot cherry-picking
+- Metadata table enhancements: `manifests` and `refs` tables, and column selection
+- REST catalog enhancements: storage credential refresh
+- Iceberg V3 write support: apply column write defaults when writing rows with omitted fields
 
 ## 0.4.0
 
