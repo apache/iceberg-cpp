@@ -24,7 +24,7 @@ Visit [Downloads](downloads.md) for the latest source release.
 
 | Version | Date | Links |
 |---------|------|-------|
-| 0.5.0 | December 18, 2026 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.5.0) · [Source](https://dist.apache.org/repos/dist/release/iceberg/apache-iceberg-cpp-0.5.0/) |
+| 0.5.0 | December 18, 2026 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.5.0) · [Source](https://dist.apache.org/repos/dist/release/iceberg/apache-iceberg-cpp-0.5.0/) · [Blog Post](https://iceberg.apache.org/blog/apache-iceberg-cpp-0.5.0-release/) |
 | 0.4.0 | September 26, 2026 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.4.0) · [Source](https://archive.apache.org/dist/iceberg/apache-iceberg-cpp-0.4.0/) · [Blog Post](https://iceberg.apache.org/blog/apache-iceberg-cpp-0.4.0-release/) |
 | 0.3.0 | June 14, 2026 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.3.0) · [Source](https://archive.apache.org/dist/iceberg/apache-iceberg-cpp-0.3.0/) · [Blog Post](https://iceberg.apache.org/blog/apache-iceberg-cpp-0.3.0-release/) |
 | 0.2.0 | January 26, 2026 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.2.0) · [Source](https://archive.apache.org/dist/iceberg/apache-iceberg-cpp-0.2.0/) · [Blog Post](https://iceberg.apache.org/blog/apache-iceberg-cpp-0.2.0-release/) |
@@ -34,11 +34,16 @@ For the full changelog of each release, see the [GitHub Releases page](https://g
 
 ## 0.5.0
 
-- Parquet read enhancements: parallel scans, row-group pruning, and name mapping for files without field IDs
-- New maintenance APIs: manifest rewriting and snapshot cherry-picking
-- Metadata table enhancements: `manifests` and `refs` tables, and column selection
-- REST catalog enhancements: storage credential refresh
-- Iceberg V3 write support: apply column write defaults when writing rows with omitted fields
+- Split and parallel Parquet scans with a bounded Arrow reader
+- Parquet row-group pruning using statistics, dictionaries, and Bloom filters
+- Name mapping for Parquet files written without Iceberg field IDs
+- Manifest rewriting and snapshot cherry-picking APIs
+- New `manifests` and `refs` metadata tables and column selection for metadata table scans
+- REST catalog storage credential refresh with per-prefix credential handling in FileIO
+- Byte-budgeted caching for immutable file content
+- Iceberg v3 column write defaults applied by the data writer when input omits columns
+- C++20 compatibility mode for public headers, with C++23 still required to build the library
+- Upgrades to Arrow 26.0.1 and zstd 1.6.0, with separate Arrow S3 linkage for S3-enabled builds
 
 ## 0.4.0
 
