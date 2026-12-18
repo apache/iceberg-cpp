@@ -259,6 +259,35 @@ TEST_F(ResidualEvaluatorTest, ComparisonWithNullValue) {
   EXPECT_TRUE(unpartitioned_residual->Equals(*expr));
 }
 
+TEST_F(ResidualEvaluatorTest, TransformTermOnIdentityPartitionKeepsPredicate) {
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeOptional(50, "key", int32())});
+
+  PartitionField pt_field(50, 1000, "key", Transform::Identity());
+  ICEBERG_UNWRAP_OR_FAIL(auto spec_unique,
+                         PartitionSpec::Make(*schema, 0, {pt_field}, false));
+  auto spec = std::shared_ptr<PartitionSpec>(spec_unique.release());
+
+  // The partition holds raw key values, not truncate(key, 10), so the residual
+  // keeps the row filter. Rewriting the predicate onto the raw value would give
+  // key != 10 (true for 15) and key = 10 (false for 15), although
+  // truncate(15, 10) = 10.
+  PartitionValues partition(Literal::Int(15));
+  for (auto op : {Expression::Operation::kNotEq, Expression::Operation::kEq}) {
+    auto truncated = std::static_pointer_cast<UnboundTerm<BoundTransform>>(
+        Expressions::Truncate("key", 10));
+    std::shared_ptr<Expression> expr =
+        op == Expression::Operation::kNotEq
+            ? Expressions::NotEqual(truncated, Literal::Int(10))
+            : Expressions::Equal(truncated, Literal::Int(10));
+    ICEBERG_UNWRAP_OR_FAIL(auto evaluator,
+                           ResidualEvaluator::Make(expr, *spec, *schema, true));
+    ICEBERG_UNWRAP_OR_FAIL(auto residual, evaluator->ResidualFor(partition));
+    EXPECT_EQ(residual->op(), op);
+    EXPECT_TRUE(residual->Equals(*expr));
+  }
+}
+
 TEST_F(ResidualEvaluatorTest, NotUuidComparison) {
   auto schema = std::make_shared<Schema>(
       std::vector<SchemaField>{SchemaField::MakeOptional(50, "key", uuid()),
