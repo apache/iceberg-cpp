@@ -19,57 +19,98 @@
 
 #include "iceberg/encryption/encrypting_file_io.h"
 
+#include <span>
+#include <utility>
+
 #include "iceberg/encryption/encrypted_files.h"
+#include "iceberg/encryption/encrypting_file_io_internal.h"
 #include "iceberg/encryption/encryption_key_metadata.h"
+#include "iceberg/util/error_util_internal.h"
 #include "iceberg/util/macros.h"
 
 namespace iceberg {
 
 namespace {
 
-/// \brief Read-only per-file view: reads decrypt with fixed key metadata.
-class DecryptingFileIO : public FileIO {
+/// \brief Read-only FileIO for one encrypted file: opening it decrypts with fixed key
+/// metadata; opening any other location fails.
+class SingleFileDecryptingIO : public FileIO {
  public:
-  DecryptingFileIO(std::shared_ptr<FileIO> io, std::shared_ptr<EncryptionManager> em,
-                   std::vector<uint8_t> key_metadata)
-      : io_(std::move(io)), em_(std::move(em)), key_metadata_(std::move(key_metadata)) {}
+  SingleFileDecryptingIO(std::shared_ptr<EncryptingFileIO> io, std::string file_location,
+                         std::vector<uint8_t> key_metadata)
+      : io_(std::move(io)),
+        file_location_(std::move(file_location)),
+        key_metadata_(std::move(key_metadata)) {}
 
   Result<std::unique_ptr<InputFile>> NewInputFile(std::string file_location) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto raw, io_->NewInputFile(std::move(file_location)));
-    return Decrypt(std::move(raw));
+    ICEBERG_RETURN_UNEXPECTED(CheckLocation(file_location));
+    return io_->NewDecryptingInputFile(std::move(file_location), key_metadata_);
   }
 
-  // The length recorded in manifests is the stored length; the trusted length used for
-  // truncation checks comes from the key metadata, so the passed length is only a hint
-  // for the underlying file.
+  // The length recorded in manifests is the stored (encrypted) length, so it is passed
+  // to the plain FileIO as a hint for the raw file.
   Result<std::unique_ptr<InputFile>> NewInputFile(std::string file_location,
                                                   size_t length) override {
-    ICEBERG_ASSIGN_OR_RAISE(auto raw,
-                            io_->NewInputFile(std::move(file_location), length));
-    return Decrypt(std::move(raw));
+    ICEBERG_RETURN_UNEXPECTED(CheckLocation(file_location));
+    return io_->NewDecryptingInputFile(std::move(file_location), length, key_metadata_);
+  }
+
+  // `length` here is a plaintext prefix, not the stored length, so it must not reach
+  // the raw open: FileIO::ReadFile would pass it to NewInputFile as a size hint.
+  Result<std::string> ReadFile(const std::string& file_location,
+                               std::optional<size_t> length) override {
+    if (!length.has_value()) {
+      return FileIO::ReadFile(file_location, std::nullopt);
+    }
+    ICEBERG_ASSIGN_OR_RAISE(auto input_file, NewInputFile(file_location));
+    ICEBERG_ASSIGN_OR_RAISE(auto size, input_file->Size());
+    ICEBERG_PRECHECK(std::cmp_less_equal(*length, size),
+                     "Cannot read {} bytes from {}: file has {} bytes", *length,
+                     file_location, size);
+    std::string content(*length, '\0');
+    ICEBERG_ASSIGN_OR_RAISE(auto stream, input_file->Open());
+    Status read_status = {};
+    if (!content.empty()) {
+      read_status = stream->ReadFully(
+          /*position=*/0,
+          std::as_writable_bytes(std::span(content.data(), content.size())));
+    }
+    ICEBERG_RETURN_UNEXPECTED(
+        internal::FinishWithCloseStatus(std::move(read_status), stream->Close()));
+    return content;
   }
 
   Result<std::unique_ptr<OutputFile>> NewOutputFile(std::string file_location) override {
     return NotSupported("Cannot write {}: this FileIO only decrypts", file_location);
   }
 
-  Status DeleteFile(const std::string& file_location) override {
-    return io_->DeleteFile(file_location);
+  const std::unordered_map<std::string, std::string>& properties() const override {
+    return io_->properties();
   }
 
  private:
-  Result<std::unique_ptr<InputFile>> Decrypt(std::unique_ptr<InputFile> raw) {
-    ICEBERG_ASSIGN_OR_RAISE(
-        auto encrypted,
-        EncryptedFiles::EncryptedInput(
-            std::move(raw), std::make_shared<BaseEncryptionKeyMetadata>(key_metadata_)));
-    return em_->Decrypt(std::move(encrypted));
+  Status CheckLocation(const std::string& file_location) const {
+    ICEBERG_PRECHECK(file_location == file_location_,
+                     "Cannot open {}: this FileIO only reads {}", file_location,
+                     file_location_);
+    return {};
   }
 
-  std::shared_ptr<FileIO> io_;
-  std::shared_ptr<EncryptionManager> em_;
+  std::shared_ptr<EncryptingFileIO> io_;
+  std::string file_location_;
   std::vector<uint8_t> key_metadata_;
 };
+
+Result<std::unique_ptr<InputFile>> Decrypt(EncryptionManager& em,
+                                           std::unique_ptr<InputFile> raw,
+                                           std::span<const uint8_t> key_metadata) {
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto encrypted, EncryptedFiles::EncryptedInput(
+                          std::move(raw), std::make_shared<BaseEncryptionKeyMetadata>(
+                                              std::vector<uint8_t>(key_metadata.begin(),
+                                                                   key_metadata.end()))));
+  return em.Decrypt(std::move(encrypted));
+}
 
 }  // namespace
 
@@ -82,27 +123,29 @@ EncryptingFileIO::EncryptingFileIO(std::shared_ptr<FileIO> io,
   }
 }
 
+std::shared_ptr<EncryptingFileIO> EncryptingFileIO::Combine(
+    std::shared_ptr<FileIO> io, std::shared_ptr<EncryptionManager> em) {
+  if (auto encrypting_io = std::dynamic_pointer_cast<EncryptingFileIO>(io);
+      encrypting_io != nullptr && encrypting_io->em_ == em) {
+    return encrypting_io;
+  }
+  return std::make_shared<EncryptingFileIO>(std::move(io), std::move(em));
+}
+
 EncryptingFileIO* EncryptingFileIO::From(const std::shared_ptr<FileIO>& io) {
   return dynamic_cast<EncryptingFileIO*>(io.get());
 }
 
-Result<std::shared_ptr<FileIO>> EncryptingFileIO::ForFile(
-    const std::shared_ptr<FileIO>& io, std::span<const uint8_t> key_metadata) {
-  if (key_metadata.empty()) {
-    return io;
-  }
-  auto* encrypting_io = From(io);
-  if (encrypting_io == nullptr) {
-    return NotSupported("Cannot read encrypted file: FileIO has no encryption manager");
-  }
-  return encrypting_io->ForKeyMetadata(key_metadata);
+Result<std::unique_ptr<InputFile>> EncryptingFileIO::NewDecryptingInputFile(
+    std::string file_location, std::span<const uint8_t> key_metadata) {
+  ICEBERG_ASSIGN_OR_RAISE(auto raw, io_->NewInputFile(std::move(file_location)));
+  return Decrypt(*em_, std::move(raw), key_metadata);
 }
 
-Result<std::shared_ptr<FileIO>> EncryptingFileIO::ForKeyMetadata(
-    std::span<const uint8_t> key_metadata) const {
-  ICEBERG_PRECHECK(!key_metadata.empty(), "Key metadata cannot be empty");
-  return std::make_shared<DecryptingFileIO>(
-      io_, em_, std::vector<uint8_t>(key_metadata.begin(), key_metadata.end()));
+Result<std::unique_ptr<InputFile>> EncryptingFileIO::NewDecryptingInputFile(
+    std::string file_location, size_t length, std::span<const uint8_t> key_metadata) {
+  ICEBERG_ASSIGN_OR_RAISE(auto raw, io_->NewInputFile(std::move(file_location), length));
+  return Decrypt(*em_, std::move(raw), key_metadata);
 }
 
 Result<std::unique_ptr<EncryptedOutputFile>> EncryptingFileIO::NewEncryptingOutputFile(
@@ -147,5 +190,29 @@ Status EncryptingFileIO::DeleteFiles(const std::vector<std::string>& file_locati
 SupportsStorageCredentials* EncryptingFileIO::AsSupportsStorageCredentials() {
   return io_->AsSupportsStorageCredentials();
 }
+
+const std::unordered_map<std::string, std::string>& EncryptingFileIO::properties() const {
+  return io_->properties();
+}
+
+namespace internal {
+
+Result<std::shared_ptr<FileIO>> FileIOForFile(
+    const std::shared_ptr<FileIO>& io, std::string file_location,
+    std::optional<std::span<const uint8_t>> key_metadata) {
+  if (!key_metadata.has_value()) {
+    return io;
+  }
+  auto encrypting_io = std::dynamic_pointer_cast<EncryptingFileIO>(io);
+  if (encrypting_io == nullptr) {
+    return NotSupported("Cannot read encrypted file {}: FileIO has no encryption manager",
+                        file_location);
+  }
+  return std::make_shared<SingleFileDecryptingIO>(
+      std::move(encrypting_io), std::move(file_location),
+      std::vector<uint8_t>(key_metadata->begin(), key_metadata->end()));
+}
+
+}  // namespace internal
 
 }  // namespace iceberg

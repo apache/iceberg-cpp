@@ -52,6 +52,7 @@
 #include "iceberg/encryption/encrypted_file.h"
 #include "iceberg/encryption/encrypted_files.h"
 #include "iceberg/encryption/encrypted_key.h"
+#include "iceberg/encryption/encrypting_file_io.h"
 #include "iceberg/encryption/encryption_key_metadata.h"
 #include "iceberg/encryption/encryption_manager.h"
 #include "iceberg/encryption/key_management_client.h"

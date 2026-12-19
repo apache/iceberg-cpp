@@ -28,6 +28,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "iceberg/encryption/encrypted_file.h"
@@ -43,36 +44,45 @@ namespace iceberg {
 ///
 /// FileIO calls pass through to the plain FileIO unchanged, for files that are not
 /// encrypted or that are encrypted natively by their format (Parquet). AES GCM Stream
-/// files (manifests, Avro data files, Puffin files) are read through a per-file view,
-/// ForKeyMetadata(), which any reader that takes (FileIO, path) can use, and written with
-/// NewEncryptingOutputFile(), which returns the key metadata to record for the file.
+/// files (manifests, Avro data files, Puffin files) are read with
+/// NewDecryptingInputFile() and written with NewEncryptingOutputFile(), which returns the
+/// key metadata to record for the file.
 ///
 /// Mirrors Java's org.apache.iceberg.encryption.EncryptingFileIO.
-class ICEBERG_EXPORT EncryptingFileIO : public FileIO {
+class ICEBERG_EXPORT EncryptingFileIO final : public FileIO {
  public:
+  /// \brief Pair `io` with `em`. If `io` is itself an EncryptingFileIO, its plain FileIO
+  /// is wrapped instead, so that EncryptingFileIOs never nest.
   EncryptingFileIO(std::shared_ptr<FileIO> io, std::shared_ptr<EncryptionManager> em);
+
+  /// \brief Pair `io` with `em`, reusing `io` when it is already an EncryptingFileIO
+  /// for the same EncryptionManager. Mirrors Java's EncryptingFileIO.combine.
+  static std::shared_ptr<EncryptingFileIO> Combine(std::shared_ptr<FileIO> io,
+                                                   std::shared_ptr<EncryptionManager> em);
 
   /// \brief Return `io` itself when it is an EncryptingFileIO, or nullptr.
   static EncryptingFileIO* From(const std::shared_ptr<FileIO>& io);
 
-  /// \brief The FileIO to read a file whose `key_metadata` is given (manifests, and
-  /// AGS1-encrypted data files): `io` itself when key_metadata is empty, otherwise a
-  /// decrypting view. Fails if the file is encrypted but `io` has no encryption.
-  static Result<std::shared_ptr<FileIO>> ForFile(const std::shared_ptr<FileIO>& io,
-                                                 std::span<const uint8_t> key_metadata);
-
   const std::shared_ptr<FileIO>& io() const { return io_; }
   const std::shared_ptr<EncryptionManager>& encryption() const { return em_; }
 
-  /// \brief A view whose NewInputFile() decrypts AES GCM Stream files with the given
+  /// \brief Open an AES GCM Stream file for reading, decrypting it with the given
   /// serialized key metadata.
-  Result<std::shared_ptr<FileIO>> ForKeyMetadata(
-      std::span<const uint8_t> key_metadata) const;
+  Result<std::unique_ptr<InputFile>> NewDecryptingInputFile(
+      std::string file_location, std::span<const uint8_t> key_metadata);
+
+  /// \brief Like NewDecryptingInputFile(file_location, key_metadata), passing the stored
+  /// (encrypted) file length to the plain FileIO as a hint.
+  Result<std::unique_ptr<InputFile>> NewDecryptingInputFile(
+      std::string file_location, size_t length, std::span<const uint8_t> key_metadata);
 
   /// \brief Wrap a new output file for encrypted writing.
   ///
-  /// The returned EncryptedOutputFile carries the key metadata generated for the file,
-  /// which the caller records once writing is complete. Mirrors Java's
+  /// The returned EncryptedOutputFile carries the key metadata generated for the file.
+  /// For AES GCM Stream files that key metadata does not yet record the file length:
+  /// writers must close the stream, then persist the key metadata returned by
+  /// NativeEncryptionKeyMetadata::CopyWithLength(stored length). Closing the stream does
+  /// not update the original key metadata. Mirrors Java's
   /// EncryptingFileIO.newEncryptingOutputFile.
   Result<std::unique_ptr<EncryptedOutputFile>> NewEncryptingOutputFile(
       std::string file_location);
@@ -87,6 +97,7 @@ class ICEBERG_EXPORT EncryptingFileIO : public FileIO {
   Status DeleteFile(const std::string& file_location) override;
   Status DeleteFiles(const std::vector<std::string>& file_locations) override;
   SupportsStorageCredentials* AsSupportsStorageCredentials() override;
+  const std::unordered_map<std::string, std::string>& properties() const override;
 
  private:
   std::shared_ptr<FileIO> io_;
