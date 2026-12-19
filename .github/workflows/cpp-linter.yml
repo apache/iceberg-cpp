@@ -112,6 +112,8 @@ jobs:
         # need '-fno-builtin-std-forward_like', see https://github.com/llvm/llvm-project/issues/101614
         # cpp20_compatibility_test.cc is ignored: it asserts it is compiled as C++20,
         # which the global '-std=c++23' below would override. The build enforces it.
+        # The AWS KMS client needs a system AWS SDK with the kms component, which this
+        # job does not install; kms_test.yml builds and tests it instead.
         run: |
           cpp-linter \
             --style='' \
@@ -120,7 +122,7 @@ jobs:
             --files-changed-only=true \
             --lines-changed-only=true \
             --thread-comments=true \
-            --ignore='build|cmake_modules|ci|src/iceberg/catalog/hive/gen-cpp|src/iceberg/test/cpp20_compatibility_test.cc' \
+            --ignore='build|cmake_modules|ci|src/iceberg/catalog/hive/gen-cpp|src/iceberg/test/cpp20_compatibility_test.cc|src/iceberg/kms/aws_key_management_client.cc|src/iceberg/test/aws_key_management_client_test.cc' \
             --database=build \
             --verbosity=debug \
             --extra-arg='-std=c++23' \
