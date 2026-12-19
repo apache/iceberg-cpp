@@ -34,6 +34,8 @@
 #   iceberg::iceberg_hive_static
 #   iceberg::iceberg_catalog_sql_shared
 #   iceberg::iceberg_catalog_sql_static
+#   iceberg::iceberg_kms_shared
+#   iceberg::iceberg_kms_static
 
 @PACKAGE_INIT@
 

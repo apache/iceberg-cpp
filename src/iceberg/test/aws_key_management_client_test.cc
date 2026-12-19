@@ -285,6 +285,7 @@ TEST_F(AwsKeyManagementClientTest, NotInitialized) {
 }
 
 TEST_F(AwsKeyManagementClientTest, RegisteredAsAws) {
+  RegisterAwsKeyManagementClient();
   auto client = KmsRegistry::Load(
       KmsRegistry::kKmsTypeAws,
       {{std::string(AwsKeyManagementClient::kClientRegion), "us-east-1"}});
