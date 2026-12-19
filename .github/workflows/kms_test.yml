@@ -1,0 +1,124 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: KMS Tests
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - '**'
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'src/iceberg/kms/**'
+      - 'src/iceberg/test/aws_key_management_client_test.cc'
+      - '!**/CMakeLists.txt'
+      - '!**/*.cmake'
+      - '!**/*.in'
+      - '!**/*.md'
+  workflow_call:
+    inputs:
+      pr_head_sha:
+        description: PR head commit selected by the comment command
+        type: string
+        required: true
+
+concurrency:
+  group: >-
+    ${{ (github.event_name == 'issue_comment' || (inputs.pr_head_sha && github.event.pull_request.number))
+        && format('module-ci-kms-{0}', github.event.pull_request.number || github.event.issue.number)
+        || format('{0}-{1}-{2}', github.repository, github.head_ref || github.sha, github.workflow) }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  ICEBERG_HOME: /tmp/iceberg
+
+jobs:
+  kms:
+    if: ${{ inputs.pr_head_sha || github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    name: AMD64 Ubuntu 26.04 AWS KMS, system AWS SDK
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      ICEBERG_EXTRA_CMAKE_ARGS: "-DICEBERG_BUILD_KMS=ON"
+      CMAKE_TOOLCHAIN_FILE: /usr/local/share/vcpkg/scripts/buildsystems/vcpkg.cmake
+      AWS_EC2_METADATA_DISABLED: "TRUE"
+    steps:
+      - name: Checkout iceberg-cpp
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.pr_head_sha }}
+          persist-credentials: false
+      - name: Install dependencies
+        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libssl-dev
+      - name: Cache vcpkg packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: vcpkg-cache
+        with:
+          path: /usr/local/share/vcpkg/installed
+          key: vcpkg-x64-linux-aws-sdk-cpp-kms-${{ hashFiles('.github/workflows/kms_test.yml') }}
+      - name: Install AWS SDK via vcpkg
+        if: ${{ steps.vcpkg-cache.outputs.cache-hit != 'true' }}
+        shell: bash
+        # Retry to ride out transient GitHub/mirror download failures (504s).
+        run: |
+          for attempt in 1 2 3; do
+            if vcpkg install "aws-sdk-cpp[core,kms]:x64-linux"; then
+              exit 0
+            fi
+            echo "::warning::vcpkg install failed (attempt ${attempt}/3), retrying in 30s"
+            sleep 30
+          done
+          echo "::error::vcpkg install failed after 3 attempts"
+          exit 1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      # Arrow's bundled Boost.Locale 1.88.0 is incompatible with CMake 4.5.
+      - name: Pin CMake to 4.4.5
+        shell: bash
+        run: |
+          python -m pip install "cmake==4.4.5"
+          cmake --version
+          test "$(cmake --version | head -n 1)" = "cmake version 4.4.5"
+      - name: Set up sccache
+        uses: ./.github/actions/setup-sccache
+        with:
+          key-prefix: sccache-kms-ubuntu
+      - name: Build and test Iceberg with the AWS KMS client
+        shell: bash
+        env:
+          CC: gcc-14
+          CXX: g++-14
+        run: |
+          ci/scripts/build_iceberg.sh \
+            --source-dir "$(pwd)" \
+            --build-type Debug \
+            --sccache ON
+      - name: Save sccache
+        if: always() && github.event_name != 'issue_comment'
+        uses: ./.github/actions/save-sccache
+        with:
+          key-prefix: sccache-kms-ubuntu
+          job-status: ${{ job.status }}
