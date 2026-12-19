@@ -21,7 +21,7 @@ on:
   issue_comment:  # zizmor: ignore[dangerous-triggers]
     types: [created]
   workflow_run:  # zizmor: ignore[dangerous-triggers]
-    workflows: [AWS, Hive, SQL Catalog]
+    workflows: [AWS, Hive, KMS, SQL Catalog]
     types: [completed]
 
 permissions: {}
@@ -49,6 +49,7 @@ jobs:
           case "$(jq -r .comment.body "$GITHUB_EVENT_PATH")" in
             '/ci aws') workflow=on_demand_aws.yml ;;
             '/ci hive') workflow=on_demand_hive.yml ;;
+            '/ci kms') workflow=on_demand_kms.yml ;;
             '/ci sql') workflow=on_demand_sql.yml ;;
             *) exit 0 ;;
           esac

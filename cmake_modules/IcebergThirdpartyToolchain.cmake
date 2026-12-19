@@ -53,6 +53,16 @@ if(NOT ICEBERG_AWSSDK_BUNDLED)
     list(APPEND ICEBERG_AWSSDK_COMPONENTS core)
   endif()
 endif()
+# The AWS KMS client needs the SDK's kms component, which the AWS SDK that Arrow
+# bundles for S3 does not build, so it always uses a system AWS SDK.
+if(ICEBERG_BUILD_KMS)
+  if(ICEBERG_AWSSDK_BUNDLED)
+    message(FATAL_ERROR "ICEBERG_BUILD_KMS requires a system AWS SDK with the kms component; "
+                        "set ICEBERG_BUNDLE_AWSSDK=OFF when building with ICEBERG_S3")
+  endif()
+  list(APPEND ICEBERG_AWSSDK_COMPONENTS core kms)
+  list(REMOVE_DUPLICATES ICEBERG_AWSSDK_COMPONENTS)
+endif()
 
 # ----------------------------------------------------------------------
 # AWS SDK for C++
@@ -1086,7 +1096,9 @@ if(ICEBERG_SPDLOG)
   resolve_spdlog_dependency()
 endif()
 
-if(ICEBERG_S3 OR ICEBERG_SIGV4)
+if(ICEBERG_S3
+   OR ICEBERG_SIGV4
+   OR ICEBERG_BUILD_KMS)
   if(ICEBERG_SIGV4 AND NOT ICEBERG_BUILD_REST)
     message(FATAL_ERROR "ICEBERG_SIGV4 requires ICEBERG_BUILD_REST to be ON")
   endif()
