@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <mutex>
@@ -31,11 +32,16 @@
 #include <string_view>
 #include <utility>
 
+#include <arrow/buffer.h>
+#include <arrow/io/interfaces.h>
 #include <gtest/gtest.h>
 
+#include "iceberg/arrow/arrow_io_internal.h"
 #include "iceberg/arrow/arrow_io_util.h"
 #include "iceberg/encryption/encrypted_file.h"
 #include "iceberg/encryption/encrypted_files.h"
+#include "iceberg/encryption/encrypting_file_io.h"
+#include "iceberg/encryption/encrypting_file_io_internal.h"
 #include "iceberg/encryption/encryption_register.h"
 #include "iceberg/encryption/encryption_util.h"
 #include "iceberg/encryption/in_memory_kms.h"
@@ -43,6 +49,7 @@
 #include "iceberg/snapshot.h"
 #include "iceberg/table_metadata.h"
 #include "iceberg/test/matchers.h"
+#include "iceberg/test/std_io.h"
 #include "iceberg/test/temp_file_test_base.h"
 #include "iceberg/test/test_resource.h"
 
@@ -484,6 +491,128 @@ TEST(StandardEncryptionManagerTest, RegistersOpaqueNativeMetadataWithoutFileLeng
   ICEBERG_UNWRAP_OR_FAIL(auto keys, manager->RegisterKeyMetadata(metadata));
   EXPECT_THAT(manager->DecryptManifestListKeyMetadata(keys.file_key.key_id),
               HasValue(::testing::Eq(metadata.buffer())));
+}
+
+TEST_F(StandardEncryptionManagerFileTest, EncryptingFileIOWritesAndReadsAesGcmStreams) {
+  std::shared_ptr<FileIO> local_io(arrow::MakeLocalFileIO());
+  auto io = std::make_shared<EncryptingFileIO>(local_io, manager_);
+
+  auto path = CreateNewTempFilePath();
+  std::string content(3 * 1024 * 1024 / 2, 'x');
+  ICEBERG_UNWRAP_OR_FAIL(auto encrypted, io->NewEncryptingOutputFile(path));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, encrypted->encrypting_output_file().Create());
+  ASSERT_THAT(stream->Write(std::as_bytes(std::span(content))), IsOk());
+  ASSERT_THAT(stream->Close(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto stored, stream->StoredLength());
+  EXPECT_EQ(stored, static_cast<int64_t>(std::filesystem::file_size(path)));
+
+  // Reading needs the stored length in the key metadata
+  auto* native =
+      dynamic_cast<const NativeEncryptionKeyMetadata*>(&encrypted->key_metadata());
+  ASSERT_NE(native, nullptr);
+  ICEBERG_UNWRAP_OR_FAIL(auto with_length, native->CopyWithLength(stored));
+  ICEBERG_UNWRAP_OR_FAIL(auto read_view,
+                         internal::FileIOForFile(io, path, with_length->buffer()));
+  ICEBERG_UNWRAP_OR_FAIL(auto read, read_view->ReadFile(path, std::nullopt));
+  EXPECT_EQ(read, content);
+
+  // Through the Arrow adapter used by the Avro and Parquet readers
+  ICEBERG_UNWRAP_OR_FAIL(auto arrow_file,
+                         arrow::OpenArrowInputStream(read_view, path, stored));
+  EXPECT_EQ(arrow_file->GetSize().ValueOrDie(), static_cast<int64_t>(content.size()));
+  auto buffer = arrow_file->ReadAt(1024 * 1024 - 2, 4).ValueOrDie();
+  EXPECT_EQ(buffer->ToString(), "xxxx");
+
+  // Plain files of an encrypted table go straight to the Arrow file system
+  auto plain_path = CreateNewTempFilePath();
+  ASSERT_THAT(io->WriteFile(plain_path, "plain"), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto plain_file,
+                         arrow::OpenArrowInputStream(io, plain_path, std::nullopt));
+  EXPECT_EQ(plain_file->GetSize().ValueOrDie(), 5);
+}
+
+/// Reads only the first `length` bytes when given a length, as a ranged S3 GetObject
+/// does.
+class SizeHintFileIO : public test::StdFileIO {
+ public:
+  using test::StdFileIO::NewInputFile;
+
+  Result<std::unique_ptr<InputFile>> NewInputFile(std::string file_location,
+                                                  size_t length) override {
+    ICEBERG_ASSIGN_OR_RAISE(auto content, ReadFile(file_location, std::nullopt));
+    content.resize(std::min(content.size(), length));
+    return std::make_unique<BytesInputFile>(std::move(file_location), std::move(content));
+  }
+
+ private:
+  class BytesStream : public SeekableInputStream {
+   public:
+    explicit BytesStream(std::string content) : content_(std::move(content)) {}
+    Result<int64_t> Position() const override { return position_; }
+    Status Seek(int64_t position) override {
+      position_ = position;
+      return {};
+    }
+    Result<int64_t> Read(std::span<std::byte> out) override {
+      auto n = std::min<int64_t>(static_cast<int64_t>(out.size()),
+                                 static_cast<int64_t>(content_.size()) - position_);
+      n = std::max<int64_t>(n, 0);
+      std::memcpy(out.data(), content_.data() + position_, static_cast<size_t>(n));
+      position_ += n;
+      return n;
+    }
+    Status ReadFully(int64_t position, std::span<std::byte> out) override {
+      if (position < 0 || std::cmp_greater(position + static_cast<int64_t>(out.size()),
+                                           content_.size())) {
+        return IOError("Read past end of {}-byte object", content_.size());
+      }
+      std::memcpy(out.data(), content_.data() + position, out.size());
+      return {};
+    }
+    Status Close() override { return {}; }
+
+   private:
+    std::string content_;
+    int64_t position_ = 0;
+  };
+
+  class BytesInputFile : public InputFile {
+   public:
+    BytesInputFile(std::string location, std::string content)
+        : location_(std::move(location)), content_(std::move(content)) {}
+    std::string_view location() const override { return location_; }
+    Result<int64_t> Size() const override {
+      return static_cast<int64_t>(content_.size());
+    }
+    Result<std::unique_ptr<SeekableInputStream>> Open() override {
+      return std::make_unique<BytesStream>(content_);
+    }
+
+   private:
+    std::string location_;
+    std::string content_;
+  };
+};
+
+TEST_F(StandardEncryptionManagerFileTest, EncryptingFileIOReadsPrefixWithSizeHintIO) {
+  auto io =
+      std::make_shared<EncryptingFileIO>(std::make_shared<SizeHintFileIO>(), manager_);
+  auto path = CreateNewTempFilePath();
+  ICEBERG_UNWRAP_OR_FAIL(auto encrypted, io->NewEncryptingOutputFile(path));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, encrypted->encrypting_output_file().Create());
+  ASSERT_THAT(stream->Write(std::as_bytes(std::span(std::string_view("hello")))), IsOk());
+  ASSERT_THAT(stream->Close(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto stored, stream->StoredLength());
+  auto* native =
+      dynamic_cast<const NativeEncryptionKeyMetadata*>(&encrypted->key_metadata());
+  ASSERT_NE(native, nullptr);
+  ICEBERG_UNWRAP_OR_FAIL(auto with_length, native->CopyWithLength(stored));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto view,
+                         internal::FileIOForFile(io, path, with_length->buffer()));
+  EXPECT_THAT(view->ReadFile(path, 1), HasValue(::testing::Eq("h")));
+  EXPECT_THAT(view->ReadFile(path, 5), HasValue(::testing::Eq("hello")));
+  EXPECT_THAT(view->ReadFile(path, 6), IsError(ErrorKind::kInvalidArgument));
 }
 
 class EncryptionUtilTest : public ::testing::Test {
