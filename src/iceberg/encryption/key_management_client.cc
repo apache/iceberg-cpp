@@ -55,8 +55,9 @@ Result<std::shared_ptr<KeyManagementClient>> KmsRegistry::Load(
     auto it = state.factories.find(std::string(name));
     if (it == state.factories.end()) {
       return NotFound(
-          "KMS client not found: {}. No built-in clients ship yet; register one with "
-          "KmsRegistry::Register and select it with encryption.kms-impl",
+          "KMS client not found: {}. The built-in aws client must be enabled at build "
+          "time (ICEBERG_BUILD_KMS, library iceberg_kms); other clients must be "
+          "registered with KmsRegistry::Register",
           name);
     }
     factory = it->second;

@@ -121,6 +121,7 @@ cmake --install build
 | `ICEBERG_SQL_SQLITE` | `OFF` | Build the SQLite connector for the SQL catalog |
 | `ICEBERG_SQL_POSTGRESQL` | `OFF` | Build the PostgreSQL connector for the SQL catalog |
 | `ICEBERG_SQL_MYSQL` | `OFF` | Build the MySQL connector for the SQL catalog |
+| `ICEBERG_BUILD_KMS` | `OFF` | Build the AWS KMS client (`iceberg_kms`); needs a system AWS SDK with the `kms` component |
 | `ICEBERG_ENABLE_ASAN` | `OFF` | Enable Address Sanitizer |
 | `ICEBERG_ENABLE_UBSAN` | `OFF` | Enable Undefined Behavior Sanitizer |
 | `ICEBERG_CXX20_COMPAT` | `OFF` | Build a package with the C++20-compatible public API; library sources remain C++23 |
