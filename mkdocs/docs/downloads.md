@@ -19,14 +19,14 @@
 
 # Downloads
 
-The latest Apache Iceberg C++ release is **0.4.0**.
+The latest Apache Iceberg C++ release is **0.5.0**.
 
-- [0.4.0 source tar.gz][source] -- [signature] -- [sha512][checksum]
+- [0.5.0 source tar.gz][source] -- [signature] -- [sha512][checksum]
 
 To verify the signature, use the [Iceberg release signing keys](https://downloads.apache.org/iceberg/KEYS) and follow the [Apache release verification instructions](https://www.apache.org/info/verification.html).
 
 For older releases, please check the [archive](https://archive.apache.org/dist/iceberg/).
 
-[source]: https://www.apache.org/dyn/closer.lua/iceberg/apache-iceberg-cpp-0.4.0/apache-iceberg-cpp-0.4.0.tar.gz?action=download
-[signature]: https://downloads.apache.org/iceberg/apache-iceberg-cpp-0.4.0/apache-iceberg-cpp-0.4.0.tar.gz.asc
-[checksum]: https://downloads.apache.org/iceberg/apache-iceberg-cpp-0.4.0/apache-iceberg-cpp-0.4.0.tar.gz.sha512
+[source]: https://www.apache.org/dyn/closer.lua/iceberg/apache-iceberg-cpp-0.5.0/apache-iceberg-cpp-0.5.0.tar.gz?action=download
+[signature]: https://downloads.apache.org/iceberg/apache-iceberg-cpp-0.5.0/apache-iceberg-cpp-0.5.0.tar.gz.asc
+[checksum]: https://downloads.apache.org/iceberg/apache-iceberg-cpp-0.5.0/apache-iceberg-cpp-0.5.0.tar.gz.sha512
