@@ -244,6 +244,19 @@ INSTANTIATE_TEST_SUITE_P(
         ParseParam{"ExtendedYearPlusEpoch", "+1970-01-01", 0, ParseParam::kDay},
         ParseParam{"ExtendedYearPlus2026", "+2026-01-01", 20454, ParseParam::kDay},
         ParseParam{"ExtendedYearMinus2026", "-2026-01-01", -1459509, ParseParam::kDay},
+        ParseParam{"YearZero", "0000-01-01", -719528, ParseParam::kDay},
+        ParseParam{"YearMinusOne", "-0001-12-31", -719529, ParseParam::kDay},
+        ParseParam{"ExtendedYear10000", "+10000-01-01", 2932897, ParseParam::kDay},
+        ParseParam{"ExtendedYear12345", "+12345-01-01", 3789391, ParseParam::kDay},
+        ParseParam{"ExtendedYearMinus12345", "-12345-06-15", -5228281, ParseParam::kDay},
+        ParseParam{"DayInt32Max", "+5881580-07-11", 2147483647, ParseParam::kDay},
+        ParseParam{"DayInt32Min", "-5877641-06-23", -2147483648LL, ParseParam::kDay},
+        ParseParam{"TimestampYear10000", "+10000-01-01T00:00:00", 253402300800000000LL,
+                   ParseParam::kTimestamp},
+        ParseParam{"TimestampInt64Max", "+294247-01-10T04:00:54.775807",
+                   std::numeric_limits<int64_t>::max(), ParseParam::kTimestamp},
+        ParseParam{"TimestampTzInt64Min", "-290308-12-21T19:59:05.224192+00:00",
+                   std::numeric_limits<int64_t>::min(), ParseParam::kTimestampTz},
         ParseParam{"TimestampTzPositiveOffset", "1970-01-01T05:00:00+05:00", 0,
                    ParseParam::kTimestampTz},
         ParseParam{"TimestampTzNegativeOffset", "1970-01-01T00:00:00-05:00", 18000000000,
@@ -255,6 +268,42 @@ INSTANTIATE_TEST_SUITE_P(
         ParseParam{"TimestampTzNoSecWithOffset", "1970-01-01T05:30+05:30", 0,
                    ParseParam::kTimestampTz}),
     [](const ::testing::TestParamInfo<ParseParam>& info) { return info.param.name; });
+
+TEST(TemporalUtilTest, ParseDayRejectsInvalidYears) {
+  for (const auto* str : {
+           "12345-01-01",         // more than 4 digits needs a sign
+           "999-01-01",           // fewer than 4 digits
+           "+999-01-01",          // fewer than 4 digits
+           "+12345678901-01-01",  // more than 10 digits
+           "+5881580-07-12",      // after the last int32 day
+           "-5877641-06-22",      // before the first int32 day
+           "2026-1-01",           // month needs 2 digits
+           "2026-01-1",           // day needs 2 digits
+           "2026-01-001",         // day needs 2 digits
+           "+-2026-01-01",        // double sign
+           "-0000-01-01",         // negative zero
+           "2026-02-29",          // not a leap year
+       }) {
+    EXPECT_THAT(TemporalUtils::ParseDay(str), IsError(ErrorKind::kInvalidArgument))
+        << str;
+  }
+  EXPECT_THAT(TemporalUtils::ParseTimestamp("12345-01-01T00:00:00"),
+              IsError(ErrorKind::kInvalidArgument));
+}
+
+TEST(TemporalUtilTest, FormatDay) {
+  EXPECT_EQ(TemporalUtils::FormatDay(0), "1970-01-01");
+  EXPECT_EQ(TemporalUtils::FormatDay(-354286), "0999-12-31");
+  EXPECT_EQ(TemporalUtils::FormatDay(2932896), "9999-12-31");
+  EXPECT_EQ(TemporalUtils::FormatDay(2932897), "+10000-01-01");
+  EXPECT_EQ(TemporalUtils::FormatDay(-719528), "0000-01-01");
+  EXPECT_EQ(TemporalUtils::FormatDay(-719529), "-0001-12-31");
+  EXPECT_EQ(TemporalUtils::FormatDay(-5228281), "-12345-06-15");
+  EXPECT_EQ(TemporalUtils::FormatDay(std::numeric_limits<int32_t>::max()),
+            "+5881580-07-11");
+  EXPECT_EQ(TemporalUtils::FormatDay(std::numeric_limits<int32_t>::min()),
+            "-5877641-06-23");
+}
 
 INSTANTIATE_TEST_SUITE_P(
     TemporalUtilTest, ParseTimeErrorTest,

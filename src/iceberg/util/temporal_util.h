@@ -24,6 +24,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 #include "iceberg/iceberg_export.h"
@@ -62,11 +63,18 @@ class ICEBERG_EXPORT TemporalUtils {
 
   /// \brief Parses a date string in "[+-]yyyy-MM-dd" format into days since epoch.
   ///
-  /// Supports an optional '+' or '-' prefix for extended years beyond 9999.
+  /// Like Java's ISO_LOCAL_DATE, the year has at least 4 digits and a year with more
+  /// than 4 digits must carry a '+' or '-' sign.
   ///
   /// \param str The date string to parse.
   /// \return The number of days since 1970-01-01, or an error.
   static Result<int32_t> ParseDay(std::string_view str);
+
+  /// \brief Formats days since epoch as an ISO-8601 date like Java's ISO_LOCAL_DATE.
+  ///
+  /// Years after 9999 carry a '+' sign and years before 0000 a '-' sign, for example
+  /// "+10000-01-01" and "-0001-12-31".
+  static std::string FormatDay(int32_t days_since_epoch);
 
   /// \brief Parses a time string into microseconds from midnight.
   ///

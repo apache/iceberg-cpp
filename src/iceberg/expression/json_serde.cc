@@ -266,7 +266,7 @@ Result<nlohmann::json> ToJson(const Literal& literal) {
     case TypeId::kInt:
       return nlohmann::json(std::get<int32_t>(value));
     case TypeId::kDate:
-      return nlohmann::json(TransformUtil::HumanDay(std::get<int32_t>(value)));
+      return nlohmann::json(TemporalUtils::FormatDay(std::get<int32_t>(value)));
     case TypeId::kLong:
       return nlohmann::json(std::get<int64_t>(value));
     case TypeId::kTime:

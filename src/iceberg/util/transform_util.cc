@@ -22,6 +22,7 @@
 #include <chrono>
 #include <format>
 
+#include "iceberg/util/math_util_internal.h"
 #include "iceberg/util/temporal_util.h"
 
 namespace iceberg {
@@ -31,6 +32,17 @@ namespace {
 int64_t SubsecondRemainder(int64_t ticks, int64_t ticks_per_second) {
   const auto remainder = ticks % ticks_per_second;
   return remainder < 0 ? remainder + ticks_per_second : remainder;
+}
+
+// Formats whole seconds since epoch like Java's ISO_LOCAL_DATE_TIME, so years after
+// 9999 carry a '+' sign and years before 0000 a '-' sign.
+std::string IsoDateTime(int64_t ticks, int64_t ticks_per_second) {
+  const auto seconds_since_epoch = FloorDiv(ticks, ticks_per_second);
+  const auto days = FloorDiv(seconds_since_epoch, internal::kSecondsPerDay);
+  const std::chrono::hh_mm_ss<std::chrono::seconds> hms{
+      std::chrono::seconds{seconds_since_epoch - days * internal::kSecondsPerDay}};
+  return std::format("{}T{:%T}", TemporalUtils::FormatDay(static_cast<int32_t>(days)),
+                     hms);
 }
 
 }  // namespace
@@ -72,70 +84,54 @@ std::string TransformUtil::HumanTime(int64_t micros_from_midnight) {
 }
 
 std::string TransformUtil::HumanTimestamp(int64_t timestamp_micros) {
-  const auto micros_since_epoch = std::chrono::microseconds{timestamp_micros};
-  const auto seconds_since_epoch =
-      std::chrono::floor<std::chrono::seconds>(micros_since_epoch);
-  auto tp = std::chrono::time_point<std::chrono::system_clock, std::chrono::seconds>{
-      seconds_since_epoch};
+  const auto date_time = IsoDateTime(timestamp_micros, internal::kMicrosPerSecond);
   const auto micros = SubsecondRemainder(timestamp_micros, internal::kMicrosPerSecond);
   if (micros == 0) {
-    return std::format("{:%FT%T}", tp);
+    return date_time;
   } else if (micros % internal::kMicrosPerMilli == 0) {
-    return std::format("{:%FT%T}.{:03d}", tp, micros / internal::kMicrosPerMilli);
+    return std::format("{}.{:03d}", date_time, micros / internal::kMicrosPerMilli);
   } else {
-    return std::format("{:%FT%T}.{:06d}", tp, micros);
+    return std::format("{}.{:06d}", date_time, micros);
   }
 }
 
 std::string TransformUtil::HumanTimestampNs(int64_t timestamp_nanos) {
-  const auto nanos_since_epoch = std::chrono::nanoseconds{timestamp_nanos};
-  const auto seconds_since_epoch =
-      std::chrono::floor<std::chrono::seconds>(nanos_since_epoch);
-  auto tp = std::chrono::time_point<std::chrono::system_clock, std::chrono::seconds>{
-      seconds_since_epoch};
+  const auto date_time = IsoDateTime(timestamp_nanos, internal::kNanosPerSecond);
   const auto nanos = SubsecondRemainder(timestamp_nanos, internal::kNanosPerSecond);
   if (nanos == 0) {
-    return std::format("{:%FT%T}", tp);
+    return date_time;
   } else if (nanos % internal::kNanosPerMilli == 0) {
-    return std::format("{:%FT%T}.{:03d}", tp, nanos / internal::kNanosPerMilli);
+    return std::format("{}.{:03d}", date_time, nanos / internal::kNanosPerMilli);
   } else if (nanos % internal::kNanosPerMicro == 0) {
-    return std::format("{:%FT%T}.{:06d}", tp, nanos / internal::kNanosPerMicro);
+    return std::format("{}.{:06d}", date_time, nanos / internal::kNanosPerMicro);
   } else {
-    return std::format("{:%FT%T}.{:09d}", tp, nanos);
+    return std::format("{}.{:09d}", date_time, nanos);
   }
 }
 
 std::string TransformUtil::HumanTimestampWithZone(int64_t timestamp_micros) {
-  const auto micros_since_epoch = std::chrono::microseconds{timestamp_micros};
-  const auto seconds_since_epoch =
-      std::chrono::floor<std::chrono::seconds>(micros_since_epoch);
-  auto tp = std::chrono::time_point<std::chrono::system_clock, std::chrono::seconds>{
-      seconds_since_epoch};
+  const auto date_time = IsoDateTime(timestamp_micros, internal::kMicrosPerSecond);
   const auto micros = SubsecondRemainder(timestamp_micros, internal::kMicrosPerSecond);
   if (micros == 0) {
-    return std::format("{:%FT%T}+00:00", tp);
+    return std::format("{}+00:00", date_time);
   } else if (micros % internal::kMicrosPerMilli == 0) {
-    return std::format("{:%FT%T}.{:03d}+00:00", tp, micros / internal::kMicrosPerMilli);
+    return std::format("{}.{:03d}+00:00", date_time, micros / internal::kMicrosPerMilli);
   } else {
-    return std::format("{:%FT%T}.{:06d}+00:00", tp, micros);
+    return std::format("{}.{:06d}+00:00", date_time, micros);
   }
 }
 
 std::string TransformUtil::HumanTimestampNsWithZone(int64_t timestamp_nanos) {
-  const auto nanos_since_epoch = std::chrono::nanoseconds{timestamp_nanos};
-  const auto seconds_since_epoch =
-      std::chrono::floor<std::chrono::seconds>(nanos_since_epoch);
-  auto tp = std::chrono::time_point<std::chrono::system_clock, std::chrono::seconds>{
-      seconds_since_epoch};
+  const auto date_time = IsoDateTime(timestamp_nanos, internal::kNanosPerSecond);
   const auto nanos = SubsecondRemainder(timestamp_nanos, internal::kNanosPerSecond);
   if (nanos == 0) {
-    return std::format("{:%FT%T}+00:00", tp);
+    return std::format("{}+00:00", date_time);
   } else if (nanos % internal::kNanosPerMilli == 0) {
-    return std::format("{:%FT%T}.{:03d}+00:00", tp, nanos / internal::kNanosPerMilli);
+    return std::format("{}.{:03d}+00:00", date_time, nanos / internal::kNanosPerMilli);
   } else if (nanos % internal::kNanosPerMicro == 0) {
-    return std::format("{:%FT%T}.{:06d}+00:00", tp, nanos / internal::kNanosPerMicro);
+    return std::format("{}.{:06d}+00:00", date_time, nanos / internal::kNanosPerMicro);
   } else {
-    return std::format("{:%FT%T}.{:09d}+00:00", tp, nanos);
+    return std::format("{}.{:09d}+00:00", date_time, nanos);
   }
 }
 

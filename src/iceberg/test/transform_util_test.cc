@@ -95,6 +95,16 @@ TEST(TransformUtilTest, HumanTime) {
   EXPECT_EQ("23:59:59", TransformUtil::HumanTime(86399000000));
 }
 
+TEST(TransformUtilTest, HumanTimestampExtendedYears) {
+  EXPECT_EQ("+10000-01-01T00:00:00", TransformUtil::HumanTimestamp(253402300800000000L));
+  EXPECT_EQ("+294247-01-10T04:00:54.775807",
+            TransformUtil::HumanTimestamp(std::numeric_limits<int64_t>::max()));
+  EXPECT_EQ("-290308-12-21T19:59:05.224192+00:00",
+            TransformUtil::HumanTimestampWithZone(std::numeric_limits<int64_t>::min()));
+  EXPECT_EQ("2262-04-11T23:47:16.854775807",
+            TransformUtil::HumanTimestampNs(std::numeric_limits<int64_t>::max()));
+}
+
 TEST(TransformUtilTest, HumanTimestamp) {
   // Unix epoch
   EXPECT_EQ("1970-01-01T00:00:00", TransformUtil::HumanTimestamp(0));
