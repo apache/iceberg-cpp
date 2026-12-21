@@ -1384,7 +1384,7 @@ Result<nlohmann::json> ToJson(const TableMetadata& table_metadata) {
   json[kFormatVersion] = table_metadata.format_version;
   json[kTableUuid] = table_metadata.table_uuid;
   if (table_metadata.format_version < kMinFormatVersionOptionalLocation ||
-      !table_metadata.location.empty()) {
+      table_metadata.HasV4Location()) {
     json[kLocation] = table_metadata.location;
   }
   if (table_metadata.format_version > 1) {

@@ -174,6 +174,9 @@ struct ICEBERG_EXPORT TableMetadata {
   /// \brief Get the next sequence number
   int64_t NextSequenceNumber() const;
 
+  /// \brief Whether a table in format version 4 or later has a location.
+  bool HasV4Location() const;
+
   /// \brief Validate the consistency of the table metadata.
   Status Validate() const;
 
