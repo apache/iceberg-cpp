@@ -21,21 +21,48 @@
 include(CMakePackageConfigHelpers)
 
 function(iceberg_configure_version_header INPUT_FILE OUTPUT_FILE)
-  set(ICEBERG_VERSION_SUFFIX "")
-  set(ICEBERG_VERSION_STRING "${PROJECT_VERSION}${ICEBERG_VERSION_SUFFIX}")
+  set(ICEBERG_VERSION_SUFFIX "-SNAPSHOT")
   set(ICEBERG_GIT_COMMIT_ID "unknown")
+  set(ICEBERG_GIT_TAG "")
 
-  find_package(Git QUIET)
-  if(GIT_FOUND)
-    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
-                    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-                    OUTPUT_VARIABLE ICEBERG_GIT_COMMIT_ID
-                    RESULT_VARIABLE ICEBERG_GIT_RESULT
-                    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-    if(NOT ICEBERG_GIT_RESULT EQUAL 0 OR NOT ICEBERG_GIT_COMMIT_ID)
-      set(ICEBERG_GIT_COMMIT_ID "unknown")
+  # git archive expands the placeholders in .git_archival.txt.
+  # Read them as data, even when the archive is inside another Git repository.
+  set(ARCHIVAL_FILE "${PROJECT_SOURCE_DIR}/.git_archival.txt")
+  if(EXISTS "${ARCHIVAL_FILE}")
+    file(STRINGS "${ARCHIVAL_FILE}" ARCHIVE_COMMIT REGEX "^commit: [0-9a-f]+$")
+    file(STRINGS "${ARCHIVAL_FILE}" ARCHIVE_TAG
+         REGEX "^tag: v[0-9]+[.][0-9]+[.][0-9]+(-rc[0-9]+)?$")
+  endif()
+  if(ARCHIVE_COMMIT)
+    string(REPLACE "commit: " "" ICEBERG_GIT_COMMIT_ID "${ARCHIVE_COMMIT}")
+    string(REPLACE "tag: " "" ICEBERG_GIT_TAG "${ARCHIVE_TAG}")
+  elseif(EXISTS "${PROJECT_SOURCE_DIR}/.git")
+    find_package(Git QUIET)
+    if(GIT_FOUND)
+      execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
+                      WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+                      OUTPUT_VARIABLE ICEBERG_GIT_COMMIT_ID
+                      RESULT_VARIABLE ICEBERG_GIT_RESULT
+                      OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+      if(NOT ICEBERG_GIT_RESULT EQUAL 0 OR NOT ICEBERG_GIT_COMMIT_ID)
+        set(ICEBERG_GIT_COMMIT_ID "unknown")
+      endif()
+      execute_process(COMMAND "${GIT_EXECUTABLE}" describe --tags --exact-match --match
+                              "v${PROJECT_VERSION}" --match "v${PROJECT_VERSION}-rc[0-9]*"
+                              HEAD
+                      WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+                      OUTPUT_VARIABLE ICEBERG_GIT_TAG OUTPUT_STRIP_TRAILING_WHITESPACE
+                                      ERROR_QUIET)
     endif()
   endif()
+
+  # The voted RC source archive is promoted unchanged to the final release.
+  # Only exact release or RC tags matching PROJECT_VERSION remove the suffix.
+  if(ICEBERG_GIT_TAG MATCHES "^v([0-9]+[.][0-9]+[.][0-9]+)(-rc[0-9]+)?$"
+     AND CMAKE_MATCH_1 STREQUAL PROJECT_VERSION)
+    set(ICEBERG_VERSION_SUFFIX "")
+  endif()
+  set(ICEBERG_VERSION_STRING "${PROJECT_VERSION}${ICEBERG_VERSION_SUFFIX}")
 
   set(ICEBERG_FULL_VERSION_STRING
       "Apache Iceberg-CPP ${ICEBERG_VERSION_STRING} (commit ${ICEBERG_GIT_COMMIT_ID})")

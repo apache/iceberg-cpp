@@ -27,6 +27,9 @@
 
 ### Prepare RC and vote
 
+Ensure the numeric project version in `CMakeLists.txt` matches the version being released.
+The version suffix is determined automatically from the Git tag.
+
 Run `dev/release/release_rc.sh` on a working copy of
 `git@github.com:apache/iceberg-cpp` not from your fork:
 
