@@ -294,48 +294,18 @@ bool Transform::SatisfiesOrderOf(const Transform& other) const {
 
 Result<std::unique_ptr<UnboundPredicate>> Transform::Project(
     std::string_view name, const std::shared_ptr<BoundPredicate>& predicate) {
+  if (predicate->term()->kind() == Term::Kind::kTransform) {
+    return ProjectionUtil::ProjectTransformPredicate(*this, name, *predicate);
+  }
+
   switch (transform_type_) {
-    case TransformType::kIdentity: {
-      // A transform term cannot be treated as a plain reference on the raw
-      // partition value; only an identity transform term projects.
-      if (predicate->term()->kind() == Term::Kind::kTransform) {
-        const auto bound_transform =
-            internal::checked_pointer_cast<BoundTransform>(predicate->term());
-        if (*this == *bound_transform->transform()) {
-          return ProjectionUtil::RemoveTransform(name, predicate);
-        } else {
-          return nullptr;
-        }
-      }
-      return ProjectionUtil::IdentityProject(name, predicate);
-    }
+    case TransformType::kIdentity:
+      return ProjectionUtil::ProjectReference(name, *predicate);
     case TransformType::kBucket: {
-      // If the predicate has a transformed child that matches the given transform, return
-      // a predicate.
-      if (predicate->term()->kind() == Term::Kind::kTransform) {
-        const auto boundTransform =
-            internal::checked_pointer_cast<BoundTransform>(predicate->term());
-        if (*this == *boundTransform->transform()) {
-          return ProjectionUtil::RemoveTransform(name, predicate);
-        } else {
-          return nullptr;
-        }
-      }
       ICEBERG_ASSIGN_OR_RAISE(auto func, Bind(predicate->term()->type()));
       return ProjectionUtil::BucketProject(name, predicate, func);
     }
     case TransformType::kTruncate: {
-      // If the predicate has a transformed child that matches the given transform, return
-      // a predicate.
-      if (predicate->term()->kind() == Term::Kind::kTransform) {
-        const auto boundTransform =
-            internal::checked_pointer_cast<BoundTransform>(predicate->term());
-        if (*this == *boundTransform->transform()) {
-          return ProjectionUtil::RemoveTransform(name, predicate);
-        } else {
-          return nullptr;
-        }
-      }
       ICEBERG_ASSIGN_OR_RAISE(auto func, Bind(predicate->term()->type()));
       return ProjectionUtil::TruncateProject(name, predicate, func);
     }
@@ -343,17 +313,6 @@ Result<std::unique_ptr<UnboundPredicate>> Transform::Project(
     case TransformType::kMonth:
     case TransformType::kDay:
     case TransformType::kHour: {
-      // If the predicate has a transformed child that matches the given transform, return
-      // a predicate.
-      if (predicate->term()->kind() == Term::Kind::kTransform) {
-        const auto boundTransform =
-            internal::checked_pointer_cast<BoundTransform>(predicate->term());
-        if (*this == *boundTransform->transform()) {
-          return ProjectionUtil::RemoveTransform(name, predicate);
-        } else {
-          return nullptr;
-        }
-      }
       ICEBERG_ASSIGN_OR_RAISE(auto func, Bind(predicate->term()->type()));
       return ProjectionUtil::TemporalProject(name, predicate, func);
     }
@@ -366,48 +325,18 @@ Result<std::unique_ptr<UnboundPredicate>> Transform::Project(
 
 Result<std::unique_ptr<UnboundPredicate>> Transform::ProjectStrict(
     std::string_view name, const std::shared_ptr<BoundPredicate>& predicate) {
+  if (predicate->term()->kind() == Term::Kind::kTransform) {
+    return ProjectionUtil::ProjectTransformPredicate(*this, name, *predicate);
+  }
+
   switch (transform_type_) {
-    case TransformType::kIdentity: {
-      // A transform term cannot be treated as a plain reference on the raw
-      // partition value; only an identity transform term projects.
-      if (predicate->term()->kind() == Term::Kind::kTransform) {
-        const auto bound_transform =
-            internal::checked_pointer_cast<BoundTransform>(predicate->term());
-        if (*this == *bound_transform->transform()) {
-          return ProjectionUtil::RemoveTransform(name, predicate);
-        } else {
-          return nullptr;
-        }
-      }
-      return ProjectionUtil::IdentityProject(name, predicate);
-    }
+    case TransformType::kIdentity:
+      return ProjectionUtil::ProjectReference(name, *predicate);
     case TransformType::kBucket: {
-      // If the predicate has a transformed child that matches the given transform, return
-      // a predicate.
-      if (predicate->term()->kind() == Term::Kind::kTransform) {
-        const auto boundTransform =
-            internal::checked_pointer_cast<BoundTransform>(predicate->term());
-        if (*this == *boundTransform->transform()) {
-          return ProjectionUtil::RemoveTransform(name, predicate);
-        } else {
-          return nullptr;
-        }
-      }
       ICEBERG_ASSIGN_OR_RAISE(auto func, Bind(predicate->term()->type()));
       return ProjectionUtil::BucketProjectStrict(name, predicate, func);
     }
     case TransformType::kTruncate: {
-      // If the predicate has a transformed child that matches the given transform, return
-      // a predicate.
-      if (predicate->term()->kind() == Term::Kind::kTransform) {
-        const auto boundTransform =
-            internal::checked_pointer_cast<BoundTransform>(predicate->term());
-        if (*this == *boundTransform->transform()) {
-          return ProjectionUtil::RemoveTransform(name, predicate);
-        } else {
-          return nullptr;
-        }
-      }
       ICEBERG_ASSIGN_OR_RAISE(auto func, Bind(predicate->term()->type()));
       return ProjectionUtil::TruncateProjectStrict(name, predicate, func);
     }
@@ -415,17 +344,6 @@ Result<std::unique_ptr<UnboundPredicate>> Transform::ProjectStrict(
     case TransformType::kMonth:
     case TransformType::kDay:
     case TransformType::kHour: {
-      // If the predicate has a transformed child that matches the given transform, return
-      // a predicate.
-      if (predicate->term()->kind() == Term::Kind::kTransform) {
-        const auto boundTransform =
-            internal::checked_pointer_cast<BoundTransform>(predicate->term());
-        if (*this == *boundTransform->transform()) {
-          return ProjectionUtil::RemoveTransform(name, predicate);
-        } else {
-          return nullptr;
-        }
-      }
       ICEBERG_ASSIGN_OR_RAISE(auto func, Bind(predicate->term()->type()));
       return ProjectionUtil::TemporalProjectStrict(name, predicate, func);
     }
