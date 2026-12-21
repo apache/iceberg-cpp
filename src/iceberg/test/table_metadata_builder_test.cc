@@ -42,6 +42,7 @@
 #include "iceberg/table_properties.h"
 #include "iceberg/table_update.h"
 #include "iceberg/test/matchers.h"
+#include "iceberg/test/mock_io.h"
 #include "iceberg/transform.h"
 #include "iceberg/type.h"
 #include "iceberg/util/timepoint.h"
@@ -112,6 +113,20 @@ std::shared_ptr<Snapshot> CreateRootManifestSnapshot() {
 }
 
 }  // namespace
+
+TEST(TableMetadataTest, LegacyMetadataWritePathWithEmptyLocation) {
+  for (int version : {1, 2, 3}) {
+    SCOPED_TRACE(version);
+    auto metadata = CreateBaseMetadata();
+    metadata->format_version = version;
+    metadata->location.clear();
+
+    MockFileIO io;
+    EXPECT_CALL(io, WriteFile(testing::StartsWith("/metadata/"), testing::_))
+        .WillOnce(testing::Return(Status{}));
+    EXPECT_THAT(TableMetadataUtil::Write(io, nullptr, "", *metadata), IsOk());
+  }
+}
 
 // test for TableMetadata
 TEST(TableMetadataTest, Make) {

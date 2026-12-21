@@ -668,10 +668,11 @@ Result<std::string> TableMetadataUtil::NewTableMetadataFilePath(const TableMetad
     return std::format("{}/{}", LocationUtil::StripTrailingSlash(metadata_location),
                        filename);
   } else {
-    ICEBERG_PRECHECK(!meta.location.empty(),
-                     "Cannot generate a metadata file location without a table location; "
-                     "provide a table location or set '{}'",
-                     TableProperties::kWriteMetadataLocation.key());
+    ICEBERG_PRECHECK(
+        meta.format_version < kMinFormatVersionOptionalLocation || meta.HasV4Location(),
+        "Cannot generate a metadata file location without a table location; "
+        "provide a table location or set '{}'",
+        TableProperties::kWriteMetadataLocation.key());
     return std::format("{}/{}/{}", meta.location, kMetadataFolderName, filename);
   }
 }

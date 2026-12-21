@@ -24,6 +24,7 @@
 #include "iceberg/location_provider.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/row/partition_values.h"
+#include "iceberg/table_metadata.h"
 #include "iceberg/table_properties.h"
 #include "iceberg/test/matchers.h"
 #include "iceberg/transform.h"
@@ -75,30 +76,35 @@ TEST_F(LocationProviderTest, DefaultLocationProviderWithCustomDataLocation) {
 }
 
 TEST_F(LocationProviderTest, MissingTableLocationRequiresAnExplicitDataLocation) {
-  auto missing = LocationProvider::Make("", properties_);
+  TableMetadata metadata{.format_version = 4};
+  auto missing = LocationProvider::MakeForTable(metadata);
   EXPECT_THAT(missing, IsError(ErrorKind::kInvalidArgument));
   EXPECT_THAT(missing, HasErrorMessage("absolute URI in 'write.data.path'"));
   for (const auto* data_location : {"data", "/data"}) {
-    properties_.Set(TableProperties::kWriteDataLocation, std::string(data_location));
-    EXPECT_THAT(LocationProvider::Make("", properties_),
+    metadata.properties.Set(TableProperties::kWriteDataLocation,
+                            std::string(data_location));
+    EXPECT_THAT(LocationProvider::MakeForTable(metadata),
                 IsError(ErrorKind::kInvalidArgument));
   }
-  properties_.Set(TableProperties::kWriteDataLocation, std::string("s3://data/table"));
-  ICEBERG_UNWRAP_OR_FAIL(auto provider, LocationProvider::Make("", properties_));
+  metadata.properties.Set(TableProperties::kWriteDataLocation,
+                          std::string("s3://data/table"));
+  ICEBERG_UNWRAP_OR_FAIL(auto provider, LocationProvider::MakeForTable(metadata));
   EXPECT_EQ(provider->NewDataLocation("f.parquet"), "s3://data/table/f.parquet");
 }
 
 TEST_F(LocationProviderTest, ObjectStoreRequiresTableLocationForPathContext) {
-  properties_.Set(TableProperties::kObjectStoreEnabled, true);
-  auto missing = LocationProvider::Make("", properties_);
+  TableMetadata metadata{.format_version = 4};
+  metadata.properties.Set(TableProperties::kObjectStoreEnabled, true);
+  auto missing = LocationProvider::MakeForTable(metadata);
   EXPECT_THAT(missing, IsError(ErrorKind::kInvalidArgument));
   EXPECT_THAT(missing, HasErrorMessage(
                            "Object-store location provider requires a table location"));
-  properties_.Set(TableProperties::kWriteDataLocation, std::string("s3://shared-data"));
-  EXPECT_THAT(LocationProvider::Make("", properties_),
+  metadata.properties.Set(TableProperties::kWriteDataLocation,
+                          std::string("s3://shared-data"));
+  EXPECT_THAT(LocationProvider::MakeForTable(metadata),
               IsError(ErrorKind::kInvalidArgument));
-  ICEBERG_UNWRAP_OR_FAIL(auto provider,
-                         LocationProvider::Make("s3://bucket/db/table", properties_));
+  metadata.location = "s3://bucket/db/table";
+  ICEBERG_UNWRAP_OR_FAIL(auto provider, LocationProvider::MakeForTable(metadata));
   EXPECT_THAT(provider->NewDataLocation("f.parquet"),
               testing::EndsWith("/db/table/f.parquet"));
 }

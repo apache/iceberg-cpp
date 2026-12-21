@@ -61,6 +61,10 @@ class ICEBERG_EXPORT LocationProvider {
   /// \return a LocationProvider instance
   static Result<std::unique_ptr<LocationProvider>> Make(
       std::string_view location, const TableProperties& properties);
+
+  /// \brief Create a provider with format-specific checks for an absent location.
+  static Result<std::unique_ptr<LocationProvider>> MakeForTable(
+      const TableMetadata& metadata);
 };
 
 }  // namespace iceberg
