@@ -26,4 +26,3 @@ If you used AI, briefly describe how. See the [Guidelines for AI-assisted Contri
 
 - [ ] Human (PR author)
 - [ ] AI
-- [ ] Not reviewed
