@@ -142,6 +142,9 @@ test_source_distribution() {
     -DFETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER \
     --compile-no-warning-as-error
 
+  # Verify the version embedded in the exported source.
+  grep -Fx "#define ICEBERG_VERSION_STRING \"${VERSION}\"" build/src/iceberg/version.h
+
   # Build
   cmake --build build --parallel $(nproc || sysctl -n hw.ncpu || echo 4)
 

@@ -82,6 +82,9 @@ jobs:
           python -m pip install "cmake==4.4.5"
           cmake --version
           test "$(cmake --version | head -n 1)" = "cmake version 4.4.5"
+      - name: Test version header generation
+        if: matrix.cmake_build_type == 'Debug'
+        run: python ci/scripts/test_version.py
       - name: Set up sccache
         uses: ./.github/actions/setup-sccache
         with:
