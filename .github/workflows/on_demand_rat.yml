@@ -17,19 +17,26 @@
 
 name: Source Archive RAT
 
-on: pull_request
+run-name: "PR #${{ github.event.pull_request.number }}"
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
+cache-mode: read
 
 jobs:
   rat:
+    if: github.run_attempt != '1'
     name: Audit source archive
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       - name: Run Apache RAT
