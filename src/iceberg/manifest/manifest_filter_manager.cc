@@ -389,7 +389,7 @@ Result<bool> ManifestFilterManager::ShouldDelete(const ManifestEntry& entry,
 }
 
 bool ManifestFilterManager::CanTrustManifestReferences(
-    const std::vector<const ManifestFile*>&) const {
+    std::span<const ManifestFile>) const {
   // TODO(Guotao): add DataFile manifest locations and use them to skip unrelated
   // manifests. Until then, take the conservative path.
   return false;
@@ -581,13 +581,7 @@ Result<std::vector<ManifestFile>> ManifestFilterManager::FilterManifests(
 
   ICEBERG_ASSIGN_OR_RAISE(
       auto list_reader, ManifestListReader::Make(base_snapshot->manifest_list, file_io_));
-  ICEBERG_ASSIGN_OR_RAISE(auto all_manifests, list_reader->Files());
-
-  std::vector<const ManifestFile*> manifests;
-  manifests.reserve(all_manifests.size());
-  for (auto& manifest : all_manifests) {
-    manifests.push_back(&manifest);
-  }
+  ICEBERG_ASSIGN_OR_RAISE(auto manifests, list_reader->Files());
 
   TableMetadataCache metadata_cache(&metadata);
   ICEBERG_ASSIGN_OR_RAISE(auto specs_by_id, metadata_cache.GetPartitionSpecsById());
@@ -597,29 +591,16 @@ Result<std::vector<ManifestFile>> ManifestFilterManager::FilterManifests(
 
 Result<std::vector<ManifestFile>> ManifestFilterManager::FilterManifests(
     const std::shared_ptr<Schema>& schema, const PartitionSpecsById& specs_by_id,
-    const std::vector<const ManifestFile*>& input_manifests,
+    std::span<const ManifestFile> manifests,
     const ManifestWriterFactory& writer_factory) {
   ICEBERG_PRECHECK(schema != nullptr, "Cannot filter manifests: schema is null");
   ICEBERG_PRECHECK(file_io_ != nullptr, "Cannot filter manifests: FileIO is null");
-
-  std::vector<const ManifestFile*> manifests;
-  manifests.reserve(input_manifests.size());
-  for (const auto* manifest : input_manifests) {
-    ICEBERG_PRECHECK(manifest != nullptr, "Cannot filter manifests: manifest is null");
-    if (manifest->content == manifest_content_) {
-      manifests.push_back(manifest);
-    }
-  }
 
   ResetDeletedFiles();
   deleted_files_.clear();
   deleted_data_file_set_.clear();
   deleted_delete_file_set_.clear();
   duplicate_deletes_count_ = 0;
-  if (manifests.empty()) {
-    ICEBERG_RETURN_UNEXPECTED(ValidateRequiredDeletes());
-    return std::vector<ManifestFile>{};
-  }
 
   bool trust_manifest_references = CanTrustManifestReferences(manifests);
   manifest_evaluator_cache_.clear();
@@ -629,9 +610,12 @@ Result<std::vector<ManifestFile>> ManifestFilterManager::FilterManifests(
   // merge found paths and deleted files after the loop.
   std::vector<ManifestFile> filtered;
   filtered.reserve(manifests.size());
-  for (const auto* manifest_ptr : manifests) {
+  for (const auto& manifest : manifests) {
+    if (manifest.content != manifest_content_) {
+      continue;
+    }
     ICEBERG_ASSIGN_OR_RAISE(auto filtered_manifest,
-                            FilterManifest(schema, specs_by_id, *manifest_ptr,
+                            FilterManifest(schema, specs_by_id, manifest,
                                            trust_manifest_references, writer_factory));
     filtered.push_back(std::move(filtered_manifest));
   }
