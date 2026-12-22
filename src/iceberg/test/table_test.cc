@@ -244,21 +244,20 @@ TEST(StaticTableTest, NewMutatingOperationsAreNotSupported) {
   EXPECT_THAT(table->NewSnapshotManager(), IsError(ErrorKind::kNotSupported));
 }
 
-TYPED_TEST(TypedTableTest, LegacyDataWritePathWithEmptyLocation) {
+using TableTest = TypedTableTest<Table>;
+
+TEST_F(TableTest, LocationProviderWithEmptyTableLocation) {
+  metadata_->location.clear();
   for (int version : {1, 2, 3}) {
     SCOPED_TRACE(version);
-    this->metadata_->format_version = version;
-    this->metadata_->location.clear();
-    ICEBERG_UNWRAP_OR_FAIL(auto table, this->MakeTable("unlocated"));
+    metadata_->format_version = version;
+    ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable("unlocated"));
     ICEBERG_UNWRAP_OR_FAIL(auto provider, table->location_provider());
     EXPECT_EQ(provider->NewDataLocation("f.parquet"), "/data/f.parquet");
   }
-}
 
-TYPED_TEST(TypedTableTest, MissingV4LocationCannotProduceDefaultDataPaths) {
-  this->metadata_->format_version = 4;
-  this->metadata_->location.clear();
-  ICEBERG_UNWRAP_OR_FAIL(auto table, this->MakeTable("unlocated"));
+  metadata_->format_version = 4;
+  ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable("unlocated"));
   EXPECT_THAT(table->location_provider(), IsError(ErrorKind::kInvalidArgument));
 }
 
