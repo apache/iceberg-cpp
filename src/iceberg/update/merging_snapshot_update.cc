@@ -994,10 +994,23 @@ Result<std::vector<ManifestFile>> MergingSnapshotUpdate::Apply(
                           SnapshotUtil::SchemaFor(metadata_to_update, target_branch()));
   auto writer_factory = MakeWriterFactory(target_schema);
 
+  TableMetadataCache metadata_cache(&metadata_to_update);
+  ICEBERG_ASSIGN_OR_RAISE(auto specs_by_id, metadata_cache.GetPartitionSpecsById());
+
+  // Both spans borrow from the same cached manifest list for this attempt.
+  SnapshotReader snapshot_reader(snapshot.get());
+  std::span<const ManifestFile> data_manifests;
+  std::span<const ManifestFile> delete_manifests;
+  if (snapshot != nullptr) {
+    auto file_io = ctx_->table->io();
+    ICEBERG_ASSIGN_OR_RAISE(data_manifests, snapshot_reader.DataManifests(file_io));
+    ICEBERG_ASSIGN_OR_RAISE(delete_manifests, snapshot_reader.DeleteManifests(file_io));
+  }
+
   // Step 1: Filter data manifests.
   ICEBERG_ASSIGN_OR_RAISE(auto filtered_data, data_filter_manager_->FilterManifests(
-                                                  target_schema, metadata_to_update,
-                                                  snapshot, writer_factory));
+                                                  target_schema, specs_by_id.get(),
+                                                  data_manifests, writer_factory));
 
   // Step 2: Compute min data sequence number; set up delete filter cleanup.
   // Skip unassigned manifests written in this Apply() call.
@@ -1014,11 +1027,9 @@ Result<std::vector<ManifestFile>> MergingSnapshotUpdate::Apply(
 
   // Step 3: Filter delete manifests.
   ICEBERG_ASSIGN_OR_RAISE(auto filtered_deletes, delete_filter_manager_->FilterManifests(
-                                                     target_schema, metadata_to_update,
-                                                     snapshot, writer_factory));
+                                                     target_schema, specs_by_id.get(),
+                                                     delete_manifests, writer_factory));
 
-  TableMetadataCache metadata_cache(&metadata_to_update);
-  ICEBERG_ASSIGN_OR_RAISE(auto specs_by_id, metadata_cache.GetPartitionSpecsById());
   ICEBERG_ASSIGN_OR_RAISE(
       auto data_filter_summary,
       data_filter_manager_->BuildSummary(filtered_data, specs_by_id.get()));

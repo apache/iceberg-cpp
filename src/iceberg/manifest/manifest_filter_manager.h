@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -186,12 +187,12 @@ class ICEBERG_EXPORT ManifestFilterManager {
   ///
   /// \param schema Active schema to bind row-filter expressions and metrics evaluators
   /// \param specs_by_id All partition specs keyed by spec ID
-  /// \param manifests Manifest descriptors to filter
+  /// \param manifests Manifest descriptors to filter; other content types are ignored
   /// \param writer_factory Factory to create new ManifestWriter instances
   /// \return The filtered manifest list, or an error
   Result<std::vector<ManifestFile>> FilterManifests(
       const std::shared_ptr<Schema>& schema, const PartitionSpecsById& specs_by_id,
-      const std::vector<const ManifestFile*>& manifests,
+      std::span<const ManifestFile> manifests,
       const ManifestWriterFactory& writer_factory);
 
   /// \brief Delete cached filtered manifests that were not committed and roll back
@@ -223,8 +224,7 @@ class ICEBERG_EXPORT ManifestFilterManager {
                                       const PartitionSpecsById& specs_by_id,
                                       bool trust_manifest_references);
 
-  bool CanTrustManifestReferences(
-      const std::vector<const ManifestFile*>& manifests) const;
+  bool CanTrustManifestReferences(std::span<const ManifestFile> manifests) const;
 
   struct FilteredManifestDeletes {
     std::vector<std::shared_ptr<DataFile>> files;
