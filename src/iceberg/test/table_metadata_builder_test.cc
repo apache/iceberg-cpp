@@ -114,18 +114,31 @@ std::shared_ptr<Snapshot> CreateRootManifestSnapshot() {
 
 }  // namespace
 
-TEST(TableMetadataTest, LegacyMetadataWritePathWithEmptyLocation) {
+TEST(TableMetadataTest, MetadataWritePathWithEmptyTableLocation) {
+  auto metadata = CreateBaseMetadata();
+  metadata->location.clear();
+  testing::StrictMock<MockFileIO> io;
+
+  EXPECT_CALL(io, WriteFile(testing::StartsWith("/metadata/"), testing::_))
+      .Times(3)
+      .WillRepeatedly(testing::Return(Status{}));
   for (int version : {1, 2, 3}) {
     SCOPED_TRACE(version);
-    auto metadata = CreateBaseMetadata();
     metadata->format_version = version;
-    metadata->location.clear();
-
-    MockFileIO io;
-    EXPECT_CALL(io, WriteFile(testing::StartsWith("/metadata/"), testing::_))
-        .WillOnce(testing::Return(Status{}));
     EXPECT_THAT(TableMetadataUtil::Write(io, nullptr, "", *metadata), IsOk());
   }
+
+  metadata->format_version = 4;
+  auto missing = TableMetadataUtil::Write(io, nullptr, "", *metadata);
+  EXPECT_THAT(missing, IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(missing, HasErrorMessage(TableProperties::kWriteMetadataLocation.key()));
+
+  const std::string metadata_path = "/custom/metadata";
+  metadata->properties.Set(TableProperties::kWriteMetadataLocation, metadata_path);
+  EXPECT_CALL(io, WriteFile(testing::StartsWith(metadata_path + "/"), testing::_))
+      .WillOnce(testing::Return(Status{}));
+  ICEBERG_UNWRAP_OR_FAIL(auto path, TableMetadataUtil::Write(io, nullptr, "", *metadata));
+  EXPECT_THAT(path, testing::StartsWith(metadata_path + "/"));
 }
 
 // test for TableMetadata

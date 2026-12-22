@@ -140,20 +140,6 @@ TEST_F(MetadataIOTest, V4RejectsWritingIdentifierFieldsWithoutMigration) {
   }
 }
 
-TEST_F(MetadataIOTest, MissingV4TableLocationCanUseAnExplicitMetadataPath) {
-  auto metadata = PrepareMetadata();
-  metadata.format_version = 4;
-  metadata.location.clear();
-  auto missing = TableMetadataUtil::Write(*io_, nullptr, "", metadata);
-  EXPECT_THAT(missing, IsError(ErrorKind::kInvalidArgument));
-  EXPECT_THAT(missing, HasErrorMessage(TableProperties::kWriteMetadataLocation.key()));
-  auto metadata_path = std::format("{}/metadata", location_);
-  metadata.properties.Set(TableProperties::kWriteMetadataLocation, metadata_path);
-  ICEBERG_UNWRAP_OR_FAIL(auto path,
-                         TableMetadataUtil::Write(*io_, nullptr, "", metadata));
-  EXPECT_THAT(path, ::testing::StartsWith(metadata_path + "/"));
-}
-
 TEST_F(MetadataIOTest, ReadWriteCompressedMetadata) {
   TableMetadata metadata = PrepareMetadata();
 
