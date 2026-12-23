@@ -174,6 +174,38 @@ void AssertTableCounterJsonIntegers(const TableMetadata& metadata, const char* f
   }
 }
 
+nlohmann::json V1MetadataWithoutPartitionFieldIdsJson() {
+  return R"({
+    "format-version": 1,
+    "table-uuid": "d20125c8-7284-442c-9aea-15fee620737c",
+    "location": "s3://bucket/test/location",
+    "last-updated-ms": 1602638573874,
+    "last-column-id": 2,
+    "schema": {
+      "type": "struct",
+      "schema-id": 0,
+      "fields": [
+        {"id": 1, "name": "x", "type": "long", "required": true},
+        {"id": 2, "name": "y", "type": "long", "required": true}
+      ]
+    },
+    "partition-spec": [
+      {"name": "x", "transform": "identity", "source-id": 1},
+      {"name": "y_bucket", "transform": "bucket[16]", "source-id": 2}
+    ],
+    "partition-specs": [
+      {"spec-id": 0, "fields": [
+        {"name": "x", "transform": "identity", "source-id": 1}
+      ]},
+      {"spec-id": 1, "fields": [
+        {"name": "x", "transform": "identity", "source-id": 1},
+        {"name": "y_bucket", "transform": "bucket[16]", "source-id": 2}
+      ]}
+    ],
+    "default-spec-id": 1
+  })"_json;
+}
+
 }  // namespace
 
 TEST(MetadataSerdeTest, DeserializeV1Valid) {
@@ -229,6 +261,106 @@ TEST(MetadataSerdeTest, SerializeV1LegacyPartitionSpecAsFields) {
   json.erase("partition-specs");
   ICEBERG_UNWRAP_OR_FAIL(auto reparsed, TableMetadataFromJson(json));
   AssertPartitionSpec(*reparsed, *expected_spec);
+}
+
+TEST(MetadataSerdeTest, DeserializeV1PartitionSpecsWithoutFieldIds) {
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata,
+                         TableMetadataFromJson(V1MetadataWithoutPartitionFieldIdsJson()));
+
+  // IDs restart at 1000 in each spec.
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto expected_historical_spec,
+      PartitionSpec::Make(/*spec_id=*/0, {PartitionField(/*source_id=*/1,
+                                                         /*field_id=*/1000, "x",
+                                                         Transform::Identity())}));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto expected_default_spec,
+      PartitionSpec::Make(
+          /*spec_id=*/1,
+          {PartitionField(/*source_id=*/1, /*field_id=*/1000, "x", Transform::Identity()),
+           PartitionField(/*source_id=*/2, /*field_id=*/1001, "y_bucket",
+                          Transform::Bucket(16))}));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto historical_spec, metadata->PartitionSpecById(0));
+  EXPECT_EQ(*historical_spec, *expected_historical_spec);
+  AssertPartitionSpec(*metadata, *expected_default_spec);
+  EXPECT_EQ(metadata->last_partition_id, 1001);
+
+  // The restored IDs are persisted when the metadata is written back.
+  ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(*metadata));
+  EXPECT_EQ(json["partition-specs"][0]["fields"][0]["field-id"], 1000);
+  EXPECT_EQ(json["partition-specs"][1]["fields"][0]["field-id"], 1000);
+  EXPECT_EQ(json["partition-specs"][1]["fields"][1]["field-id"], 1001);
+}
+
+TEST(MetadataSerdeTest, DeserializeV1LegacyPartitionSpecWithoutFieldIds) {
+  auto json = V1MetadataWithoutPartitionFieldIdsJson();
+  json.erase("partition-specs");
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata, TableMetadataFromJson(json));
+
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto expected_spec,
+      PartitionSpec::Make(
+          PartitionSpec::kInitialSpecId,
+          {PartitionField(/*source_id=*/1, /*field_id=*/1000, "x", Transform::Identity()),
+           PartitionField(/*source_id=*/2, /*field_id=*/1001, "y_bucket",
+                          Transform::Bucket(16))}));
+  AssertPartitionSpec(*metadata, *expected_spec);
+  EXPECT_EQ(metadata->last_partition_id, 1001);
+}
+
+TEST(MetadataSerdeTest, DeserializeV1RejectsPartiallyMissingPartitionFieldIds) {
+  struct TestCase {
+    size_t position;
+    int32_t field_id;
+  };
+  // Only one of the two fields has an ID. The spec is rejected even if that ID would not
+  // collide with the ID restored for the other field.
+  const std::vector<TestCase> test_cases = {
+      {.position = 1, .field_id = 1000},
+      {.position = 1, .field_id = 1001},
+      {.position = 0, .field_id = 1001},
+  };
+  constexpr std::string_view kExpectedError = "missing field IDs: 1 missing of 2 fields";
+
+  for (const auto& [position, field_id] : test_cases) {
+    SCOPED_TRACE("position=" + std::to_string(position) +
+                 ", field-id=" + std::to_string(field_id));
+    auto json = V1MetadataWithoutPartitionFieldIdsJson();
+    json["partition-specs"][1]["fields"][position]["field-id"] = field_id;
+    auto result = TableMetadataFromJson(json);
+    EXPECT_THAT(result, IsError(ErrorKind::kJsonParseError));
+    EXPECT_THAT(result, HasErrorMessage(kExpectedError));
+
+    auto legacy_json = V1MetadataWithoutPartitionFieldIdsJson();
+    legacy_json.erase("partition-specs");
+    legacy_json["partition-spec"][position]["field-id"] = field_id;
+    auto legacy_result = TableMetadataFromJson(legacy_json);
+    EXPECT_THAT(legacy_result, IsError(ErrorKind::kJsonParseError));
+    EXPECT_THAT(legacy_result, HasErrorMessage(kExpectedError));
+  }
+}
+
+TEST(MetadataSerdeTest, DeserializeV2RejectsPartitionSpecsWithoutFieldIds) {
+  auto json = V1MetadataWithoutPartitionFieldIdsJson();
+  json["format-version"] = 2;
+  json["last-sequence-number"] = 0;
+  json["schemas"] = nlohmann::json::array({json["schema"]});
+  json["current-schema-id"] = 0;
+  json["last-partition-id"] = 1001;
+  json["sort-orders"] = R"([{"order-id": 0, "fields": []}])"_json;
+  json["default-sort-order-id"] = 0;
+
+  auto& specs = json["partition-specs"];
+  // The default spec has IDs, so only the historical spec is invalid.
+  specs[1]["fields"][0]["field-id"] = 1000;
+  specs[1]["fields"][1]["field-id"] = 1001;
+  auto result = TableMetadataFromJson(json);
+  EXPECT_THAT(result, IsError(ErrorKind::kJsonParseError));
+  EXPECT_THAT(result, HasErrorMessage("Missing 'field-id'"));
+
+  specs[0]["fields"][0]["field-id"] = 1000;
+  EXPECT_THAT(TableMetadataFromJson(json), IsOk());
 }
 
 TEST(MetadataSerdeTest, DeserializeV2Valid) {
