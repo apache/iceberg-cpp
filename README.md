@@ -104,6 +104,28 @@ ctest --test-dir build --output-on-failure
 cmake --install build
 ```
 
+#### Experimental vcpkg manifest build (Linux)
+
+With [vcpkg](https://github.com/microsoft/vcpkg) bootstrapped at the
+`builtin-baseline` in `ci/vcpkg/vcpkg.json`, configure a fresh build directory:
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+  -DVCPKG_MANIFEST_DIR="$PWD/ci/vcpkg" \
+  -DVCPKG_TARGET_TRIPLET=x64-linux \
+  -DFETCHCONTENT_TRY_FIND_PACKAGE_MODE=ALWAYS
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+This optional configuration covers the default bundle, REST client and unit
+tests. Avro remains pinned through FetchContent until the vcpkg port includes
+the required C++ APIs. Optional S3, Hive, SQL and benchmark builds are outside
+the pilot. The manifest is intentionally not at the repository root so the
+existing Windows classic-mode vcpkg builds and normal FetchContent builds are
+unaffected. Dependabot can update the manifest baseline weekly.
+
 ### CMake Build Options
 
 | Option | Default | Description |

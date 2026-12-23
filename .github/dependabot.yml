@@ -33,3 +33,10 @@ updates:
       codeql-action:
         patterns:
           - "github/codeql-action*"
+
+  # Pilot manifest; the existing Windows classic-mode builds are unchanged.
+  - package-ecosystem: "vcpkg"
+    directory: "/ci/vcpkg"
+    schedule:
+      interval: "weekly"
+      day: "sunday"

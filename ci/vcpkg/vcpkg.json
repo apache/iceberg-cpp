@@ -1,0 +1,25 @@
+{
+  "name": "iceberg-cpp-ci",
+  "version-string": "0.1.0",
+  "builtin-baseline": "5e7b2816be2a4e2046bab384277689402e32f2c9",
+  "dependencies": [
+    {
+      "name": "arrow",
+      "default-features": false,
+      "features": [
+        "filesystem",
+        "json",
+        "parquet"
+      ]
+    },
+    "cpr",
+    "gtest",
+    "nanoarrow",
+    "nlohmann-json",
+    "roaring",
+    "spdlog",
+    "utf8proc",
+    "zlib",
+    "zstd"
+  ]
+}
