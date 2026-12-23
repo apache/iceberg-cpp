@@ -773,7 +773,7 @@ class TableMetadataBuilder::Impl {
 
 Status TableMetadataBuilder::Impl::AssignUUIDIfMissing() {
   if (metadata_.table_uuid.empty()) {
-    return AssignUUID(Uuid::GenerateV4().ToString());
+    return AssignUUID(Uuid::GenerateV7().ToString());
   }
   return {};
 }
