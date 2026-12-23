@@ -1355,6 +1355,45 @@ TEST(MetadataCacheTest, RepeatedRefreshPreservesCatalogOwnedTable) {
               HasValue(::testing::Eq("manifest")));
 }
 
+TEST(MetadataCacheTest, RefreshWithNewStorageKeepsCatalogCacheIndependent) {
+  CountingMockFileIO first_io;
+  CountingMockFileIO second_io;
+  const std::unordered_map<std::string, std::string> props = {
+      {ContentCacheProperties::kEnabled.key(), "true"},
+      {ContentCacheProperties::kMaxTotalBytes.key(), "8"}};
+  ICEBERG_UNWRAP_OR_FAIL(auto table, MakeCachedTable(first_io, props));
+  ICEBERG_UNWRAP_OR_FAIL(auto loaded, MakeCachedTable(second_io, props));
+  second_io.AddFile("manifest.avro", "manifest");
+  ASSERT_THAT(ReadCached(*internal::ManifestIO(*loaded), "manifest.avro"), IsOk());
+  second_io.RemoveFile("manifest.avro");
+
+  auto catalog = std::dynamic_pointer_cast<MockCatalog>(table->catalog());
+  EXPECT_CALL(*catalog, LoadTable(::testing::_)).WillOnce(::testing::Return(loaded));
+  ASSERT_THAT(table->Refresh(), IsOk());
+  EXPECT_EQ(table->io().get(), &second_io);
+  EXPECT_FALSE(ReadCached(*internal::ManifestIO(*table), "manifest.avro").has_value());
+
+  // Filling the refreshed table's budget must not evict the catalog's entry.
+  second_io.AddFile("another.avro", "another");
+  ASSERT_THAT(ReadCached(*internal::ManifestIO(*table), "another.avro"), IsOk());
+  EXPECT_THAT(ReadCached(*internal::ManifestIO(*loaded), "manifest.avro"),
+              HasValue(::testing::Eq("manifest")));
+}
+
+TEST(MetadataCacheTest, RefreshFromStaticTableKeepsOriginalCatalog) {
+  CountingMockFileIO io;
+  ICEBERG_UNWRAP_OR_FAIL(auto table, MakeCachedTable(io));
+  auto storage = std::make_shared<CountingMockFileIO>();
+  ICEBERG_UNWRAP_OR_FAIL(auto loaded, StaticTable::Make(table->name(), table->metadata(),
+                                                        "metadata-2.json", storage));
+  auto catalog = std::dynamic_pointer_cast<MockCatalog>(table->catalog());
+  EXPECT_CALL(*catalog, LoadTable(::testing::_)).WillOnce(::testing::Return(loaded));
+  ASSERT_THAT(table->Refresh(), IsOk());
+  EXPECT_EQ(table->io(), storage);
+  EXPECT_EQ(table->catalog(), catalog);
+  EXPECT_THAT(table->NewTransaction(), IsOk());
+}
+
 TEST(MetadataCacheTest, RefreshWithChangedLimitsReplacesCache) {
   CountingMockFileIO io;
   io.AddFile("manifest.avro", "manifest");

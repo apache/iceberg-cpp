@@ -204,7 +204,9 @@ LRU eviction or destruction of the cache. Active readers can finish with bytes
 they already hold.
 
 Refresh and transaction commit can reuse a table's cache when the table UUID,
-cache settings, and `FileIO` instance match. A replacement `FileIO` starts
-with a fresh cache, including when it carries rotated credentials. A cached
-`FileIO` must continue to resolve paths in the same storage namespace.
+cache settings, and `FileIO` instance match. If a catalog retains the table it
+returns from a commit, that table keeps its own cache. Refresh starts with an
+independent empty cache when the UUID, limits, or `FileIO` change, including
+when a replacement `FileIO` carries rotated credentials. A cached `FileIO` must
+continue to resolve paths in the same storage namespace.
 Data files and table metadata JSON continue to use storage I/O directly.

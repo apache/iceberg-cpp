@@ -33,7 +33,6 @@
 #include "iceberg/inspect/metadata_table.h"
 #include "iceberg/labels.h"
 #include "iceberg/location_provider.h"
-#include "iceberg/logging/log_macros.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/result.h"
 #include "iceberg/schema.h"
@@ -61,6 +60,7 @@
 #include "iceberg/update/update_snapshot_reference.h"
 #include "iceberg/update/update_sort_order.h"
 #include "iceberg/update/update_statistics.h"
+#include "iceberg/util/error_util_internal.h"
 #include "iceberg/util/macros.h"
 
 namespace iceberg {
@@ -99,27 +99,34 @@ Table::Table(TableIdentifier identifier, std::shared_ptr<TableMetadata> metadata
       metadata_(std::move(metadata)),
       metadata_location_(std::move(metadata_location)),
       io_(std::move(io)),
-      manifest_io_(io_),
       catalog_(std::move(catalog)),
       reporter_(std::move(reporter)),
       metadata_cache_(std::make_unique<TableMetadataCache>(metadata_.get())),
       labels_(labels && !labels->empty() ? std::move(labels) : nullptr) {
-  if (auto status = InitializeManifestCache(); !status.has_value()) {
-    // A catalog may already have committed the metadata before constructing its table.
-    ICEBERG_LOG_WARN("Manifest cache disabled for table {}: {}", full_name_,
-                     status.error().message);
-  }
+  ResetManifestCache();
 }
 
-Status Table::InitializeManifestCache() {
-  ICEBERG_ASSIGN_OR_RAISE(
-      content_cache_,
-      internal::ContentCache::Make(
-          io_, internal::ContentCacheProperties::FromMap(io_->properties())));
-  if (content_cache_) {
-    manifest_io_ = content_cache_->Wrap();
-  }
-  return {};
+void Table::ResetManifestCache(const Table* refreshed) {
+  // A catalog may already have published the metadata. Cache setup is optional,
+  // including when a custom FileIO throws while providing its properties.
+  manifest_io_ = io_;
+  content_cache_.reset();
+  internal::LogAndIgnoreFailure("Manifest cache initialization", [&]() -> Status {
+    std::shared_ptr<internal::ContentCache> cache;
+    if (!refreshed) {
+      ICEBERG_ASSIGN_OR_RAISE(
+          cache, internal::ContentCache::Make(
+                     io_, internal::ContentCacheProperties::FromMap(io_->properties())));
+    } else if (refreshed->content_cache_) {
+      // LoadTable may return a handle retained by the catalog or another reader.
+      cache = refreshed->content_cache_->NewEmpty();
+    }
+    if (cache) {
+      manifest_io_ = cache->Wrap();
+      content_cache_ = std::move(cache);
+    }
+    return {};
+  });
 }
 
 const std::shared_ptr<FileIO>& internal::ManifestIO(const Table& table) {
@@ -149,13 +156,13 @@ const std::string& Table::uuid() const { return metadata_->table_uuid; }
 Status Table::Refresh() {
   ICEBERG_ASSIGN_OR_RAISE(auto refreshed_table, catalog_->LoadTable(identifier_));
   if (!CanReuseManifestCache(*refreshed_table)) {
-    content_cache_ = refreshed_table->content_cache_;
-    manifest_io_ = refreshed_table->manifest_io_;
-  }
-  // A table-scoped catalog may carry new storage credentials for subsequent commits.
-  if (io_ != refreshed_table->io_) {
+    // A replacement FileIO may have a new table-scoped catalog for commits.
+    // A static table has none, so keep the catalog that loaded it.
+    if (io_ != refreshed_table->io_ && refreshed_table->catalog_) {
+      catalog_ = refreshed_table->catalog_;
+    }
     io_ = refreshed_table->io_;
-    catalog_ = refreshed_table->catalog_;
+    ResetManifestCache(refreshed_table.get());
   }
   if (metadata_location_ != refreshed_table->metadata_file_location()) {
     metadata_ = refreshed_table->metadata_;

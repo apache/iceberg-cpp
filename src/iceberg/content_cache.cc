@@ -361,6 +361,11 @@ Result<int32_t> ContentCache::SetGlobalCapacity(int32_t max_caches) {
   return Registry::Global()->SetCapacity(max_caches);
 }
 
+std::shared_ptr<ContentCache> ContentCache::NewEmpty() const {
+  return std::shared_ptr<ContentCache>(
+      new ContentCache(io_, max_total_bytes_, max_content_length_));
+}
+
 std::shared_ptr<FileIO> ContentCache::Wrap() {
   return std::make_shared<ManifestFileIO>(shared_from_this());
 }

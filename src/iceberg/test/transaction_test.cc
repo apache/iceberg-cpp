@@ -22,6 +22,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "iceberg/exception.h"
@@ -114,6 +115,71 @@ TEST_F(TransactionTest, CommitPreservesTableManifestContentCache) {
   ASSERT_THAT(file_io_->DeleteFile(manifest_path), IsOk());
   EXPECT_THAT(internal::ManifestIO(*committed)->ReadFile(manifest_path, std::nullopt),
               HasValue(::testing::Eq("manifest bytes")));
+}
+
+TEST_F(TransactionTest, CommitPreservesCatalogOwnedTableCache) {
+  auto& io = static_cast<FileIOWithProperties<arrow::ArrowFileSystemFileIO>&>(*file_io_);
+  io.config["io.manifest.cache-enabled"] = "true";
+  auto mock = std::make_shared<::testing::NiceMock<MockCatalog>>();
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto writer,
+      Table::Make(table_ident_, table_->metadata(),
+                  std::string(table_->metadata_file_location()), file_io_, mock));
+  const auto path = table_location_ + "/metadata/retained.avro";
+  ASSERT_THAT(file_io_->WriteFile(path, "manifest"), IsOk());
+  std::shared_ptr<Table> retained;
+  EXPECT_CALL(*mock, UpdateTable(::testing::_, ::testing::_, ::testing::_))
+      .WillOnce([&](const auto& id, const auto& requirements,
+                    const auto& changes) -> Result<std::shared_ptr<Table>> {
+        ICEBERG_ASSIGN_OR_RAISE(retained,
+                                catalog_->UpdateTable(id, requirements, changes));
+        ICEBERG_ASSIGN_OR_RAISE(
+            auto bytes, internal::ManifestIO(*retained)->ReadFile(path, std::nullopt));
+        EXPECT_EQ(bytes, "manifest");
+        return retained;
+      });
+
+  ICEBERG_UNWRAP_OR_FAIL(auto txn, writer->NewTransaction());
+  ICEBERG_UNWRAP_OR_FAIL(auto update, txn->NewUpdateProperties());
+  update->Set("txn.property", "txn.value");
+  ASSERT_THAT(update->Commit(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto committed, txn->Commit());
+  EXPECT_EQ(committed, retained);
+  ASSERT_THAT(file_io_->DeleteFile(path), IsOk());
+  EXPECT_THAT(internal::ManifestIO(*retained)->ReadFile(path, std::nullopt),
+              HasValue(::testing::Eq("manifest")));
+}
+
+TEST_F(TransactionTest, CacheConfigurationExceptionDoesNotFailPublishedCommit) {
+  class ThrowingFileIO : public arrow::ArrowFileSystemFileIO {
+   public:
+    using ArrowFileSystemFileIO::ArrowFileSystemFileIO;
+    const std::unordered_map<std::string, std::string>& properties() const override {
+      if (fail) {
+        throw std::runtime_error("cache configuration unavailable");
+      }
+      return ArrowFileSystemFileIO::properties();
+    }
+    bool fail = false;
+  };
+  auto io = std::make_shared<ThrowingFileIO>(
+      static_cast<arrow::ArrowFileSystemFileIO&>(*file_io_).fs());
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog,
+                         InMemoryCatalog::Make("test", io, "/warehouse/", {}));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table, catalog->RegisterTable(table_ident_,
+                                         std::string(table_->metadata_file_location())));
+  ICEBERG_UNWRAP_OR_FAIL(auto txn, table->NewTransaction());
+  ICEBERG_UNWRAP_OR_FAIL(auto update, txn->NewUpdateProperties());
+  update->Set("txn.property", "txn.value");
+  ASSERT_THAT(update->Commit(), IsOk());
+  io->fail = true;
+  auto committed = txn->Commit();
+  io->fail = false;
+  ICEBERG_UNWRAP_OR_FAIL(auto reloaded, catalog->LoadTable(table_ident_));
+  EXPECT_EQ(reloaded->properties().configs().at("txn.property"), "txn.value");
+  ASSERT_THAT(committed, IsOk());
+  EXPECT_EQ(internal::ManifestIO(**committed), io);
 }
 
 TEST_F(TransactionTest, MultipleUpdatesInTransaction) {

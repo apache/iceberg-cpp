@@ -184,6 +184,7 @@
 #include "iceberg/util/bucket_util.h"
 #include "iceberg/util/checked_cast.h"
 #include "iceberg/util/config.h"
+#include "iceberg/util/content_cache.h"
 #include "iceberg/util/content_file_util.h"
 #include "iceberg/util/conversions.h"
 #include "iceberg/util/data_file_set.h"

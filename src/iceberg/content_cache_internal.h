@@ -69,6 +69,8 @@ class ICEBERG_EXPORT ContentCache : public std::enable_shared_from_this<ContentC
     return max_total_bytes_ == other.max_total_bytes_ &&
            max_content_length_ == other.max_content_length_;
   }
+  // Keep the storage binding and validated limits, but give the caller its own LRU.
+  std::shared_ptr<ContentCache> NewEmpty() const;
   // Writes go to the bound FileIO. Cleanup must delete directly through that FileIO.
   // ReadFile with an explicit byte count also goes directly to storage.
   std::shared_ptr<FileIO> Wrap();
