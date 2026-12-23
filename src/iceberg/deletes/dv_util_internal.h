@@ -57,7 +57,8 @@ class ICEBERG_EXPORT DVUtil {
 
   static Result<puffin::BlobMetadata> WriteDVBlob(puffin::PuffinWriter& writer,
                                                   std::string_view referenced_data_file,
-                                                  PositionDeleteIndex& positions);
+                                                  std::vector<uint8_t> data,
+                                                  int64_t cardinality);
 
   static Result<std::shared_ptr<DataFile>> MakeDVDataFile(
       std::string_view path, int64_t file_size, std::string_view referenced_data_file,
