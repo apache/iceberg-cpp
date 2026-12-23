@@ -127,7 +127,8 @@ TEST(TableMetadataTest, Make) {
   ICEBERG_UNWRAP_OR_FAIL(
       auto metadata, TableMetadata::Make(*Schema, *spec, *order, "s3://bucket/test", {}));
   EXPECT_EQ(metadata->format_version, TableMetadata::kDefaultTableFormatVersion);
-  EXPECT_THAT(Uuid::FromString(metadata->table_uuid), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto uuid, Uuid::FromString(metadata->table_uuid));
+  EXPECT_EQ(uuid[6] >> 4, 7);
   // Check schema fields
   ASSERT_EQ(1, metadata->schemas.size());
   auto fields = metadata->schemas[0]->fields() | std::ranges::to<std::vector>();
@@ -555,10 +556,29 @@ TEST(TableMetadataBuilderTest, UpgradeFormatVersion) {
   builder->SetCurrentSchema(schema, schema->HighestFieldId().value());
   builder->SetDefaultSortOrder(SortOrder::Unsorted());
   builder->SetDefaultPartitionSpec(PartitionSpec::Unpartitioned());
+  ICEBERG_UNWRAP_OR_FAIL(auto original, builder->Build());
+  ASSERT_TRUE(original->table_uuid.empty());
+
+  builder = TableMetadataBuilder::BuildFrom(original.get());
   builder->UpgradeFormatVersion(2);
+
+  const auto uuid = builder->current().table_uuid;
+  ICEBERG_UNWRAP_OR_FAIL(auto parsed_uuid, Uuid::FromString(uuid));
+  EXPECT_EQ(parsed_uuid[6] >> 4, 7);
+  ASSERT_EQ(builder->changes().size(), 2);
+  EXPECT_EQ(*builder->changes()[0], table::AssignUUID(uuid));
+  EXPECT_EQ(*builder->changes()[1], table::UpgradeFormatVersion(2));
 
   ICEBERG_UNWRAP_OR_FAIL(auto metadata, builder->Build());
   EXPECT_EQ(metadata->format_version, 2);
+  EXPECT_EQ(metadata->table_uuid, uuid);
+
+  original->table_uuid = Uuid::GenerateV4().ToString();
+  builder = TableMetadataBuilder::BuildFrom(original.get());
+  builder->UpgradeFormatVersion(2);
+  EXPECT_EQ(builder->current().table_uuid, original->table_uuid);
+  ASSERT_EQ(builder->changes().size(), 1);
+  EXPECT_EQ(*builder->changes()[0], table::UpgradeFormatVersion(2));
 
   // Unsupported format version should fail
   builder = TableMetadataBuilder::BuildFromEmpty(3);

@@ -611,6 +611,7 @@ TEST(MetadataSerdeTest, ValidatesV4SnapshotCounters) {
   ICEBERG_UNWRAP_OR_FAIL(auto snapshot, SnapshotFromJson(json));
   TableMetadata metadata;
   metadata.format_version = 4;
+  metadata.table_uuid = "9c12d441-03fe-4693-9a96-a0705ddf69c1";
   metadata.location = "s3://bucket/table";
   metadata.current_snapshot_id = kInvalidSnapshotId;
   metadata.snapshots.emplace_back(std::move(snapshot));
@@ -662,6 +663,7 @@ TEST(MetadataSerdeTest, SnapshotValidationUsesTableFormatVersion) {
     "manifest-list": "s3://bucket/metadata/legacy.avro"
   })"_json));
   TableMetadata metadata{};
+  metadata.table_uuid = "9c12d441-03fe-4693-9a96-a0705ddf69c1";
   metadata.location = "s3://bucket/table";
   metadata.current_snapshot_id = kInvalidSnapshotId;
   metadata.next_row_id = 10;
