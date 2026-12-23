@@ -27,6 +27,8 @@
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/manifest/manifest_list.h"
 #include "iceberg/manifest/manifest_reader.h"
+#include "iceberg/table_metadata.h"
+#include "iceberg/util/content_file_util.h"
 #include "iceberg/util/macros.h"
 #include "iceberg/util/string_util.h"
 
@@ -165,6 +167,35 @@ Result<std::optional<int64_t>> Snapshot::FirstRowId() const { return first_row_i
 
 Result<std::optional<int64_t>> Snapshot::AddedRows() const { return added_rows; }
 
+Status Snapshot::Validate() const {
+  if (root_manifest.has_value()) {
+    ICEBERG_CHECK(manifest_list.empty(),
+                  "root-manifest cannot coexist with manifest-list");
+    ICEBERG_CHECK(!root_manifest->empty(), "Snapshot root-manifest cannot be empty");
+    ICEBERG_CHECK(root_size_in_bytes.has_value() && root_size_in_bytes.value() >= 0,
+                  "Snapshot requires a non-negative root-size-in-bytes");
+    ICEBERG_CHECK(sequence_number > 0,
+                  "Snapshot with a root manifest requires a positive sequence-number");
+    ICEBERG_CHECK(first_row_id.has_value(),
+                  "Snapshot with a root manifest requires first-row-id");
+  }
+
+  const auto operation = Operation();
+  if (root_manifest || operation) {
+    ICEBERG_CHECK(
+        operation == DataOperation::kAppend || operation == DataOperation::kReplace ||
+            operation == DataOperation::kOverwrite || operation == DataOperation::kDelete,
+        "Invalid snapshot operation in snapshot summary");
+  }
+  ICEBERG_CHECK(!first_row_id || *first_row_id >= 0,
+                "Invalid first-row-id (cannot be negative): {}", *first_row_id);
+  ICEBERG_CHECK(!added_rows || *added_rows >= 0,
+                "Invalid added-rows (cannot be negative): {}", *added_rows);
+  ICEBERG_CHECK(!first_row_id || added_rows,
+                "Invalid added-rows (required when first-row-id is set): null");
+  return {};
+}
+
 bool Snapshot::Equals(const Snapshot& other) const {
   if (this == &other) {
     return true;
@@ -173,7 +204,9 @@ bool Snapshot::Equals(const Snapshot& other) const {
          parent_snapshot_id == other.parent_snapshot_id &&
          sequence_number == other.sequence_number && timestamp_ms == other.timestamp_ms &&
          schema_id == other.schema_id && first_row_id == other.first_row_id &&
-         added_rows == other.added_rows && key_id == other.key_id;
+         added_rows == other.added_rows && key_id == other.key_id &&
+         root_manifest == other.root_manifest &&
+         root_size_in_bytes == other.root_size_in_bytes;
 }
 
 Result<std::unique_ptr<Snapshot>> Snapshot::Make(
@@ -205,6 +238,9 @@ Result<std::unique_ptr<Snapshot>> Snapshot::Make(
 
 Result<SnapshotReader::ManifestsCache> SnapshotReader::InitManifestsCache(
     const Snapshot* snapshot, std::shared_ptr<FileIO> file_io) {
+  if (snapshot->root_manifest.has_value()) {
+    return NotSupported("Reading root manifests is not supported yet");
+  }
   if (file_io == nullptr) {
     return InvalidArgument("Cannot cache manifests: FileIO is null");
   }
@@ -323,7 +359,7 @@ void SnapshotSummaryBuilder::UpdateMetrics::AddTo(
 }
 
 void SnapshotSummaryBuilder::UpdateMetrics::AddedFile(const DataFile& file) {
-  added_size_ += file.file_size_in_bytes;
+  added_size_ += ContentFileUtil::ContentSizeInBytes(file);
 
   switch (file.content) {
     case DataFile::Content::kData:
@@ -350,7 +386,7 @@ void SnapshotSummaryBuilder::UpdateMetrics::AddedFile(const DataFile& file) {
 }
 
 void SnapshotSummaryBuilder::UpdateMetrics::RemovedFile(const DataFile& file) {
-  removed_size_ += file.file_size_in_bytes;
+  removed_size_ += ContentFileUtil::ContentSizeInBytes(file);
 
   switch (file.content) {
     case DataFile::Content::kData:

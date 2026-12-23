@@ -18,14 +18,12 @@
  */
 
 #include <algorithm>
-#include <atomic>
 #include <cstring>
 #include <list>
 #include <mutex>
 #include <utility>
 
 #include "iceberg/content_cache_internal.h"
-#include "iceberg/exception.h"
 #include "iceberg/util/cache_internal.h"
 #include "iceberg/util/error_util_internal.h"
 #include "iceberg/util/macros.h"
@@ -34,23 +32,54 @@
 
 namespace iceberg::internal {
 
+// Set io.manifest.cache-enabled=true to enable caching (off by default).
+// Each table owns a Registration with its cached files. The process-wide Registry
+// tracks these registrations. Both lists below show the most recently used item first.
+//
+//   Registry
+//     |-- table A's Registration --> CachedFiles [m3: 6 MiB, m1: 4 MiB]
+//     `-- table B's Registration --> CachedFiles [m2: 2 MiB]
+//
+// A read of A/m3 uses the cached bytes. On a miss, A reads from storage. It caches
+// only whole, non-empty files that fit both limits:
+//   - io.manifest.cache.max-content-length limits one file (default 8 MiB).
+//     At the default, a 9 MiB file is read from storage and skipped by the cache.
+//   - io.manifest.cache.max-total-bytes limits all files in one table (default 100 MiB).
+//     If set to 10 MiB, adding a 3 MiB file to A evicts m1, leaving 9 MiB in A.
+//
+// SetGlobalCapacity limits the number of table caches in the process (default 8).
+// With a limit of 2, caching the first file for table C drops B's entire cache.
+// Clear() drops one table's files and advances its generation so older reads cannot
+// add those files back.
+
 using CachedFiles = LruCache<std::string, MetadataContent, StringHash, StringEqual>;
 
-// Owned by the table. The registry guards files and position under its mutex.
-// A position is valid while files is non-null.
-struct ContentCacheRegistration {
-  using Entries = std::list<std::weak_ptr<ContentCacheRegistration>>;
+// Holds one table's cached files and its place in the registry's eviction order.
+struct ContentCache::Registration {
+  using Entries = std::list<std::weak_ptr<Registration>>;
+  // Points to this table in the registry's list while files is set.
   Entries::iterator position;
+  // Owns this table's file cache while the table is active in the registry.
   std::shared_ptr<CachedFiles> files;
-  // Accessed under the per-table mutex. A miss needs no registry lock.
+  // Lets readers check for a miss using only the table mutex.
   std::weak_ptr<CachedFiles> last_files;
 };
 
-class ContentCacheRegistry {
+// A process-wide registry of table caches, which evicts the least recently used
+// table cache when the process exceeds its cache limit.
+class ContentCache::Registry {
  public:
-  explicit ContentCacheRegistry(int32_t capacity) : capacity_(capacity) {}
+  explicit Registry(int32_t capacity) : capacity_(capacity) {}
 
-  std::shared_ptr<CachedFiles> Remove(ContentCacheRegistration& entry) {
+  static std::shared_ptr<Registry> Global() {
+    // Match Iceberg Java's default for iceberg.io.manifest.cache.fileio-max.
+    constexpr int32_t kDefaultMaxTableCaches = 8;
+    // Handles keep the registry alive even when destroyed during static teardown.
+    static auto registry = std::make_shared<Registry>(kDefaultMaxTableCaches);
+    return registry;
+  }
+
+  std::shared_ptr<CachedFiles> Remove(Registration& entry) {
     std::lock_guard lock(mutex_);
     if (entry.files) {
       entries_.erase(entry.position);
@@ -58,7 +87,7 @@ class ContentCacheRegistry {
     return std::move(entry.files);
   }
 
-  bool PromoteIfActive(const ContentCacheRegistration& entry,
+  bool PromoteIfActive(const Registration& entry,
                        const std::shared_ptr<CachedFiles>& files) {
     std::lock_guard lock(mutex_);
     if (entry.files != files) {
@@ -69,7 +98,7 @@ class ContentCacheRegistry {
   }
 
   Result<std::shared_ptr<CachedFiles>> GetOrCreate(
-      const std::shared_ptr<ContentCacheRegistration>& entry, size_t max_total_bytes,
+      const std::shared_ptr<Registration>& entry, size_t max_total_bytes,
       std::shared_ptr<CachedFiles>& evicted) {
     std::lock_guard lock(mutex_);
     if (entry->files) {
@@ -109,59 +138,33 @@ class ContentCacheRegistry {
   }
 
   std::mutex mutex_;
+  // Maximum number of active table caches across the process, guarded by mutex_.
   int32_t capacity_;
-  ContentCacheRegistration::Entries entries_;
+  // Active registrations ordered from most to least recently used, guarded by mutex_.
+  Registration::Entries entries_;
 };
 
 namespace {
 
-// Match Iceberg Java's default for iceberg.io.manifest.cache.fileio-max.
-constexpr int32_t kDefaultMaxTableCaches = 8;
-
-std::shared_ptr<ContentCacheRegistry> GlobalContentCacheRegistry() {
-  // Handles keep the registry alive even when destroyed during static teardown.
-  static auto registry = std::make_shared<ContentCacheRegistry>(kDefaultMaxTableCaches);
-  return registry;
-}
-
-class SizedInputStream : public SeekableInputStream {
+class CachedInputStream final : public SeekableInputStream {
  public:
-  SizedInputStream(MetadataContent content, int64_t size)
-      : size_(std::min(size, static_cast<int64_t>(content->size()))),
-        content_(std::move(content)) {}
-  SizedInputStream(std::unique_ptr<SeekableInputStream> input, int64_t size)
-      : size_(size), input_(std::move(input)) {}
+  explicit CachedInputStream(MetadataContent content) : content_(std::move(content)) {}
 
-  Result<int64_t> Position() const override {
-    return input_ ? input_->Position() : Result<int64_t>(position_);
-  }
+  Result<int64_t> Position() const override { return position_; }
 
   Status Seek(int64_t position) override {
-    ICEBERG_PRECHECK(!closed_, "Input stream is closed");
+    ICEBERG_PRECHECK(content_ != nullptr, "Input stream is closed");
     ICEBERG_PRECHECK(position >= 0, "Position must not be negative: {}", position);
-    ICEBERG_PRECHECK(position <= size_, "Position {} exceeds file size {}", position,
-                     size_);
-    if (input_) {
-      return input_->Seek(position);
-    }
+    ICEBERG_PRECHECK(std::cmp_less_equal(position, content_->size()),
+                     "Position {} exceeds file size {}", position, content_->size());
     position_ = position;
     return {};
   }
 
   Result<int64_t> Read(std::span<std::byte> out) override {
-    ICEBERG_PRECHECK(!closed_, "Input stream is closed");
-    if (input_) {
-      ICEBERG_ASSIGN_OR_RAISE(auto current, input_->Position());
-      ICEBERG_PRECHECK(current >= 0 && current <= size_, "Invalid stream position {}",
-                       current);
-      const auto remaining = size_ - current;
-      if (std::cmp_greater(out.size(), remaining)) {
-        out = out.first(static_cast<size_t>(remaining));
-      }
-      return input_->Read(out);
-    }
+    ICEBERG_PRECHECK(content_ != nullptr, "Input stream is closed");
     auto position = static_cast<size_t>(position_);
-    auto bytes_to_read = std::min(out.size(), static_cast<size_t>(size_) - position);
+    auto bytes_to_read = std::min(out.size(), content_->size() - position);
     if (bytes_to_read > 0) {
       std::memcpy(out.data(), content_->data() + position, bytes_to_read);
       position_ += static_cast<int64_t>(bytes_to_read);
@@ -170,16 +173,13 @@ class SizedInputStream : public SeekableInputStream {
   }
 
   Status ReadFully(int64_t position, std::span<std::byte> out) override {
-    ICEBERG_PRECHECK(!closed_, "Input stream is closed");
+    ICEBERG_PRECHECK(content_ != nullptr, "Input stream is closed");
     ICEBERG_PRECHECK(position >= 0, "Position must not be negative: {}", position);
-    ICEBERG_PRECHECK(position <= size_, "Position {} exceeds file size {}", position,
-                     size_);
-    ICEBERG_PRECHECK(std::cmp_less_equal(out.size(), size_ - position),
+    ICEBERG_PRECHECK(std::cmp_less_equal(position, content_->size()),
+                     "Position {} exceeds file size {}", position, content_->size());
+    ICEBERG_PRECHECK(out.size() <= content_->size() - static_cast<size_t>(position),
                      "Read out of bounds: offset {} + length {} exceeds file size {}",
-                     position, out.size(), size_);
-    if (input_) {
-      return input_->ReadFully(position, out);
-    }
+                     position, out.size(), content_->size());
     if (!out.empty()) {
       std::memcpy(out.data(), content_->data() + position, out.size());
     }
@@ -187,48 +187,14 @@ class SizedInputStream : public SeekableInputStream {
   }
 
   Status Close() override {
-    closed_ = true;
-    return input_ ? input_->Close() : Status{};
+    // A closed stream can stay alive. Drop its reference so evicted bytes can be freed.
+    content_.reset();
+    return {};
   }
 
  private:
-  int64_t size_;
-  std::unique_ptr<SeekableInputStream> input_;
   MetadataContent content_;
   int64_t position_ = 0;
-  bool closed_ = false;
-};
-
-// Nested cache adapters for one hinted input share the same storage verification.
-class FileLengthHint {
- public:
-  FileLengthHint(std::shared_ptr<FileIO> io, std::string location)
-      : io_(std::move(io)), location_(std::move(location)) {}
-
-  void RecordMatch(bool matches) {
-    state_.store(matches ? State::kMatch : State::kMismatch);
-  }
-
-  bool Matches(int64_t size) {
-    if (auto known = state_.load(); known != State::kUnknown) {
-      return known == State::kMatch;
-    }
-    std::call_once(verify_once_, [&] {
-      auto input = io_->NewInputFile(location_);
-      const bool matches = input && (*input)->Size().value_or(-1) == size;
-      // A cache hit can establish the length while storage I/O is in flight.
-      auto unknown = State::kUnknown;
-      state_.compare_exchange_strong(unknown, matches ? State::kMatch : State::kMismatch);
-    });
-    return state_.load() == State::kMatch;
-  }
-
- private:
-  enum class State { kUnknown, kMatch, kMismatch };
-  std::shared_ptr<FileIO> io_;
-  std::string location_;
-  std::atomic<State> state_{State::kUnknown};
-  std::once_flag verify_once_;
 };
 
 }  // namespace
@@ -236,36 +202,29 @@ class FileLengthHint {
 class ContentCache::CachedInputFile : public InputFile {
  public:
   CachedInputFile(std::unique_ptr<InputFile> input, std::shared_ptr<ContentCache> cache,
-                  int64_t size, uint64_t generation,
-                  std::shared_ptr<FileLengthHint> length_hint)
+                  int64_t size, uint64_t generation)
       : input_(std::move(input)),
         cache_(std::move(cache)),
         location_(input_->location()),
         size_(size),
-        generation_(generation),
-        length_hint_(std::move(length_hint)) {}
+        generation_(generation) {}
   CachedInputFile(std::string location, MetadataContent content)
       : location_(std::move(location)),
         size_(static_cast<int64_t>(content->size())),
         content_(std::move(content)) {}
-  const std::shared_ptr<FileLengthHint>& length_hint() const { return length_hint_; }
   std::string_view location() const override { return location_; }
   Result<int64_t> Size() const override { return size_; }
   Result<std::unique_ptr<SeekableInputStream>> Open() override {
-    InputFile* storage = nullptr;
-    auto content = TryReadContent(storage);
+    auto content = TryReadContent();
     if (content && *content) {
-      return std::make_unique<SizedInputStream>(std::move(*content), size_);
+      return std::make_unique<CachedInputStream>(std::move(*content));
     }
     if (!content && content.error().kind != ErrorKind::kIOError) {
       return unexpected<Error>(std::move(content).error());
     }
 
-    auto stream = storage->Open();
-    if (stream) {
-      return std::make_unique<SizedInputStream>(std::move(*stream), size_);
-    }
-    if (!content) {
+    auto stream = input_->Open();
+    if (!stream && !content) {
       auto error = std::move(content).error();
       error.message += "; fallback open failed: " + stream.error().message;
       return unexpected<Error>(std::move(error));
@@ -274,41 +233,26 @@ class ContentCache::CachedInputFile : public InputFile {
   }
 
  private:
-  // Return complete bytes when available. On a storage read or miss, also supply
-  // the underlying input so a fallback can stream without going through the caches again.
-  Result<MetadataContent> TryReadContent(InputFile*& storage) {
-    if (content_) {
+  // A null result tells Open() to use the underlying stream.
+  Result<MetadataContent> TryReadContent() {
+    if (content_ || !cache_) {
       return content_;
     }
-    auto lookup = cache_ ? cache_->FindForLoad(location_) : Lookup{};
+    auto lookup = cache_->FindForLoad(location_);
     if (lookup.content) {
-      if (length_hint_) {
-        length_hint_->RecordMatch(std::cmp_equal(lookup.content->size(), size_));
-      }
       return std::move(lookup.content);
     }
 
-    MetadataContent content;
-    if (auto* inner = dynamic_cast<CachedInputFile*>(input_.get())) {
-      ICEBERG_ASSIGN_OR_RAISE(content, inner->TryReadContent(storage));
-    } else {
-      storage = input_.get();
+    if (lookup.generation != generation_) {
+      return nullptr;
     }
-    if (!cache_ || lookup.generation != generation_) {
-      return content;
-    }
-    if (!content) {
-      if (!cache_->CanCache(size_) || (length_hint_ && !length_hint_->Matches(size_))) {
-        return nullptr;
-      }
-      std::vector<std::byte> bytes(static_cast<size_t>(size_));
-      ICEBERG_ASSIGN_OR_RAISE(auto stream, storage->Open());
-      auto status = stream->ReadFully(/*position=*/0, bytes);
-      ICEBERG_RETURN_UNEXPECTED(
-          FinishWithCloseStatus(std::move(status), stream->Close()));
-      content = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
-    }
-    return cache_->Insert(location_, std::move(content), generation_);
+    std::vector<std::byte> bytes(static_cast<size_t>(size_));
+    ICEBERG_ASSIGN_OR_RAISE(auto stream, input_->Open());
+    auto status = stream->ReadFully(/*position=*/0, bytes);
+    ICEBERG_RETURN_UNEXPECTED(FinishWithCloseStatus(std::move(status), stream->Close()));
+    return cache_->Insert(
+        location_, std::make_shared<const std::vector<std::byte>>(std::move(bytes)),
+        generation_);
   }
 
   std::unique_ptr<InputFile> input_;
@@ -316,7 +260,6 @@ class ContentCache::CachedInputFile : public InputFile {
   std::string location_;
   int64_t size_;
   uint64_t generation_ = 0;
-  std::shared_ptr<FileLengthHint> length_hint_;
   MetadataContent content_;
 };
 
@@ -341,29 +284,8 @@ class ContentCache::ManifestFileIO final : public FileIO {
     if (cached) {
       return std::string(reinterpret_cast<const char*>(cached->data()), cached->size());
     }
-    auto input = cache_->NewInputFileOnMiss(location, std::nullopt, generation);
-    if (input) {
-      ICEBERG_ASSIGN_OR_RAISE(auto size, (*input)->Size());
-      if (!std::in_range<size_t>(size)) {
-        return Invalid("File size {} for {} does not fit in size_t", size, location);
-      }
-      std::string content(static_cast<size_t>(size), '\0');
-      ICEBERG_ASSIGN_OR_RAISE(auto stream, (*input)->Open());
-      Status read_status = {};
-      if (!content.empty()) {
-        read_status =
-            stream->ReadFully(/*position=*/0, std::as_writable_bytes(std::span(content)));
-      }
-      ICEBERG_RETURN_UNEXPECTED(
-          FinishWithCloseStatus(std::move(read_status), stream->Close()));
-      return content;
-    }
-    if (input.error().kind != ErrorKind::kNotImplemented) {
-      return unexpected<Error>(std::move(input).error());
-    }
-
-    // Some backends implement only the whole-file operations.
-    ICEBERG_ASSIGN_OR_RAISE(auto content, cache_->io_->ReadFile(location, std::nullopt));
+    ICEBERG_ASSIGN_OR_RAISE(auto content,
+                            cache_->io_->ReadFile(location, /*length=*/std::nullopt));
     if (cache_->CanCache(content.size())) {
       auto bytes = std::as_bytes(std::span(content));
       ICEBERG_RETURN_UNEXPECTED(cache_->Insert(
@@ -393,50 +315,48 @@ class ContentCache::ManifestFileIO final : public FileIO {
   std::shared_ptr<ContentCache> cache_;
 };
 
-Result<std::optional<ContentCacheOptions>> ContentCacheOptions::FromProperties(
-    const std::unordered_map<std::string, std::string>& properties) {
-  const auto& enabled = ContentCacheProperties::kEnabled;
-  if (!PropertyUtil::PropertyAsBoolean(properties, enabled.key(), enabled.value())) {
-    return std::nullopt;
+ContentCacheProperties ContentCacheProperties::FromMap(
+    std::unordered_map<std::string, std::string> properties) {
+  ContentCacheProperties result;
+  result.configs_ = std::move(properties);
+  return result;
+}
+
+Result<std::shared_ptr<ContentCache>> ContentCache::Make(
+    std::shared_ptr<FileIO> io, const ContentCacheProperties& properties) {
+  ICEBERG_PRECHECK(io != nullptr, "Content cache requires a storage FileIO");
+  if (!properties.Get(ContentCacheProperties::kEnabled)) {
+    return nullptr;
   }
   const auto read_limit = [&properties](const auto& entry) -> Result<size_t> {
-    ICEBERG_ASSIGN_OR_RAISE(auto limit, PropertyUtil::PropertyAsInt64(
-                                            properties, entry.key(), entry.value()));
+    ICEBERG_ASSIGN_OR_RAISE(
+        auto limit,
+        PropertyUtil::PropertyAsInt64(properties.configs(), entry.key(), entry.value()));
     ICEBERG_PRECHECK(limit > 0 && std::in_range<size_t>(limit),
                      "Property '{}' must be positive and fit in size_t: {}", entry.key(),
                      limit);
     return static_cast<size_t>(limit);
   };
-  ContentCacheOptions options;
-  ICEBERG_ASSIGN_OR_RAISE(options.max_total_bytes,
+  ICEBERG_ASSIGN_OR_RAISE(auto max_total_bytes,
                           read_limit(ContentCacheProperties::kMaxTotalBytes));
-  ICEBERG_ASSIGN_OR_RAISE(options.max_content_length,
+  ICEBERG_ASSIGN_OR_RAISE(auto max_content_length,
                           read_limit(ContentCacheProperties::kMaxContentLength));
-  return options;
+  return std::shared_ptr<ContentCache>(
+      new ContentCache(std::move(io), max_total_bytes, max_content_length));
 }
 
-Result<std::shared_ptr<ContentCache>> ContentCache::Make(std::shared_ptr<FileIO> io,
-                                                         ContentCacheOptions options) {
-  ICEBERG_PRECHECK(io != nullptr, "Content cache requires a storage FileIO");
-  ICEBERG_PRECHECK(
-      options.max_total_bytes > 0 && std::in_range<int64_t>(options.max_total_bytes),
-      "Content cache byte budget must be positive and fit in int64_t, got {}",
-      options.max_total_bytes);
-  ICEBERG_PRECHECK(options.max_content_length > 0,
-                   "Maximum content length must be positive");
-  return std::shared_ptr<ContentCache>(new ContentCache(std::move(io), options));
-}
-
-ContentCache::ContentCache(std::shared_ptr<FileIO> io, ContentCacheOptions options)
+ContentCache::ContentCache(std::shared_ptr<FileIO> io, size_t max_total_bytes,
+                           size_t max_content_length)
     : io_(std::move(io)),
-      options_(options),
-      registry_(GlobalContentCacheRegistry()),
-      registration_(std::make_shared<ContentCacheRegistration>()) {}
+      max_total_bytes_(max_total_bytes),
+      max_content_length_(max_content_length),
+      registry_(Registry::Global()),
+      registration_(std::make_shared<Registration>()) {}
 
 ContentCache::~ContentCache() { registry_->Remove(*registration_); }
 
 Result<int32_t> ContentCache::SetGlobalCapacity(int32_t max_caches) {
-  return GlobalContentCacheRegistry()->SetCapacity(max_caches);
+  return Registry::Global()->SetCapacity(max_caches);
 }
 
 std::shared_ptr<FileIO> ContentCache::Wrap() {
@@ -444,8 +364,7 @@ std::shared_ptr<FileIO> ContentCache::Wrap() {
 }
 
 bool ContentCache::CanCache(uint64_t size) const {
-  return size > 0 && size <= options_.max_content_length &&
-         size <= options_.max_total_bytes;
+  return size > 0 && size <= max_content_length_ && size <= max_total_bytes_;
 }
 
 MetadataContent ContentCache::Find(std::string_view location) {
@@ -482,8 +401,7 @@ Result<MetadataContent> ContentCache::Insert(std::string_view location,
     return content;
   }
   ICEBERG_ASSIGN_OR_RAISE(
-      auto files,
-      registry_->GetOrCreate(registration_, options_.max_total_bytes, evicted));
+      auto files, registry_->GetOrCreate(registration_, max_total_bytes_, evicted));
   registration_->last_files = files;
   if (const auto* winner = files->Find(location)) {
     return *winner;
@@ -513,11 +431,7 @@ Result<std::unique_ptr<InputFile>> ContentCache::NewInputFile(
   if (content) {
     return std::make_unique<CachedInputFile>(std::move(location), std::move(content));
   }
-  return NewInputFileOnMiss(std::move(location), length, generation);
-}
 
-Result<std::unique_ptr<InputFile>> ContentCache::NewInputFileOnMiss(
-    std::string location, std::optional<size_t> length, uint64_t generation) {
   std::unique_ptr<InputFile> input;
   if (length) {
     ICEBERG_ASSIGN_OR_RAISE(input, io_->NewInputFile(location, *length));
@@ -530,22 +444,17 @@ Result<std::unique_ptr<InputFile>> ContentCache::NewInputFileOnMiss(
                                                std::move(content));
     }
   }
-  ICEBERG_ASSIGN_OR_RAISE(auto size, input->Size());
-  if (size < 0) {
-    return Invalid("File size {} for {} does not fit in size_t", size, input->location());
+  auto size = length ? Result<int64_t>(static_cast<int64_t>(*length)) : input->Size();
+  if (!size) {
+    return input;
   }
-  std::shared_ptr<FileLengthHint> length_hint;
-  if (length && std::cmp_equal(size, *length)) {
-    if (const auto* inner = dynamic_cast<const CachedInputFile*>(input.get())) {
-      length_hint = inner->length_hint();
-    } else {
-      length_hint = std::make_shared<FileLengthHint>(io_, std::move(location));
-    }
+  if (*size < 0) {
+    return Invalid("File size {} for {} does not fit in size_t", *size,
+                   input->location());
   }
-  // Keep lookup available when storage may have echoed an oversized hint.
-  auto cache = (CanCache(size) || length_hint) ? shared_from_this() : nullptr;
-  return std::make_unique<CachedInputFile>(std::move(input), std::move(cache), size,
-                                           generation, std::move(length_hint));
+  auto cache = CanCache(*size) ? shared_from_this() : nullptr;
+  return std::make_unique<CachedInputFile>(std::move(input), std::move(cache), *size,
+                                           generation);
 }
 
 }  // namespace iceberg::internal

@@ -19,14 +19,30 @@
 
 # Release History
 
+<a id="downloads"></a>
+Visit [Downloads](downloads.md) for the latest source release.
+
 | Version | Date | Links |
 |---------|------|-------|
-| 0.4.0 | September 26, 2026 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.4.0) · [Source](https://dist.apache.org/repos/dist/release/iceberg/apache-iceberg-cpp-0.4.0/) · [Blog Post](https://iceberg.apache.org/blog/apache-iceberg-cpp-0.4.0-release/) |
+| 0.5.0 | December 18, 2026 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.5.0) · [Source](https://dist.apache.org/repos/dist/release/iceberg/apache-iceberg-cpp-0.5.0/) · [Blog Post](https://iceberg.apache.org/blog/apache-iceberg-cpp-0.5.0-release/) |
+| 0.4.0 | September 26, 2026 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.4.0) · [Source](https://archive.apache.org/dist/iceberg/apache-iceberg-cpp-0.4.0/) · [Blog Post](https://iceberg.apache.org/blog/apache-iceberg-cpp-0.4.0-release/) |
 | 0.3.0 | June 14, 2026 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.3.0) · [Source](https://archive.apache.org/dist/iceberg/apache-iceberg-cpp-0.3.0/) · [Blog Post](https://iceberg.apache.org/blog/apache-iceberg-cpp-0.3.0-release/) |
 | 0.2.0 | January 26, 2026 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.2.0) · [Source](https://archive.apache.org/dist/iceberg/apache-iceberg-cpp-0.2.0/) · [Blog Post](https://iceberg.apache.org/blog/apache-iceberg-cpp-0.2.0-release/) |
 | 0.1.0 | September 10, 2025 | [Release Notes](https://github.com/apache/iceberg-cpp/releases/tag/v0.1.0) · [Source](https://archive.apache.org/dist/iceberg/apache-iceberg-cpp-0.1.0/) |
 
 For the full changelog of each release, see the [GitHub Releases page](https://github.com/apache/iceberg-cpp/releases).
+
+## 0.5.0
+
+- Split and parallel Parquet scans with a bounded Arrow reader
+- Parquet row-group pruning using statistics, dictionaries, and Bloom filters
+- Manifest rewriting and snapshot cherry-picking APIs
+- New `manifests` and `refs` metadata tables and column selection for metadata table scans
+- REST catalog storage credential refresh with per-prefix credential handling in FileIO
+- Byte-budgeted caching for immutable file content
+- Iceberg v3 column write defaults applied by the data writer when input omits columns
+- C++20 compatibility mode for public headers, with C++23 still required to build the library
+- Upgrades to Arrow 26.0.1 and zstd 1.6.0, with separate Arrow S3 linkage for S3-enabled builds
 
 ## 0.4.0
 

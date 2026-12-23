@@ -19,6 +19,7 @@
 
 #include "iceberg/update/update_schema.h"
 
+#include <array>
 #include <format>
 #include <limits>
 #include <memory>
@@ -31,16 +32,19 @@
 #include <gtest/gtest.h>
 
 #include "iceberg/catalog/memory/in_memory_catalog.h"
+#include "iceberg/constants.h"
 #include "iceberg/expression/literal.h"
 #include "iceberg/schema.h"
 #include "iceberg/schema_field.h"
 #include "iceberg/table.h"
 #include "iceberg/table_identifier.h"
 #include "iceberg/table_metadata.h"
+#include "iceberg/table_properties.h"
 #include "iceberg/test/matchers.h"
 #include "iceberg/test/mock_io.h"
 #include "iceberg/test/test_resource.h"
 #include "iceberg/type.h"
+#include "iceberg/update/update_properties.h"
 #include "iceberg/util/checked_cast.h"
 #include "iceberg/util/uuid.h"
 
@@ -159,7 +163,7 @@ class UpdateSchemaDefaultValueTest : public UpdateSchemaTest {
 
     ICEBERG_UNWRAP_OR_FAIL(auto metadata,
                            ReadTableMetadataFromResource("TableMetadataV2Valid.json"));
-    metadata->format_version = TableMetadata::kSupportedTableFormatVersion;
+    metadata->format_version = kMinFormatVersionDefaultValues;
     metadata->next_row_id = TableMetadata::kInitialRowId;
     RegisterTable(std::move(metadata));
   }
@@ -1030,6 +1034,82 @@ TEST_F(UpdateSchemaTest, DeleteColumnWithAdditionsFails) {
   EXPECT_THAT(result, HasErrorMessage("Cannot delete a column that has additions"));
 }
 
+class UpdateSchemaNestedAddDeleteTest : public UpdateSchemaTest {
+ protected:
+  void SetUp() override {
+    ASSERT_NO_FATAL_FAILURE(UpdateSchemaTest::SetUp());
+    auto point = struct_({SchemaField::MakeOptional(10, "x", int32())});
+    auto middle = struct_({SchemaField::MakeOptional(11, "inner", point)});
+    ICEBERG_UNWRAP_OR_FAIL(auto setup, table_->NewUpdateSchema());
+    setup->AddColumn("points", list(SchemaField::MakeOptional(12, "element", point)))
+        .AddColumn("locations", map(SchemaField::MakeRequired(13, "key", string()),
+                                    SchemaField::MakeOptional(14, "value", point)))
+        .AddColumn("outer", struct_({SchemaField::MakeOptional(15, "middle", middle)}));
+    ASSERT_THAT(setup->Commit(), IsOk());
+    ICEBERG_UNWRAP_OR_FAIL(table_, catalog_->LoadTable(table_ident_));
+  }
+};
+
+TEST_F(UpdateSchemaNestedAddDeleteTest, RejectsConflictingChangesInEitherOrder) {
+  struct Paths {
+    std::string_view deleted;
+    std::string_view parent;
+  };
+  constexpr auto paths = std::to_array<Paths>({
+      {.deleted = "points", .parent = "points"},
+      {.deleted = "points", .parent = "points.element"},
+      {.deleted = "locations", .parent = "locations"},
+      {.deleted = "locations", .parent = "locations.value"},
+      {.deleted = "outer", .parent = "outer.middle.inner"},
+  });
+  for (const auto& [deleted, parent] : paths) {
+    SCOPED_TRACE(parent);
+    ICEBERG_UNWRAP_OR_FAIL(auto delete_first, table_->NewUpdateSchema());
+    delete_first->DeleteColumn(deleted).AddColumn(parent, "extra", int32());
+    EXPECT_THAT(
+        delete_first->Apply(),
+        ::testing::AllOf(IsError(ErrorKind::kValidationFailed),
+                         HasErrorMessage("Cannot add to a column that will be deleted")));
+
+    ICEBERG_UNWRAP_OR_FAIL(auto add_first, table_->NewUpdateSchema());
+    add_first->AddColumn(parent, "extra", int32()).DeleteColumn(deleted);
+    EXPECT_THAT(
+        add_first->Apply(),
+        ::testing::AllOf(IsError(ErrorKind::kValidationFailed),
+                         HasErrorMessage("Cannot delete a column that has additions")));
+  }
+}
+
+TEST_F(UpdateSchemaNestedAddDeleteTest, AllowsChangesInDisjointFields) {
+  ICEBERG_UNWRAP_OR_FAIL(auto update, table_->NewUpdateSchema());
+  update->AddColumn("points.element", "z", int32())
+      .DeleteColumn("outer")
+      .AddColumn("locations.value", "altitude", int32());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto result, update->Apply());
+  ICEBERG_UNWRAP_OR_FAIL(auto outer, result.schema->FindFieldByName("outer"));
+  ICEBERG_UNWRAP_OR_FAIL(auto z, result.schema->FindFieldByName("points.z"));
+  ICEBERG_UNWRAP_OR_FAIL(auto altitude,
+                         result.schema->FindFieldByName("locations.altitude"));
+  EXPECT_FALSE(outer.has_value());
+  EXPECT_TRUE(z.has_value());
+  EXPECT_TRUE(altitude.has_value());
+}
+
+TEST_F(UpdateSchemaNestedAddDeleteTest, FailedCommitPreservesSchema) {
+  ICEBERG_UNWRAP_OR_FAIL(auto original_schema, table_->schema());
+  const auto last_id = table_->metadata()->last_column_id;
+  ICEBERG_UNWRAP_OR_FAIL(auto update, table_->NewUpdateSchema());
+  update->AddColumn("points", "z", int32()).DeleteColumn("points");
+  EXPECT_THAT(update->Commit(), IsError(ErrorKind::kValidationFailed));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto reloaded, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto schema, reloaded->schema());
+  EXPECT_EQ(schema->schema_id(), original_schema->schema_id());
+  EXPECT_EQ(reloaded->metadata()->last_column_id, last_id);
+  EXPECT_TRUE(schema->SameSchema(*original_schema));
+}
+
 TEST_F(UpdateSchemaTest, DeleteMapKeyFails) {
   auto map_type = std::make_shared<MapType>(SchemaField(10, "key", string(), false),
                                             SchemaField(11, "value", int32(), true));
@@ -1127,6 +1207,76 @@ TEST_F(UpdateSchemaTest, RenameColumnWithDotsInName) {
                          result.schema->FindFieldByName("name.with.dots"));
   ASSERT_TRUE(new_field_opt.has_value());
   EXPECT_EQ(*new_field_opt->get().type(), *string());
+}
+
+TEST_F(UpdateSchemaTest, RenameColumnUpdatesColumnProperties) {
+  const auto old_key = std::string(TableProperties::kMetricModeColumnConfPrefix) + "y";
+  const auto new_key = std::string(TableProperties::kMetricModeColumnConfPrefix) + "y2";
+
+  ICEBERG_UNWRAP_OR_FAIL(auto set_mode, table_->NewUpdateProperties());
+  set_mode->Set(old_key, "full");
+  ASSERT_THAT(set_mode->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto with_mode, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto rename, with_mode->NewUpdateSchema());
+  rename->RenameColumn("y", "y2");
+  ASSERT_THAT(rename->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto renamed, catalog_->LoadTable(table_ident_));
+  const auto& properties = renamed->metadata()->properties.configs();
+  EXPECT_FALSE(properties.contains(old_key));
+  EXPECT_THAT(properties, ::testing::Contains(::testing::Pair(new_key, "full")));
+}
+
+TEST_F(UpdateSchemaTest, RenameParentUpdatesNestedColumnProperties) {
+  const std::string prefix(TableProperties::kMetricModeColumnConfPrefix);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto add, table_->NewUpdateSchema());
+  add->AddColumn("point", std::make_shared<StructType>(std::vector<SchemaField>{
+                              SchemaField::MakeOptional(100, "lat", float64())}));
+  ASSERT_THAT(add->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto with_struct, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto set_mode, with_struct->NewUpdateProperties());
+  set_mode->Set(prefix + "point.lat", "full");
+  ASSERT_THAT(set_mode->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto with_mode, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto rename, with_mode->NewUpdateSchema());
+  rename->RenameColumn("point", "location");
+  ASSERT_THAT(rename->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto renamed, catalog_->LoadTable(table_ident_));
+  EXPECT_THAT(
+      renamed->metadata()->properties.configs(),
+      ::testing::UnorderedElementsAre(::testing::Pair(prefix + "location.lat", "full")));
+}
+
+TEST_F(UpdateSchemaTest, ChainedRenameAndDeleteUpdateColumnProperties) {
+  const std::string prefix(TableProperties::kMetricModeColumnConfPrefix);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto add, table_->NewUpdateSchema());
+  add->AddColumn("extra", string());
+  ASSERT_THAT(add->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto with_extra, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto set_mode, with_extra->NewUpdateProperties());
+  set_mode->Set(prefix + "x", "full")
+      .Set(prefix + "y", "counts")
+      .Set(prefix + "extra", "none")
+      .Set("unrelated", "value");
+  ASSERT_THAT(set_mode->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto with_mode, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto update, with_mode->NewUpdateSchema());
+  update->RenameColumn("x", "y").RenameColumn("y", "y2").DeleteColumn("extra");
+  ASSERT_THAT(update->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto updated, catalog_->LoadTable(table_ident_));
+  EXPECT_THAT(updated->metadata()->properties.configs(),
+              ::testing::UnorderedElementsAre(::testing::Pair(prefix + "y", "full"),
+                                              ::testing::Pair(prefix + "y2", "counts"),
+                                              ::testing::Pair("unrelated", "value")));
 }
 
 TEST_F(UpdateSchemaTest, RenameMissingColumnFails) {

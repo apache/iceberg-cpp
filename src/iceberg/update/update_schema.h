@@ -362,6 +362,7 @@ class ICEBERG_EXPORT UpdateSchema : public PendingUpdate {
     std::shared_ptr<Schema> schema;
     int32_t new_last_column_id;
     std::unordered_map<std::string, std::string> updated_props;
+    std::unordered_set<std::string> removed_props;
   };
 
   /// \brief Apply the pending changes to the original schema and return the result.
@@ -373,6 +374,12 @@ class ICEBERG_EXPORT UpdateSchema : public PendingUpdate {
 
  private:
   explicit UpdateSchema(std::shared_ptr<TransactionContext> ctx);
+
+  /// \brief Whether this update deletes the field or any of its ancestors.
+  bool IsDeleted(int32_t field_id) const;
+
+  /// \brief Whether field_id is ancestor_id or is nested inside it.
+  bool IsSelfOrNestedIn(int32_t field_id, int32_t ancestor_id) const;
 
   /// \brief Internal implementation for adding a column with full control.
   ///

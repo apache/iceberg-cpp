@@ -41,8 +41,8 @@ on:
 
 concurrency:
   group: >-
-    ${{ github.event_name == 'issue_comment'
-        && format('module-ci-aws-{0}', github.event.issue.number)
+    ${{ (github.event_name == 'issue_comment' || (inputs.pr_head_sha && github.event.pull_request.number))
+        && format('module-ci-aws-{0}', github.event.pull_request.number || github.event.issue.number)
         || format('{0}-{1}-{2}', github.repository, github.head_ref || github.sha, github.workflow) }}
   cancel-in-progress: true
 
@@ -54,7 +54,7 @@ env:
 
 jobs:
   aws:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    if: ${{ inputs.pr_head_sha || github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     name: AWS (${{ matrix.title }})
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 45

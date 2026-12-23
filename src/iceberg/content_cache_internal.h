@@ -34,32 +34,22 @@
 
 namespace iceberg::internal {
 
-class ContentCacheProperties : public ConfigBase<ContentCacheProperties> {
+class ICEBERG_EXPORT ContentCacheProperties : public ConfigBase<ContentCacheProperties> {
  public:
-  inline static const Entry<bool> kEnabled{"io.manifest.cache-enabled", false};
-  inline static const Entry<int64_t> kMaxTotalBytes{"io.manifest.cache.max-total-bytes",
-                                                    100 * 1024 * 1024};
-  inline static const Entry<int64_t> kMaxContentLength{
-      "io.manifest.cache.max-content-length", 8 * 1024 * 1024};
-};
+  template <typename T>
+  using Entry = const ConfigBase<ContentCacheProperties>::Entry<T>;
 
-// Retain only validated cache settings, independent of the storage credentials.
-struct ICEBERG_EXPORT ContentCacheOptions {
-  size_t max_total_bytes =
-      static_cast<size_t>(ContentCacheProperties::kMaxTotalBytes.value());
-  size_t max_content_length =
-      static_cast<size_t>(ContentCacheProperties::kMaxContentLength.value());
-  friend bool operator==(const ContentCacheOptions&,
-                         const ContentCacheOptions&) = default;
-  // Returns std::nullopt when manifest caching is disabled.
-  static Result<std::optional<ContentCacheOptions>> FromProperties(
-      const std::unordered_map<std::string, std::string>& properties);
+  inline static Entry<bool> kEnabled{"io.manifest.cache-enabled", false};
+  inline static Entry<int64_t> kMaxTotalBytes{"io.manifest.cache.max-total-bytes",
+                                              100 * 1024 * 1024};
+  inline static Entry<int64_t> kMaxContentLength{"io.manifest.cache.max-content-length",
+                                                 8 * 1024 * 1024};
+
+  static ContentCacheProperties FromMap(
+      std::unordered_map<std::string, std::string> properties);
 };
 
 using MetadataContent = std::shared_ptr<const std::vector<std::byte>>;
-
-struct ContentCacheRegistration;
-class ContentCacheRegistry;
 
 // The per-table handle owns its cached files. The process-wide registry tracks
 // active caches through weak references and can evict their contents at capacity.
@@ -69,14 +59,21 @@ class ICEBERG_EXPORT ContentCache : public std::enable_shared_from_this<ContentC
   // Read manifests only after publication. Each path is written once and never
   // reused, even after deletion. Cached bytes remain readable until eviction or
   // an explicit clear. Bind a fresh cache when the FileIO or its namespace changes.
-  static Result<std::shared_ptr<ContentCache>> Make(std::shared_ptr<FileIO> io,
-                                                    ContentCacheOptions options);
+  // Returns nullptr when manifest caching is disabled.
+  static Result<std::shared_ptr<ContentCache>> Make(
+      std::shared_ptr<FileIO> io, const ContentCacheProperties& properties);
   ~ContentCache();
   // Return the previous process-wide capacity. The new capacity must be positive.
   static Result<int32_t> SetGlobalCapacity(int32_t max_caches);
-  const ContentCacheOptions& options() const { return options_; }
+  bool HasSameLimits(const ContentCache& other) const {
+    return max_total_bytes_ == other.max_total_bytes_ &&
+           max_content_length_ == other.max_content_length_;
+  }
   // Writes go to the bound FileIO. Cleanup must delete directly through that FileIO.
+  // ReadFile with an explicit byte count also goes directly to storage.
   std::shared_ptr<FileIO> Wrap();
+  // If supplied, length must be the full manifest file length in bytes. The cache
+  // trusts this value. Cache behavior is undefined if the length is incorrect.
   Result<std::unique_ptr<InputFile>> NewInputFile(
       std::string location, std::optional<size_t> length = std::nullopt);
   MetadataContent Find(std::string_view location);
@@ -84,10 +81,13 @@ class ICEBERG_EXPORT ContentCache : public std::enable_shared_from_this<ContentC
   void Clear();
 
  private:
+  struct Registration;
+  class Registry;
   class ManifestFileIO;
   class CachedInputFile;
   friend struct ContentCacheTestAccess;
-  ContentCache(std::shared_ptr<FileIO> io, ContentCacheOptions options);
+  ContentCache(std::shared_ptr<FileIO> io, size_t max_total_bytes,
+               size_t max_content_length);
 
   struct Lookup {
     MetadataContent content;
@@ -99,14 +99,12 @@ class ICEBERG_EXPORT ContentCache : public std::enable_shared_from_this<ContentC
   Result<MetadataContent> Insert(std::string_view location, MetadataContent content,
                                  uint64_t generation);
   bool CanCache(uint64_t size) const;
-  Result<std::unique_ptr<InputFile>> NewInputFileOnMiss(std::string location,
-                                                        std::optional<size_t> length,
-                                                        uint64_t generation);
   MetadataContent FindLocked(std::string_view location);
   const std::shared_ptr<FileIO> io_;
-  const ContentCacheOptions options_;
-  const std::shared_ptr<ContentCacheRegistry> registry_;
-  const std::shared_ptr<ContentCacheRegistration> registration_;
+  const size_t max_total_bytes_;
+  const size_t max_content_length_;
+  const std::shared_ptr<Registry> registry_;
+  const std::shared_ptr<Registration> registration_;
   uint64_t generation_ = 0;
   std::mutex mutex_;
 };

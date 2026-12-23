@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -31,6 +32,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -64,6 +66,44 @@ namespace {
 const TimePointMs kInvalidLastUpdatedMs = TimePointMs::min();
 constexpr int32_t kLastAdded = -1;
 constexpr std::string_view kMetadataFolderName = "metadata";
+
+Status ValidateTableLocation(std::string_view location, int8_t format_version) {
+  if (format_version >= kMinFormatVersionOptionalLocation) {
+    if (location.empty()) {
+      return NotSupported("V{} tables without a location are not supported yet",
+                          format_version);
+    }
+    ICEBERG_PRECHECK(LocationUtil::HasScheme(location),
+                     "V{} table location must be absolute: {}", format_version, location);
+  }
+  return {};
+}
+
+Status ValidateIdentifierFields(const std::vector<std::shared_ptr<Schema>>& schemas,
+                                int8_t format_version) {
+  if (format_version >= kMinFormatVersionConstraints) {
+    // The spec migrates the current schema's identifier fields to a primary-key
+    // constraint on upgrade. Reject retained identifiers until migration is supported.
+    // https://iceberg.apache.org/spec/#constraints
+    for (const auto& schema : schemas) {
+      ICEBERG_CHECK(schema != nullptr, "Cannot validate a null schema");
+      if (!schema->IdentifierFieldIds().empty()) {
+        return NotSupported(
+            "Cannot write identifier-field-ids in format version {}: "
+            "primary-key constraint migration is not supported yet",
+            format_version);
+      }
+    }
+  }
+  return {};
+}
+
+Status ValidateSnapshot(const Snapshot& snapshot, int8_t format_version) {
+  ICEBERG_CHECK(
+      !snapshot.root_manifest || format_version >= kMinFormatVersionRootManifest,
+      "root-manifest requires format version {}", kMinFormatVersionRootManifest);
+  return snapshot.Validate();
+}
 
 // TableMetadata private static methods
 Result<std::unique_ptr<PartitionSpec>> FreshPartitionSpec(int32_t spec_id,
@@ -326,13 +366,50 @@ Status TableMetadata::Validate() const {
                 "table-uuid is required in format version {}", format_version);
   ICEBERG_CHECK(format_version > 1 || last_sequence_number == kInitialSequenceNumber,
                 "last-sequence-number must be 0 in v1: {}", last_sequence_number);
+  ICEBERG_RETURN_UNEXPECTED(ValidateTableLocation(location, format_version));
+  ICEBERG_RETURN_UNEXPECTED(ValidateIdentifierFields(schemas, format_version));
+  bool has_current_snapshot = false;
   for (const auto& snapshot : snapshots) {
     ICEBERG_CHECK(snapshot != nullptr, "Cannot validate a null snapshot");
+    ICEBERG_RETURN_UNEXPECTED(ValidateSnapshot(*snapshot, format_version));
     ICEBERG_CHECK(
         snapshot->sequence_number <= last_sequence_number,
         "last-sequence-number {} is below retained snapshot {} sequence-number {}",
         last_sequence_number, snapshot->snapshot_id, snapshot->sequence_number);
+    if (snapshot->root_manifest.has_value()) {
+      const auto first_row_id = snapshot->first_row_id.value();
+      // added-rows is an upper bound, so it cannot establish the end of the assigned IDs.
+      ICEBERG_CHECK(first_row_id <= next_row_id,
+                    "next-row-id {} is below retained snapshot {} first-row-id {}",
+                    next_row_id, snapshot->snapshot_id, first_row_id);
+    }
+    if (snapshot->snapshot_id == current_snapshot_id) {
+      has_current_snapshot = true;
+    }
   }
+
+  const auto main_iter = refs.find(std::string(SnapshotRef::kMainBranch));
+  if (main_iter != refs.end()) {
+    ICEBERG_CHECK(main_iter->second != nullptr,
+                  "Cannot validate a null {} branch reference", SnapshotRef::kMainBranch);
+    ICEBERG_CHECK(main_iter->second->type() == SnapshotRefType::kBranch,
+                  "Reference '{}' must be a branch", SnapshotRef::kMainBranch);
+  }
+
+  if (current_snapshot_id == kInvalidSnapshotId) {
+    ICEBERG_CHECK(main_iter == refs.end(),
+                  "Current snapshot is not set, but {} branch exists with snapshot ID {}",
+                  SnapshotRef::kMainBranch, main_iter->second->snapshot_id);
+  } else {
+    ICEBERG_CHECK(has_current_snapshot,
+                  "Current snapshot ID {} does not exist in snapshots",
+                  current_snapshot_id);
+    ICEBERG_CHECK(
+        main_iter == refs.end() || main_iter->second->snapshot_id == current_snapshot_id,
+        "Current snapshot ID {} does not match {} branch snapshot ID {}",
+        current_snapshot_id, SnapshotRef::kMainBranch, main_iter->second->snapshot_id);
+  }
+
   return {};
 }
 
@@ -1144,20 +1221,44 @@ Status TableMetadataBuilder::Impl::AddSnapshot(std::shared_ptr<Snapshot> snapsho
                 "Attempting to add a snapshot before a sort order is added");
   ICEBERG_CHECK(!snapshots_by_id_.contains(snapshot->snapshot_id),
                 "Snapshot already exists for id: {}", snapshot->snapshot_id);
+  if (metadata_.format_version >= kMinFormatVersionRootManifest) {
+    ICEBERG_CHECK(snapshot->root_manifest.has_value(),
+                  "New v{} snapshots require root-manifest instead of manifest-list",
+                  metadata_.format_version);
+  }
+  ICEBERG_RETURN_UNEXPECTED(ValidateSnapshot(*snapshot, metadata_.format_version));
   if (metadata_.format_version != 1 &&
       snapshot->sequence_number <= metadata_.last_sequence_number &&
-      snapshot->parent_snapshot_id.has_value()) {
+      (snapshot->parent_snapshot_id.has_value() || snapshot->root_manifest.has_value())) {
     return RetryableValidationFailed(
         "Cannot add snapshot with sequence number {} older than last sequence number {}",
         snapshot->sequence_number, metadata_.last_sequence_number);
   }
-
+  if (metadata_.format_version >= kMinFormatVersionMonotonicTimestamps &&
+      snapshot->parent_snapshot_id.has_value()) {
+    auto parent = snapshots_by_id_.find(snapshot->parent_snapshot_id.value());
+    if (parent != snapshots_by_id_.end()) {
+      ICEBERG_CHECK(snapshot->timestamp_ms > parent->second->timestamp_ms,
+                    "V{} snapshot timestamp must be greater than its parent timestamp",
+                    metadata_.format_version);
+    }
+  }
+  if (snapshot->root_manifest.has_value()) {
+    if (snapshot->first_row_id.value() != metadata_.next_row_id) {
+      return RetryableValidationFailed(
+          "Cannot add snapshot, first-row-id must match table next-row-id: {} != {}",
+          snapshot->first_row_id.value(), metadata_.next_row_id);
+    }
+    ICEBERG_CHECK(snapshot->added_rows.value() <=
+                      std::numeric_limits<int64_t>::max() - metadata_.next_row_id,
+                  "Cannot add snapshot: row ID range overflows int64");
+  }
   metadata_.last_sequence_number = snapshot->sequence_number;
   metadata_.snapshots.push_back(snapshot);
   snapshots_by_id_.emplace(snapshot->snapshot_id, snapshot);
   changes_.push_back(std::make_unique<table::AddSnapshot>(snapshot));
 
-  if (metadata_.format_version >= TableMetadata::kMinFormatVersionRowLineage) {
+  if (metadata_.format_version >= kMinFormatVersionRowLineage) {
     ICEBERG_ASSIGN_OR_RAISE(auto first_row_id, snapshot->FirstRowId());
     ICEBERG_CHECK(first_row_id.has_value(),
                   "Cannot add a snapshot: first-row-id is null");

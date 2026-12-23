@@ -17,7 +17,7 @@
  * under the License.
  */
 
-// Microbenchmarks for the Mumbling bitmap reader.
+// Microbenchmarks for the Mumbling bitmap reader and writer.
 //
 // Build with -DICEBERG_BUILD_BENCHMARKS=ON and run, for example:
 //   ./build/src/iceberg/benchmark/mumbling_bitmap_benchmark --benchmark_filter=Pfor
@@ -125,6 +125,25 @@ BENCHMARK_CAPTURE(BM_PforDecode, exceptions_1pct, PforData::kExceptions1Pct)
 BENCHMARK_CAPTURE(BM_PforDecode, exceptions_10pct, PforData::kExceptions10Pct)
     ->Apply(PforArgs);
 BENCHMARK_CAPTURE(BM_PforDecode, uniform, PforData::kUniform)->Apply(PforArgs);
+
+// Arg: number of values. Encodes the same values BM_PforDecode decodes.
+void BM_PforEncode(benchmark::State& state, PforData data) {
+  const std::vector<uint8_t> values =
+      MakePforValues(data, static_cast<size_t>(state.range(0)));
+  while (state.KeepRunning()) {
+    auto encoded = EncodePforBytes(values);
+    benchmark::DoNotOptimize(encoded);
+  }
+  state.SetItemsProcessed(state.iterations() * static_cast<int64_t>(values.size()));
+}
+
+BENCHMARK_CAPTURE(BM_PforEncode, constant, PforData::kConstant)->Apply(PforArgs);
+BENCHMARK_CAPTURE(BM_PforEncode, small, PforData::kSmall)->Apply(PforArgs);
+BENCHMARK_CAPTURE(BM_PforEncode, exceptions_1pct, PforData::kExceptions1Pct)
+    ->Apply(PforArgs);
+BENCHMARK_CAPTURE(BM_PforEncode, exceptions_10pct, PforData::kExceptions10Pct)
+    ->Apply(PforArgs);
+BENCHMARK_CAPTURE(BM_PforEncode, uniform, PforData::kUniform)->Apply(PforArgs);
 
 // ---------------------------------------------------------------------------
 // Bitmaps
@@ -240,6 +259,44 @@ void BM_Contains(benchmark::State& state, Layout layout) {
 }
 
 MUMBLING_BITMAP_BENCHMARK(BM_Contains);
+
+// Arg: cardinality. Builds a mutable bitmap by setting every position in
+// ascending order.
+void BM_Set(benchmark::State& state, Layout layout) {
+  const std::vector<int64_t> positions = MakePositions(layout, state.range(0));
+  while (state.KeepRunning()) {
+    MutableMumblingBitmap bitmap;
+    for (int64_t pos : positions) {
+      auto added = bitmap.Set(pos);
+      benchmark::DoNotOptimize(added);
+    }
+    benchmark::DoNotOptimize(bitmap);
+  }
+  state.SetItemsProcessed(state.iterations() * static_cast<int64_t>(positions.size()));
+}
+
+MUMBLING_BITMAP_BENCHMARK(BM_Set);
+
+// Arg: cardinality. Serializes a mutable bitmap.
+void BM_Serialize(benchmark::State& state, Layout layout) {
+  MutableMumblingBitmap bitmap;
+  for (int64_t pos : MakePositions(layout, state.range(0))) {
+    if (auto added = bitmap.Set(pos); !added.has_value()) {
+      state.SkipWithError(added.error().message);
+      return;
+    }
+  }
+  size_t size = 0;
+  while (state.KeepRunning()) {
+    auto bytes = bitmap.Serialize();
+    size = bytes.size();
+    benchmark::DoNotOptimize(bytes);
+  }
+  state.SetBytesProcessed(state.iterations() * static_cast<int64_t>(size));
+  state.counters["serialized_bytes"] = static_cast<double>(size);
+}
+
+MUMBLING_BITMAP_BENCHMARK(BM_Serialize);
 
 }  // namespace
 }  // namespace iceberg

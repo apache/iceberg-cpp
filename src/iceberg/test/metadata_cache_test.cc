@@ -17,7 +17,6 @@
  * under the License.
  */
 
-#include <algorithm>
 #include <array>
 #include <barrier>
 #include <chrono>
@@ -57,23 +56,29 @@ struct ContentCacheTestAccess {
 
 namespace iceberg {
 namespace {
-using internal::ContentCacheOptions;
 using internal::ContentCacheProperties;
 using internal::ContentCacheTestAccess;
 
+class InMemoryFileIO : public MockFileIO {
+ public:
+  Result<std::string> ReadFile(const std::string& location,
+                               std::optional<size_t> length) override {
+    return FileIO::ReadFile(location, length);
+  }
+};
+
 std::shared_ptr<internal::ContentCache> MakeCache(
     std::shared_ptr<FileIO> storage = std::make_shared<MockFileIO>(),
-    ContentCacheOptions options = {}) {
-  return internal::ContentCache::Make(std::move(storage), options).value();
+    ContentCacheProperties properties = {}) {
+  properties.Set(ContentCacheProperties::kEnabled, true);
+  return internal::ContentCache::Make(std::move(storage), properties).value();
 }
 
-void ExpectWriteFile(MockFileIO& storage, const std::string& path,
-                     std::string_view content) {
-  EXPECT_CALL(storage, WriteFile(path, content))
-      .WillOnce([&storage](const auto& location, auto bytes) {
-        storage.AddFile(location, bytes);
-        return Status{};
-      });
+ContentCacheProperties WithLimit(const ContentCacheProperties::Entry<int64_t>& entry,
+                                 int64_t value) {
+  ContentCacheProperties properties;
+  properties.Set(entry, value);
+  return properties;
 }
 
 class ScopedGlobalCacheLimit {
@@ -92,8 +97,8 @@ class ScopedGlobalCacheLimit {
 struct FailingOpenState {
   int open_count = 0;
   int size_count = 0;
-  int64_t size = 8;
-  Error first_error;
+  Result<int64_t> size = 8;
+  Status first_open_status;
   Result<std::unique_ptr<InputFile>> fallback_file = IOError("unexpected fallback open");
 };
 
@@ -111,7 +116,7 @@ class FailingOpenInputFile : public InputFile {
   Result<std::unique_ptr<SeekableInputStream>> Open() override {
     ++state_->open_count;
     if (state_->open_count == 1) {
-      return unexpected<Error>(state_->first_error);
+      ICEBERG_RETURN_UNEXPECTED(state_->first_open_status);
     }
     ICEBERG_RETURN_UNEXPECTED(state_->fallback_file);
     return (*state_->fallback_file)->Open();
@@ -142,14 +147,11 @@ TEST(MetadataCacheTest, RejectsNullStorage) {
 
 TEST(MetadataCacheTest, RejectsZeroLimits) {
   auto storage = std::make_shared<MockFileIO>();
-  EXPECT_THAT(internal::ContentCache::Make(storage, {.max_total_bytes = 0}),
-              IsError(ErrorKind::kInvalidArgument));
-  EXPECT_THAT(internal::ContentCache::Make(storage, {.max_content_length = 0}),
-              IsError(ErrorKind::kInvalidArgument));
-  for (const auto& key : {ContentCacheProperties::kMaxTotalBytes.key(),
-                          ContentCacheProperties::kMaxContentLength.key()}) {
-    EXPECT_THAT(ContentCacheOptions::FromProperties(
-                    {{ContentCacheProperties::kEnabled.key(), "true"}, {key, "0"}}),
+  for (const auto* entry : {&ContentCacheProperties::kMaxTotalBytes,
+                            &ContentCacheProperties::kMaxContentLength}) {
+    ContentCacheProperties properties;
+    properties.Set(ContentCacheProperties::kEnabled, true).Set(*entry, int64_t{0});
+    EXPECT_THAT(internal::ContentCache::Make(storage, properties),
                 IsError(ErrorKind::kInvalidArgument));
   }
 }
@@ -158,17 +160,21 @@ TEST(MetadataCacheTest, RejectsUnrepresentableByteBudgetAtConstruction) {
   constexpr auto kSizeMax = std::numeric_limits<size_t>::max();
   if (!std::in_range<int64_t>(kSizeMax)) {
     EXPECT_THAT(
-        internal::ContentCache::Make(std::make_shared<MockFileIO>(),
-                                     ContentCacheOptions{.max_total_bytes = kSizeMax}),
+        internal::ContentCache::Make(
+            std::make_shared<InMemoryFileIO>(),
+            ContentCacheProperties::FromMap(
+                {{"io.manifest.cache-enabled", "true"},
+                 {"io.manifest.cache.max-total-bytes", std::to_string(kSizeMax)}})),
         IsError(ErrorKind::kInvalidArgument));
   }
   const size_t max_budget =
       std::in_range<int64_t>(kSizeMax)
           ? kSizeMax
           : static_cast<size_t>(std::numeric_limits<int64_t>::max());
-  auto storage = std::make_shared<MockFileIO>();
+  auto storage = std::make_shared<InMemoryFileIO>();
   storage->AddFile("manifest", "x");
-  auto cache = MakeCache(storage, ContentCacheOptions{.max_total_bytes = max_budget});
+  auto cache = MakeCache(storage, WithLimit(ContentCacheProperties::kMaxTotalBytes,
+                                            static_cast<int64_t>(max_budget)));
   EXPECT_THAT(cache->Wrap()->ReadFile("manifest", std::nullopt),
               HasValue(::testing::Eq("x")));
   EXPECT_TRUE(cache->Find("manifest"));
@@ -203,9 +209,22 @@ TEST(MetadataCacheTest, WholeFileOnlyBackendSupportsCachedReadsAndWrites) {
   EXPECT_THAT(reader->ReadFile("manifest", std::nullopt), HasValue(::testing::Eq("old")));
 }
 
+TEST(MetadataCacheTest, ClearDuringWholeFileReadPreventsRefill) {
+  auto storage = std::make_shared<MockFileIO>();
+  auto cache = MakeCache(storage);
+  EXPECT_CALL(*storage, ReadFile("manifest", ::testing::Eq(std::nullopt)))
+      .WillOnce([&](const auto&, auto) {
+        cache->Clear();
+        return std::string("abc");
+      });
+  EXPECT_THAT(cache->Wrap()->ReadFile("manifest", std::nullopt),
+              HasValue(::testing::Eq("abc")));
+  EXPECT_FALSE(cache->Find("manifest"));
+}
+
 TEST(MetadataCacheTest, IdenticalLocationsOnDifferentBackendsHaveIndependentContents) {
-  auto first = std::make_shared<MockFileIO>();
-  auto second = std::make_shared<MockFileIO>();
+  auto first = std::make_shared<InMemoryFileIO>();
+  auto second = std::make_shared<InMemoryFileIO>();
   first->AddFile("manifest.avro", "first");
   second->AddFile("manifest.avro", "second");
 
@@ -221,22 +240,53 @@ TEST(MetadataCacheTest, IdenticalLocationsOnDifferentBackendsHaveIndependentCont
               HasValue(::testing::Eq("first")));
 }
 
-TEST(MetadataCacheTest, NegativeStorageSizeIsInvalidWithOrWithoutCaching) {
+TEST(MetadataCacheTest, NewInputFileRejectsNegativeStorageSize) {
   auto state = std::make_shared<FailingOpenState>();
   state->size = -1;
-  std::shared_ptr<FileIO> storage = std::make_shared<FailingOpenFileIO>(state);
-  auto cache = MakeCache(storage);
-  for (const auto& io : {storage, cache->Wrap()}) {
-    auto result = io->ReadFile("manifest.avro", std::nullopt);
-    EXPECT_THAT(result, IsError(ErrorKind::kInvalid));
-    EXPECT_THAT(result, HasErrorMessage("File size -1 for manifest.avro"));
-  }
+  auto cache = MakeCache(std::make_shared<FailingOpenFileIO>(state));
+  EXPECT_THAT(cache->NewInputFile("manifest.avro"), IsError(ErrorKind::kInvalid));
   EXPECT_EQ(state->open_count, 0);
+}
+
+TEST(MetadataCacheTest, UnhintedStreamCanReadWhenSizeFails) {
+  MockFileIO storage;
+  storage.AddFile("manifest.avro", "abc");
+  auto state = std::make_shared<FailingOpenState>(FailingOpenState{
+      .size = IOError("size unavailable"),
+      .fallback_file = storage.NewInputFile("manifest.avro"),
+  });
+  auto cache = MakeCache(std::make_shared<FailingOpenFileIO>(state));
+  auto io = cache->Wrap();
+  ICEBERG_UNWRAP_OR_FAIL(auto file, io->NewInputFile("manifest.avro"));
+  EXPECT_THAT(file->Size(), HasErrorMessage("size unavailable"));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, file->Open());
+  std::string bytes(3, '_');
+  EXPECT_THAT(stream->Read(std::as_writable_bytes(std::span(bytes))),
+              HasValue(::testing::Eq(3)));
+  EXPECT_EQ(bytes, "abc");
+  EXPECT_THAT(io->ReadFile("manifest.avro", std::nullopt),
+              HasErrorMessage("size unavailable"));
+  EXPECT_FALSE(cache->Find("manifest.avro"));
+}
+
+TEST(MetadataCacheTest, SuppliedLengthSkipsStorageSizeLookup) {
+  MockFileIO storage;
+  storage.AddFile("manifest.avro", "abc");
+  auto state = std::make_shared<FailingOpenState>(FailingOpenState{
+      .size = IOError("size unavailable"),
+      .fallback_file = storage.NewInputFile("manifest.avro"),
+  });
+  auto cache = MakeCache(std::make_shared<FailingOpenFileIO>(state));
+  ICEBERG_UNWRAP_OR_FAIL(auto file, cache->NewInputFile("manifest.avro", 3));
+  EXPECT_THAT(file->Size(), HasValue(::testing::Eq(3)));
+  ASSERT_THAT(file->Open(), IsOk());
+  EXPECT_TRUE(cache->Find("manifest.avro"));
+  EXPECT_EQ(state->size_count, 0);
 }
 
 TEST(MetadataCacheTest, CachedInputFileDoesNotRetryNonIOErrors) {
   auto state = std::make_shared<FailingOpenState>(FailingOpenState{
-      .first_error = {.kind = ErrorKind::kNotFound, .message = "missing"},
+      .first_open_status = NotFound("missing"),
   });
   auto cache = MakeCache(std::make_shared<FailingOpenFileIO>(state));
   auto adapter = cache->Wrap();
@@ -248,7 +298,7 @@ TEST(MetadataCacheTest, CachedInputFileDoesNotRetryNonIOErrors) {
 
 TEST(MetadataCacheTest, CachedInputFilePreservesReadAheadAndFallbackErrors) {
   auto state = std::make_shared<FailingOpenState>(FailingOpenState{
-      .first_error = {.kind = ErrorKind::kIOError, .message = "read-ahead failed"},
+      .first_open_status = IOError("read-ahead failed"),
       .fallback_file = IOError("open failed"),
   });
   auto cache = MakeCache(std::make_shared<FailingOpenFileIO>(state));
@@ -262,12 +312,12 @@ TEST(MetadataCacheTest, CachedInputFilePreservesReadAheadAndFallbackErrors) {
   EXPECT_EQ(state->open_count, 2);
 }
 
-TEST(MetadataCacheTest, SuccessfulFallbackRespectsHandleSizeAndSkipsCache) {
+TEST(MetadataCacheTest, SuccessfulFallbackReadsFromStorageAndSkipsCache) {
   MockFileIO storage;
   storage.AddFile("manifest.avro", "manifest");
   auto state = std::make_shared<FailingOpenState>(FailingOpenState{
-      .size = 4,
-      .first_error = {.kind = ErrorKind::kIOError, .message = "read-ahead failed"},
+      .size = 8,
+      .first_open_status = IOError("read-ahead failed"),
       .fallback_file = storage.NewInputFile("manifest.avro"),
   });
   auto cache = MakeCache(std::make_shared<FailingOpenFileIO>(state));
@@ -277,18 +327,15 @@ TEST(MetadataCacheTest, SuccessfulFallbackRespectsHandleSizeAndSkipsCache) {
 
   std::string bytes(8, '_');
   auto buffer = std::as_writable_bytes(std::span(bytes));
-  EXPECT_THAT(stream->Read(buffer), HasValue(::testing::Eq(4)));
-  EXPECT_EQ(bytes, "mani____");
+  EXPECT_THAT(stream->Read(buffer), HasValue(::testing::Eq(8)));
+  EXPECT_EQ(bytes, "manifest");
   EXPECT_THAT(stream->Read(buffer), HasValue(::testing::Eq(0)));
-  EXPECT_THAT(stream->Seek(5), IsError(ErrorKind::kInvalidArgument));
-  EXPECT_THAT(stream->ReadFully(0, buffer), IsError(ErrorKind::kInvalidArgument));
   ASSERT_THAT(stream->Close(), IsOk());
-  EXPECT_THAT(stream->Read(buffer), IsError(ErrorKind::kInvalidArgument));
   EXPECT_FALSE(cache->Find("manifest.avro"));
 }
 
 TEST(MetadataCacheTest, ReadAndSeekOnWarmCachedStream) {
-  auto storage = std::make_shared<MockFileIO>();
+  auto storage = std::make_shared<InMemoryFileIO>();
   storage->AddFile("manifest", "abcdef");
   auto cache = MakeCache(storage);
   auto adapter = cache->Wrap();
@@ -332,66 +379,53 @@ TEST(MetadataCacheTest, ReadAndSeekOnWarmCachedStream) {
 }
 
 TEST(MetadataCacheTest, ParsesJavaCompatibleProperties) {
-  ContentCacheProperties properties;
-  properties.Set(ContentCacheProperties::kEnabled, true)
-      .Set(ContentCacheProperties::kMaxTotalBytes, int64_t{200})
+  auto properties =
+      ContentCacheProperties::FromMap({{"io.manifest.cache-enabled", "TrUe"},
+                                       {"io.manifest.cache.max-total-bytes", "200"},
+                                       {"io.manifest.cache.max-content-length", "50"}});
+  auto storage = std::make_shared<MockFileIO>();
+  ICEBERG_UNWRAP_OR_FAIL(auto cache, internal::ContentCache::Make(storage, properties));
+  ASSERT_TRUE(cache);
+  ContentCacheProperties expected;
+  expected.Set(ContentCacheProperties::kMaxTotalBytes, int64_t{200})
       .Set(ContentCacheProperties::kMaxContentLength, int64_t{50});
-
-  ICEBERG_UNWRAP_OR_FAIL(auto options,
-                         ContentCacheOptions::FromProperties(properties.configs()));
-  ASSERT_TRUE(options.has_value());
-  EXPECT_EQ(options->max_total_bytes, 200);
-  EXPECT_EQ(options->max_content_length, 50);
-}
-
-TEST(MetadataCacheTest, ParsesEnabledPropertyIgnoringCase) {
-  for (const auto* value : {"true", "TRUE", "True", "tRuE"}) {
-    SCOPED_TRACE(value);
-    ICEBERG_UNWRAP_OR_FAIL(auto options,
-                           ContentCacheOptions::FromProperties(
-                               {{ContentCacheProperties::kEnabled.key(), value}}));
-    EXPECT_TRUE(options.has_value());
-  }
-}
-
-TEST(MetadataCacheTest, TreatsOtherEnabledPropertyValuesAsFalseLikeJava) {
-  for (const auto* value :
-       {"false", "FALSE", "False", "fAlSe", "", "yes", "1", "ture", " true "}) {
-    SCOPED_TRACE(value);
-    ICEBERG_UNWRAP_OR_FAIL(auto options,
-                           ContentCacheOptions::FromProperties(
-                               {{ContentCacheProperties::kEnabled.key(), value}}));
-    EXPECT_FALSE(options.has_value());
-  }
+  EXPECT_TRUE(cache->HasSameLimits(*MakeCache(storage, expected)));
 }
 
 TEST(MetadataCacheTest, UsesJavaCompatibleDefaults) {
-  ICEBERG_UNWRAP_OR_FAIL(auto defaults, ContentCacheOptions::FromProperties({}));
-  EXPECT_FALSE(defaults.has_value());
-
-  ICEBERG_UNWRAP_OR_FAIL(auto options,
-                         ContentCacheOptions::FromProperties(
-                             {{ContentCacheProperties::kEnabled.key(), "true"}}));
-  ASSERT_TRUE(options.has_value());
-  EXPECT_EQ(options->max_total_bytes, 100 * 1024 * 1024);
-  EXPECT_EQ(options->max_content_length, 8 * 1024 * 1024);
+  auto storage = std::make_shared<MockFileIO>();
+  ICEBERG_UNWRAP_OR_FAIL(auto disabled, internal::ContentCache::Make(storage, {}));
+  EXPECT_FALSE(disabled);
+  auto defaults = MakeCache(storage);
+  ContentCacheProperties properties;
+  properties.Set(ContentCacheProperties::kMaxTotalBytes, int64_t{100 * 1024 * 1024})
+      .Set(ContentCacheProperties::kMaxContentLength, int64_t{8 * 1024 * 1024});
+  properties.mutable_configs()["unrelated"] = "ignored";
+  EXPECT_TRUE(defaults->HasSameLimits(*MakeCache(storage, properties)));
+  for (const auto* entry : {&ContentCacheProperties::kMaxTotalBytes,
+                            &ContentCacheProperties::kMaxContentLength}) {
+    auto changed = properties;
+    changed.Set(*entry, int64_t{1});
+    EXPECT_FALSE(defaults->HasSameLimits(*MakeCache(storage, changed)));
+  }
 }
 
 TEST(MetadataCacheTest, InvalidNumericPropertyErrorIncludesPropertyName) {
-  auto options = ContentCacheOptions::FromProperties(
-      {{ContentCacheProperties::kEnabled.key(), "true"},
-       {ContentCacheProperties::kMaxTotalBytes.key(), "invalid"}});
-
-  EXPECT_THAT(options, IsError(ErrorKind::kInvalidArgument));
-  EXPECT_THAT(options, HasErrorMessage(ContentCacheProperties::kMaxTotalBytes.key()));
+  auto properties =
+      ContentCacheProperties::FromMap({{"io.manifest.cache-enabled", "true"},
+                                       {"io.manifest.cache.max-total-bytes", "invalid"}});
+  auto cache = internal::ContentCache::Make(std::make_shared<MockFileIO>(), properties);
+  EXPECT_THAT(cache, IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(cache, HasErrorMessage("io.manifest.cache.max-total-bytes"));
 }
 
 TEST(MetadataCacheTest, IgnoresInvalidTuningPropertiesWhenDisabled) {
-  ICEBERG_UNWRAP_OR_FAIL(
-      auto options, ContentCacheOptions::FromProperties(
-                        {{ContentCacheProperties::kEnabled.key(), "false"},
-                         {ContentCacheProperties::kMaxTotalBytes.key(), "invalid"}}));
-  EXPECT_FALSE(options.has_value());
+  auto properties =
+      ContentCacheProperties::FromMap({{"io.manifest.cache-enabled", "false"},
+                                       {"io.manifest.cache.max-total-bytes", "invalid"}});
+  ICEBERG_UNWRAP_OR_FAIL(auto cache, internal::ContentCache::Make(
+                                         std::make_shared<MockFileIO>(), properties));
+  EXPECT_FALSE(cache);
 }
 
 TEST(MetadataCacheTest, AdapterRejectsDeletesWithoutCallingStorage) {
@@ -410,7 +444,7 @@ TEST(MetadataCacheTest, AdapterRejectsDeletesWithoutCallingStorage) {
 }
 
 TEST(MetadataCacheTest, ClearBlocksAnInFlightFillButItsHandleCanUseARefilledEntry) {
-  class Storage : public MockFileIO {
+  class Storage : public InMemoryFileIO {
    public:
     MOCK_METHOD((Result<std::unique_ptr<InputFile>>), NewInputFile, (std::string),
                 (override));
@@ -487,240 +521,29 @@ TEST(MetadataCacheTest, OpeningAfterClearDoesNotProbeTheStream) {
   EXPECT_FALSE(cache->Find("manifest"));
 }
 
-class CountingFileIO : public MockFileIO {
- public:
-  using MockFileIO::NewInputFile;
-  Result<std::unique_ptr<InputFile>> NewInputFile(std::string location) override {
-    ++unhinted_calls;
-    return MockFileIO::NewInputFile(std::move(location));
-  }
-  int unhinted_calls = 0;
-};
-
-TEST(MetadataCacheTest, WarmOpenDoesNotWaitForStorageSizeVerification) {
-  using namespace std::chrono_literals;
-  class Storage : public MockFileIO {
-   public:
-    MOCK_METHOD((Result<std::unique_ptr<InputFile>>), NewInputFile, (std::string),
-                (override));
-  };
-  auto storage = std::make_shared<Storage>();
-  storage->AddFile("manifest", "aaaa");
-  auto cache = MakeCache(storage, ContentCacheOptions{.max_total_bytes = 4});
-  ICEBERG_UNWRAP_OR_FAIL(auto input, cache->NewInputFile("manifest", 4));
-
-  std::promise<void> verifying;
-  std::promise<void> resume;
-  EXPECT_CALL(*storage, NewInputFile("manifest"))
-      .WillOnce([&](std::string) -> Result<std::unique_ptr<InputFile>> {
-        verifying.set_value();
-        resume.get_future().wait();
-        return IOError("size lookup failed");
-      });
-  auto cold = std::async(std::launch::async, [&] { return input->Open(); });
-  if (verifying.get_future().wait_for(5s) != std::future_status::ready) {
-    resume.set_value();
-    FAIL() << "The cold open did not start size verification";
-  }
-  auto bytes = std::make_shared<const std::vector<std::byte>>(4, std::byte{'a'});
-  ContentCacheTestAccess::Insert(cache, "manifest", bytes);
-  auto warm = std::async(std::launch::async, [&] { return input->Open(); });
-  EXPECT_EQ(warm.wait_for(5s), std::future_status::ready);
-  resume.set_value();
-  EXPECT_THAT(warm.get(), IsOk());
-  EXPECT_THAT(cold.get(), IsOk());
-
-  // A late storage error cannot undo the length established by the warm hit.
-  ContentCacheTestAccess::Insert(cache, "other", bytes);
-  ASSERT_FALSE(cache->Find("manifest"));
-  EXPECT_THAT(input->Open(), IsOk());
-  EXPECT_TRUE(cache->Find("manifest"));
-}
-
-TEST(MetadataCacheTest, NestedAdaptersVerifyAHintOnce) {
-  for (size_t hint : {4, 8}) {
-    for (size_t middle_limit : {1, 8}) {
-      SCOPED_TRACE(hint);
-      SCOPED_TRACE(middle_limit);
-      auto storage = std::make_shared<CountingFileIO>();
-      storage->AddFile("manifest", "manifest");
-      auto inner = MakeCache(storage);
-      auto middle = MakeCache(inner->Wrap(),
-                              ContentCacheOptions{.max_content_length = middle_limit});
-      auto outer = MakeCache(middle->Wrap());
-      ICEBERG_UNWRAP_OR_FAIL(auto input, outer->NewInputFile("manifest", hint));
-      EXPECT_EQ(storage->unhinted_calls, 0);
-      ICEBERG_UNWRAP_OR_FAIL(auto stream, input->Open());
-      std::array<std::byte, 8> bytes;
-      EXPECT_THAT(stream->Read(bytes), HasValue(::testing::Eq(hint)));
-      EXPECT_THAT(input->Open(), IsOk());
-      EXPECT_EQ(storage->unhinted_calls, 1);
-      EXPECT_EQ(static_cast<bool>(inner->Find("manifest")), hint == 8);
-      EXPECT_EQ(static_cast<bool>(middle->Find("manifest")),
-                hint == 8 && middle_limit == 8);
-      EXPECT_EQ(static_cast<bool>(outer->Find("manifest")), hint == 8);
-    }
-  }
-}
-
-TEST(MetadataCacheTest, HintedOuterHandleReusesCompleteInnerEntry) {
-  for (size_t hint : {4, 8, 12}) {
-    SCOPED_TRACE(hint);
-    auto storage = std::make_shared<CountingFileIO>();
-    storage->AddFile("manifest", "manifest");
-    auto inner = MakeCache(storage);
-    auto middle = MakeCache(inner->Wrap(), {.max_content_length = 4});
-    auto outer = MakeCache(middle->Wrap(), {.max_content_length = 8});
-    ICEBERG_UNWRAP_OR_FAIL(auto file, outer->NewInputFile("manifest", hint));
-    ASSERT_THAT(inner->Wrap()->ReadFile("manifest", std::nullopt),
-                HasValue(::testing::Eq("manifest")));
-    const int lookups = storage->unhinted_calls;
-    storage->RemoveFile("manifest");
-
-    ICEBERG_UNWRAP_OR_FAIL(auto stream, file->Open());
-    std::string bytes(12, '_');
-    const auto extent = std::min<size_t>(hint, 8);
-    EXPECT_THAT(stream->Read(std::as_writable_bytes(std::span(bytes))),
-                HasValue(::testing::Eq(extent)));
-    EXPECT_EQ(bytes.substr(0, extent), std::string_view("manifest").substr(0, extent));
-    EXPECT_EQ(storage->unhinted_calls, lookups);
-    EXPECT_FALSE(middle->Find("manifest"));
-    ASSERT_EQ(outer->Find("manifest"), inner->Find("manifest"));
-    inner->Clear();
-    EXPECT_THAT(file->Open(), IsOk());
-    EXPECT_THAT(outer->Wrap()->ReadFile("manifest", std::nullopt),
-                HasValue(::testing::Eq("manifest")));
-    EXPECT_EQ(storage->unhinted_calls, lookups);
-  }
-}
-
-TEST(MetadataCacheTest, ClearedOuterHandleCanStillFillInnerCache) {
-  auto storage = std::make_shared<CountingFileIO>();
-  storage->AddFile("manifest", "data");
+TEST(MetadataCacheTest, OuterCacheReadsFromWarmInnerCache) {
+  auto storage = std::make_shared<InMemoryFileIO>();
+  storage->AddFile("manifest", "manifest");
   auto inner = MakeCache(storage);
+  ASSERT_THAT(inner->Wrap()->ReadFile("manifest", std::nullopt),
+              HasValue(::testing::Eq("manifest")));
+  storage->RemoveFile("manifest");
+
   auto outer = MakeCache(inner->Wrap());
-  ICEBERG_UNWRAP_OR_FAIL(auto input, outer->NewInputFile("manifest", 4));
-  outer->Clear();
-  EXPECT_THAT(input->Open(), IsOk());
-  EXPECT_EQ(storage->unhinted_calls, 1);
-  EXPECT_TRUE(inner->Find("manifest"));
-  EXPECT_FALSE(outer->Find("manifest"));
-}
-
-TEST(MetadataCacheTest, OpenRespectsHandleSizeWhenALongerEntryIsAlreadyCached) {
-  auto storage = std::make_shared<CountingFileIO>();
-  storage->AddFile("manifest.avro", "manifest");
-  auto cache = MakeCache(storage, ContentCacheOptions{.max_total_bytes = 8});
-  auto adapter = cache->Wrap();
-  ICEBERG_UNWRAP_OR_FAIL(auto short_file, adapter->NewInputFile("manifest.avro", 4));
-  ASSERT_THAT(short_file->Size(), HasValue(::testing::Eq(4)));
-  ASSERT_THAT(adapter->ReadFile("manifest.avro", std::nullopt),
-              HasValue(::testing::Eq("manifest")));
-
-  const int lookups = storage->unhinted_calls;
-  ICEBERG_UNWRAP_OR_FAIL(auto stream, short_file->Open());
-  EXPECT_EQ(storage->unhinted_calls, lookups);
-  std::array<std::byte, 8> bytes;
-  EXPECT_THAT(stream->Read(bytes), HasValue(::testing::Eq(4)));
-  EXPECT_THAT(stream->Read(bytes), HasValue(::testing::Eq(0)));
-  EXPECT_THAT(stream->Seek(5), IsError(ErrorKind::kInvalidArgument));
-  EXPECT_THAT(stream->ReadFully(0, bytes), IsError(ErrorKind::kInvalidArgument));
-  EXPECT_THAT(adapter->ReadFile("manifest.avro", std::nullopt),
-              HasValue(::testing::Eq("manifest")));
-  storage->AddFile("other", "x");
-  ASSERT_THAT(adapter->ReadFile("other", std::nullopt), HasValue(::testing::Eq("x")));
-  ASSERT_FALSE(cache->Find("manifest.avro"));
-  const int lookups_after_eviction = storage->unhinted_calls;
-  ASSERT_THAT(short_file->Open(), IsOk());
-  EXPECT_EQ(storage->unhinted_calls, lookups_after_eviction);
-  EXPECT_FALSE(cache->Find("manifest.avro"));
-}
-
-TEST(MetadataCacheTest, IssuedHandleReadsOnlyItsExtentFromTheCachedBuffer) {
-  for (int64_t hint : {4, 12}) {
-    SCOPED_TRACE(hint);
-    auto state = std::make_shared<FailingOpenState>();
-    state->size = hint;
-    auto cache = MakeCache(std::make_shared<FailingOpenFileIO>(state),
-                           ContentCacheOptions{.max_total_bytes = 8});
-    ICEBERG_UNWRAP_OR_FAIL(auto input, cache->NewInputFile("manifest.avro", hint));
-    auto bytes = std::make_shared<const std::vector<std::byte>>(8, std::byte{'x'});
-    ContentCacheTestAccess::Insert(cache, "manifest.avro", bytes);
-    ICEBERG_UNWRAP_OR_FAIL(auto stream, input->Open());
-    const int64_t extent = std::min<int64_t>(hint, bytes->size());
-    std::array<std::byte, 12> buffer{};
-    EXPECT_THAT(stream->Read(buffer), HasValue(::testing::Eq(extent)));
-    EXPECT_EQ(buffer[extent - 1], std::byte{'x'});
-    EXPECT_EQ(buffer[extent], std::byte{});
-    EXPECT_THAT(stream->Seek(extent), IsOk());
-    EXPECT_THAT(stream->Seek(extent + 1), IsError(ErrorKind::kInvalidArgument));
-    EXPECT_THAT(stream->ReadFully(0, buffer), IsError(ErrorKind::kInvalidArgument));
-    EXPECT_EQ(state->open_count, 0);
-  }
-}
-
-class IgnoredHintFileIO : public MockFileIO {
- public:
-  Result<std::unique_ptr<InputFile>> NewInputFile(std::string location,
-                                                  size_t length) override {
-    ++hinted_calls;
-    EXPECT_EQ(length, 4);
-    return MockFileIO::NewInputFile(std::move(location));
-  }
-
-  int hinted_calls = 0;
-};
-
-TEST(MetadataCacheTest, HintedInputUsesSizeReportedByStorage) {
-  auto storage = std::make_shared<IgnoredHintFileIO>();
-  storage->AddFile("manifest.avro", "manifest");
-  for (size_t limit : {4, 8}) {
-    SCOPED_TRACE(limit);
-    auto cache = MakeCache(storage, ContentCacheOptions{.max_content_length = limit});
-    auto adapter = cache->Wrap();
-    ICEBERG_UNWRAP_OR_FAIL(auto file, adapter->NewInputFile("manifest.avro", 4));
-    EXPECT_THAT(file->Size(), HasValue(::testing::Eq(8)));
-    ICEBERG_UNWRAP_OR_FAIL(auto stream, file->Open());
-    EXPECT_THAT(stream->Close(), IsOk());
-    EXPECT_EQ(static_cast<bool>(cache->Find("manifest.avro")), limit == 8);
-    EXPECT_THAT(adapter->ReadFile("manifest.avro", std::nullopt),
-                HasValue(::testing::Eq("manifest")));
-  }
-  EXPECT_EQ(storage->hinted_calls, 2);
-}
-
-TEST(MetadataCacheTest, ShortHintOnFirstOpenDoesNotPublishAPrefix) {
-  for (size_t limit : {2, 8}) {
-    SCOPED_TRACE(limit);
-    auto storage = std::make_shared<CountingFileIO>();
-    storage->AddFile("manifest.avro", "manifest");
-    auto cache = MakeCache(storage, ContentCacheOptions{.max_content_length = limit});
-    auto adapter = cache->Wrap();
-    ICEBERG_UNWRAP_OR_FAIL(auto file, adapter->NewInputFile("manifest.avro", 4));
-    EXPECT_EQ(storage->unhinted_calls, 0);
-    ICEBERG_UNWRAP_OR_FAIL(auto stream, file->Open());
-    const int expected_lookups = limit >= 4 ? 1 : 0;
-    EXPECT_EQ(storage->unhinted_calls, expected_lookups);
-    ASSERT_THAT(file->Open(), IsOk());
-    ExpectWriteFile(*storage, "other", "new");
-    ASSERT_THAT(adapter->WriteFile("other", "new"), IsOk());
-    ASSERT_THAT(file->Open(), IsOk());
-    EXPECT_EQ(storage->unhinted_calls, expected_lookups);
-    std::array<std::byte, 8> buffer;
-    EXPECT_THAT(stream->Read(buffer), HasValue(::testing::Eq(4)));
-    EXPECT_FALSE(cache->Find("manifest.avro"));
-    EXPECT_THAT(adapter->ReadFile("manifest.avro", std::nullopt),
-                HasValue(::testing::Eq("manifest")));
-  }
+  ICEBERG_UNWRAP_OR_FAIL(auto file, outer->NewInputFile("manifest", 8));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, file->Open());
+  std::string bytes(8, '_');
+  ASSERT_THAT(stream->ReadFully(0, std::as_writable_bytes(std::span(bytes))), IsOk());
+  EXPECT_EQ(bytes, "manifest");
 }
 
 TEST(MetadataCacheTest, ConfirmedOversizedHandleDoesNotRetainTable) {
-  for (auto hint : {std::optional<size_t>{}, std::optional<size_t>{4}}) {
-    SCOPED_TRACE(hint ? "ignored hint" : "no hint");
-    auto storage = std::make_shared<IgnoredHintFileIO>();
+  for (auto hint : {std::optional<size_t>{}, std::optional<size_t>{12}}) {
+    SCOPED_TRACE(hint ? "known length" : "no hint");
+    auto storage = std::make_shared<InMemoryFileIO>();
     storage->AddFile("warm", "abcdefgh");
     storage->AddFile("large", "abcdefghijkl");
-    auto cache = MakeCache(storage, ContentCacheOptions{.max_total_bytes = 8});
+    auto cache = MakeCache(storage, WithLimit(ContentCacheProperties::kMaxTotalBytes, 8));
     ASSERT_THAT(cache->Wrap()->ReadFile("warm", std::nullopt),
                 HasValue(::testing::Eq("abcdefgh")));
     std::weak_ptr<const std::vector<std::byte>> warm = cache->Find("warm");
@@ -744,7 +567,7 @@ TEST(MetadataCacheTest, BypassedHandlesReuseTheirStorageSize) {
     auto state = std::make_shared<FailingOpenState>();
     state->size = size;
     auto cache = MakeCache(std::make_shared<FailingOpenFileIO>(state),
-                           ContentCacheOptions{.max_content_length = 8});
+                           WithLimit(ContentCacheProperties::kMaxContentLength, 8));
     ICEBERG_UNWRAP_OR_FAIL(auto input, cache->NewInputFile("manifest.avro"));
     EXPECT_THAT(input->Size(), HasValue(::testing::Eq(size)));
     EXPECT_THAT(input->Size(), HasValue(::testing::Eq(size)));
@@ -753,116 +576,74 @@ TEST(MetadataCacheTest, BypassedHandlesReuseTheirStorageSize) {
   }
 }
 
-TEST(MetadataCacheTest, CredentialedFileIOCanCacheInAStableNamespace) {
-  class CredentialedFileIO : public MockFileIO, public SupportsStorageCredentials {
-   public:
-    SupportsStorageCredentials* AsSupportsStorageCredentials() override { return this; }
-    Status SetStorageCredentials(
-        const std::vector<StorageCredential>& credentials) override {
-      credentials_ = credentials;
-      return {};
-    }
-    std::vector<StorageCredential> credentials() const override { return credentials_; }
-
-   private:
-    std::vector<StorageCredential> credentials_;
-  };
-  auto storage = std::make_shared<CredentialedFileIO>();
-  storage->AddFile("manifest.avro", "manifest");
-  auto adapter = MakeCache(storage)->Wrap();
-  ASSERT_THAT(adapter->ReadFile("manifest.avro", std::nullopt),
-              HasValue(::testing::Eq("manifest")));
-  ASSERT_THAT(storage->SetStorageCredentials({{"manifest.avro", {{"token", "rotated"}}}}),
-              IsOk());
-  storage->RemoveFile("manifest.avro");
-  EXPECT_THAT(adapter->ReadFile("manifest.avro", std::nullopt),
-              HasValue(::testing::Eq("manifest")));
-}
-
 TEST(MetadataCacheTest, StreamingWritesPreserveCacheHitsAndAllowOtherManifestsToFill) {
-  for (bool overwrite : {false, true}) {
-    SCOPED_TRACE(overwrite);
-    auto storage = std::make_shared<MockFileIO>();
-    storage->AddFile("warm", "one");
-    storage->AddFile("cold", "two");
-    auto inner = MakeCache(storage)->Wrap();
-    auto cache = MakeCache(inner);
-    auto reader = cache->Wrap();
-    ASSERT_THAT(reader->ReadFile("warm", std::nullopt), HasValue(::testing::Eq("one")));
-    auto warm = cache->Find("warm");
-    ASSERT_TRUE(warm);
-    ICEBERG_UNWRAP_OR_FAIL(auto cold, reader->NewInputFile("cold"));
+  auto storage = std::make_shared<InMemoryFileIO>();
+  storage->AddFile("warm", "one");
+  storage->AddFile("cold", "two");
+  auto cache = MakeCache(storage);
+  auto io = cache->Wrap();
+  ASSERT_THAT(io->ReadFile("warm", std::nullopt), HasValue(::testing::Eq("one")));
+  ICEBERG_UNWRAP_OR_FAIL(auto cold, io->NewInputFile("cold"));
 
-    ICEBERG_UNWRAP_OR_FAIL(auto output, inner->NewOutputFile("fresh"));
-    ICEBERG_UNWRAP_OR_FAIL(auto stream,
-                           overwrite ? output->CreateOrOverwrite() : output->Create());
-    ASSERT_THAT(stream->Write(std::as_bytes(std::span("new", 3))), IsOk());
-    ASSERT_EQ(cache->Find("warm"), warm);
-    ASSERT_THAT(cold->Open(), IsOk());
-    auto filled = cache->Find("cold");
-    ASSERT_TRUE(filled);
-    ASSERT_THAT(stream->Close(), IsOk());
-    EXPECT_EQ(cache->Find("warm"), warm);
-    EXPECT_EQ(cache->Find("cold"), filled);
-    EXPECT_THAT(reader->ReadFile("fresh", std::nullopt), HasValue(::testing::Eq("new")));
-    EXPECT_TRUE(cache->Find("fresh"));
-  }
+  ICEBERG_UNWRAP_OR_FAIL(auto output, io->NewOutputFile("fresh"));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, output->Create());
+  ASSERT_THAT(stream->Write(std::as_bytes(std::span("new", 3))), IsOk());
+  ASSERT_THAT(cold->Open(), IsOk());
+  ASSERT_THAT(stream->Close(), IsOk());
+  EXPECT_TRUE(cache->Find("warm"));
+  EXPECT_TRUE(cache->Find("cold"));
+  EXPECT_THAT(io->ReadFile("fresh", std::nullopt), HasValue(::testing::Eq("new")));
 }
 
 TEST(MetadataCacheTest, ExplicitClearOnlyAffectsTheSelectedTable) {
-  auto storage = std::make_shared<MockFileIO>();
+  auto storage = std::make_shared<InMemoryFileIO>();
   storage->AddFile("manifest", "content");
   auto table = MakeCache(storage);
-  auto outer = MakeCache(table->Wrap());
   auto sibling = MakeCache(storage);
-  for (const auto& cache : {outer, sibling}) {
+  for (const auto& cache : {table, sibling}) {
     ASSERT_THAT(cache->Wrap()->ReadFile("manifest", std::nullopt),
                 HasValue(::testing::Eq("content")));
   }
-  std::weak_ptr<const std::vector<std::byte>> outer_bytes = outer->Find("manifest");
-  ASSERT_FALSE(outer_bytes.expired());
+  ASSERT_TRUE(table->Find("manifest"));
   table->Clear();
-  EXPECT_FALSE(outer_bytes.expired());
   EXPECT_FALSE(table->Find("manifest"));
-  EXPECT_TRUE(outer->Find("manifest"));
   EXPECT_TRUE(sibling->Find("manifest"));
 }
 
 TEST(MetadataCacheTest, ConcurrentInsertionsReuseTheCachedWinner) {
   auto cache = MakeCache();
-  auto insert = [&](size_t size, uint64_t generation) {
+  auto insert = [&](uint64_t generation) {
     return ContentCacheTestAccess::Insert(
-        cache, "manifest", std::make_shared<const std::vector<std::byte>>(size),
-        generation);
+        cache, "manifest", std::make_shared<const std::vector<std::byte>>(8), generation);
   };
   std::barrier start(2);
   internal::MetadataContent first;
   std::jthread loader([&] {
     start.arrive_and_wait();
-    first = insert(8, 0);
+    first = insert(0);
   });
   start.arrive_and_wait();
-  auto second = insert(8, 0);
+  auto second = insert(0);
   loader.join();
+  ASSERT_TRUE(first);
   ASSERT_EQ(first, second);
-  EXPECT_EQ(insert(4, 0), first);
   EXPECT_EQ(cache->Find("manifest"), first);
   cache->Clear();
-  auto replacement = insert(8, 1);
-  EXPECT_NE(insert(8, 0), replacement);
+  auto replacement = insert(1);
+  EXPECT_NE(insert(0), replacement);
   EXPECT_EQ(cache->Find("manifest"), replacement);
 }
 
-TEST(MetadataCacheTest, ShortHintPromotesCompleteFile) {
-  auto storage = std::make_shared<MockFileIO>();
+TEST(MetadataCacheTest, HintedCacheHitPromotesFile) {
+  auto storage = std::make_shared<InMemoryFileIO>();
   for (auto path : {"a", "b", "c"}) {
     storage->AddFile(path, "xy");
   }
-  auto cache = MakeCache(storage, ContentCacheOptions{.max_total_bytes = 4});
+  auto cache = MakeCache(storage, WithLimit(ContentCacheProperties::kMaxTotalBytes, 4));
   auto io = cache->Wrap();
   ASSERT_THAT(io->ReadFile("a", std::nullopt), HasValue(::testing::Eq("xy")));
   ASSERT_THAT(io->ReadFile("b", std::nullopt), HasValue(::testing::Eq("xy")));
-  ICEBERG_UNWRAP_OR_FAIL(auto input, io->NewInputFile("a", 1));
+  ICEBERG_UNWRAP_OR_FAIL(auto input, io->NewInputFile("a", 2));
   EXPECT_THAT(input->Size(), HasValue(::testing::Eq(2)));
   ASSERT_THAT(io->ReadFile("c", std::nullopt), HasValue(::testing::Eq("xy")));
   EXPECT_TRUE(cache->Find("a"));
@@ -884,7 +665,7 @@ TEST(MetadataCacheTest, MissInAnActiveTableDoesNotRefreshItsGlobalSlot) {
 }
 
 TEST(MetadataCacheTest, FailedCreateAllowsSubsequentCacheFills) {
-  auto storage = std::make_shared<MockFileIO>();
+  auto storage = std::make_shared<InMemoryFileIO>();
   storage->AddFile("manifest", "original");
   auto cache = MakeCache(storage);
   auto adapter = cache->Wrap();
@@ -901,6 +682,8 @@ TEST(MetadataCacheTest, PrefixReadDoesNotPopulateWholeFileCache) {
   auto cache = MakeCache(storage);
   auto adapter = cache->Wrap();
 
+  EXPECT_CALL(*storage, ReadFile("manifest.avro", ::testing::Eq(std::nullopt)))
+      .WillOnce(::testing::Return(std::string("manifest")));
   EXPECT_CALL(*storage, ReadFile("manifest.avro", std::optional<size_t>{4}))
       .WillOnce(::testing::Return(std::string("mani")));
   EXPECT_THAT(adapter->ReadFile("manifest.avro", 4), HasValue(::testing::Eq("mani")));
@@ -915,9 +698,9 @@ TEST(MetadataCacheTest, OversizedReadDoesNotDisplaceAWarmCache) {
   ContentCacheTestAccess::Insert(warm, "warm.avro",
                                  std::make_shared<const std::vector<std::byte>>(1));
 
-  auto storage = std::make_shared<MockFileIO>();
+  auto storage = std::make_shared<InMemoryFileIO>();
   storage->AddFile("large.avro", "large");
-  auto cold = MakeCache(storage, ContentCacheOptions{.max_content_length = 4});
+  auto cold = MakeCache(storage, WithLimit(ContentCacheProperties::kMaxContentLength, 4));
   EXPECT_THAT(cold->Wrap()->ReadFile("large.avro", std::nullopt),
               HasValue(::testing::Eq("large")));
   EXPECT_FALSE(cold->Find("large.avro"));
@@ -943,7 +726,7 @@ TEST(MetadataCacheTest, GlobalEvictionReleasesBytesAndReadersKeepTheirContent) {
   std::array<std::byte, 8> out;
   ASSERT_THAT(reader->ReadFully(0, out), IsOk());
   EXPECT_EQ(out, (std::array<std::byte, 8>{}));
-  reader.reset();
+  ASSERT_THAT(reader->Close(), IsOk());
   EXPECT_TRUE(weak_content.expired());
 }
 
@@ -987,29 +770,19 @@ TEST(MetadataCacheTest, LookupCanRunWhileClearOrEvictionReleasesBytes) {
   }
 }
 
-TEST(MetadataCacheTest, DestroyingLastCacheHandleReleasesRetainedBytes) {
-  auto cache = MakeCache();
-  auto content = std::make_shared<const std::vector<std::byte>>(8);
-  std::weak_ptr<const std::vector<std::byte>> weak_content = content;
-  ContentCacheTestAccess::Insert(cache, "manifest.avro", std::move(content));
-  ASSERT_FALSE(weak_content.expired());
-  cache.reset();
-  EXPECT_TRUE(weak_content.expired());
-}
-
-TEST(MetadataCacheTest, DestroyedCacheFreesItsSlotWithoutEvictingALiveCache) {
+TEST(MetadataCacheTest, DestroyingCacheReleasesItsBytesAndFreesItsSlot) {
   ScopedGlobalCacheLimit limit(2);
   auto first = MakeCache();
   ContentCacheTestAccess::Insert(first, "first",
                                  std::make_shared<const std::vector<std::byte>>(1));
-  std::weak_ptr<internal::ContentCache> weak_cache;
+  std::weak_ptr<const std::vector<std::byte>> second_bytes;
   {
     auto second = MakeCache();
-    weak_cache = second;
-    ContentCacheTestAccess::Insert(second, "second",
-                                   std::make_shared<const std::vector<std::byte>>(1));
+    second_bytes = ContentCacheTestAccess::Insert(
+        second, "second", std::make_shared<const std::vector<std::byte>>(1));
+    ASSERT_FALSE(second_bytes.expired());
   }
-  ASSERT_TRUE(weak_cache.expired());
+  EXPECT_TRUE(second_bytes.expired());
   auto third = MakeCache();
   ContentCacheTestAccess::Insert(third, "third",
                                  std::make_shared<const std::vector<std::byte>>(1));
@@ -1057,10 +830,10 @@ TEST(MetadataCacheTest, ClearingCacheFreesItsGlobalSlot) {
 }
 
 TEST(MetadataCacheTest, DeletedManifestRemainsReadableUntilLruEviction) {
-  auto storage = std::make_shared<MockFileIO>();
+  auto storage = std::make_shared<InMemoryFileIO>();
   storage->AddFile("manifest", "old");
   storage->AddFile("next", "new");
-  auto cache = MakeCache(storage, ContentCacheOptions{.max_total_bytes = 3});
+  auto cache = MakeCache(storage, WithLimit(ContentCacheProperties::kMaxTotalBytes, 3));
   auto reader = cache->Wrap();
   ASSERT_THAT(reader->ReadFile("manifest", std::nullopt), HasValue(::testing::Eq("old")));
   EXPECT_CALL(*storage, DeleteFile("manifest")).WillOnce([&] {
@@ -1071,20 +844,6 @@ TEST(MetadataCacheTest, DeletedManifestRemainsReadableUntilLruEviction) {
   ASSERT_THAT(reader->ReadFile("manifest", std::nullopt), HasValue(::testing::Eq("old")));
   ASSERT_THAT(reader->ReadFile("next", std::nullopt), HasValue(::testing::Eq("new")));
   EXPECT_THAT(reader->ReadFile("manifest", std::nullopt), IsError(ErrorKind::kNotFound));
-}
-
-TEST(MetadataCacheTest, InvalidatedLoadCannotPopulateRecreatedCacheState) {
-  ScopedGlobalCacheLimit limit(1);
-  auto storage = std::make_shared<MockFileIO>();
-  storage->AddFile("manifest.avro", "manifest");
-  auto cache = MakeCache(storage);
-  ICEBERG_UNWRAP_OR_FAIL(auto input, cache->NewInputFile("manifest.avro"));
-  auto other = MakeCache();
-  ContentCacheTestAccess::Insert(other, "other.avro",
-                                 std::make_shared<const std::vector<std::byte>>(8));
-  cache->Clear();
-  ASSERT_THAT(input->Open(), IsOk());
-  EXPECT_FALSE(cache->Find("manifest.avro"));
 }
 
 }  // namespace

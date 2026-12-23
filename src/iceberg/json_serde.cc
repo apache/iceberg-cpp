@@ -114,6 +114,9 @@ constexpr std::string_view kParentSnapshotId = "parent-snapshot-id";
 constexpr std::string_view kSequenceNumber = "sequence-number";
 constexpr std::string_view kTimestampMs = "timestamp-ms";
 constexpr std::string_view kManifestList = "manifest-list";
+constexpr std::string_view kRootManifest = "root-manifest";
+constexpr std::string_view kRootSizeInBytes = "root-size-in-bytes";
+constexpr std::string_view kConstraintStatuses = "constraint-statuses";
 constexpr std::string_view kSummary = "summary";
 constexpr std::string_view kFirstRowId = "first-row-id";
 constexpr std::string_view kAddedRows = "added-rows";
@@ -155,10 +158,6 @@ const std::unordered_set<std::string_view> kValidSnapshotSummaryFields = {
     SnapshotSummaryFields::kEngineName,
     SnapshotSummaryFields::kEngineVersion};
 
-const std::unordered_set<std::string_view> kValidDataOperation = {
-    DataOperation::kAppend, DataOperation::kReplace, DataOperation::kOverwrite,
-    DataOperation::kDelete};
-
 // TableMetadata constants
 constexpr std::string_view kFormatVersion = "format-version";
 constexpr std::string_view kTableUuid = "table-uuid";
@@ -184,6 +183,8 @@ constexpr std::string_view kRefs = "refs";
 constexpr std::string_view kStatistics = "statistics";
 constexpr std::string_view kPartitionStatistics = "partition-statistics";
 constexpr std::string_view kNextRowId = "next-row-id";
+constexpr std::string_view kConstraints = "constraints";
+constexpr std::string_view kLastConstraintId = "last-constraint-id";
 constexpr std::string_view kEncryptionKeys = "encryption-keys";
 constexpr std::string_view kMetadataFile = "metadata-file";
 constexpr std::string_view kStatisticsPath = "statistics-path";
@@ -739,7 +740,12 @@ nlohmann::json ToJson(const Snapshot& snapshot) {
     json[kSequenceNumber] = snapshot.sequence_number;
   }
   json[kTimestampMs] = UnixMsFromTimePointMs(snapshot.timestamp_ms);
-  json[kManifestList] = snapshot.manifest_list;
+  if (snapshot.root_manifest.has_value()) {
+    json[kRootManifest] = snapshot.root_manifest.value();
+    SetOptionalField(json, kRootSizeInBytes, snapshot.root_size_in_bytes);
+  } else {
+    json[kManifestList] = snapshot.manifest_list;
+  }
   // If there is an operation, write the summary map
   if (snapshot.Operation().has_value()) {
     json[kSummary] = snapshot.summary;
@@ -989,7 +995,10 @@ Result<std::unique_ptr<SchemaField>> FieldFromJson(const nlohmann::json& json) {
                                        std::move(write_default));
 }
 
-Result<std::unique_ptr<Schema>> SchemaFromJson(const nlohmann::json& json) {
+namespace {
+
+Result<std::unique_ptr<Schema>> ParseSchema(const nlohmann::json& json,
+                                            bool read_identifier_fields) {
   ICEBERG_ASSIGN_OR_RAISE(auto schema_id_opt,
                           GetJsonIntegerOptional<int32_t>(json, kSchemaId));
   ICEBERG_ASSIGN_OR_RAISE(auto type, TypeFromJson(json));
@@ -1006,13 +1015,20 @@ Result<std::unique_ptr<Schema>> SchemaFromJson(const nlohmann::json& json) {
   }
 
   std::vector<int32_t> identifier_field_ids;
-  if (json.contains(kIdentifierFieldIds) && !json.at(kIdentifierFieldIds).is_null()) {
+  if (read_identifier_fields && json.contains(kIdentifierFieldIds) &&
+      !json.at(kIdentifierFieldIds).is_null()) {
     ICEBERG_ASSIGN_OR_RAISE(identifier_field_ids,
                             IntegerVectorFromJson<int32_t>(json, kIdentifierFieldIds));
   }
 
   return Schema::Make(std::move(fields), schema_id_opt.value_or(Schema::kInitialSchemaId),
                       std::move(identifier_field_ids));
+}
+
+}  // namespace
+
+Result<std::unique_ptr<Schema>> SchemaFromJson(const nlohmann::json& json) {
+  return ParseSchema(json, /*read_identifier_fields=*/true);
 }
 
 nlohmann::json ToJson(const PartitionField& partition_field) {
@@ -1137,11 +1153,25 @@ Result<std::unique_ptr<Snapshot>> SnapshotFromJson(const nlohmann::json& json) {
                           GetJsonIntegerOptional<int64_t>(json, kSequenceNumber));
   ICEBERG_ASSIGN_OR_RAISE(auto unix_ms, GetJsonInteger<int64_t>(json, kTimestampMs));
   auto timestamp_ms = TimePointMsFromUnixMs(unix_ms);
-  ICEBERG_ASSIGN_OR_RAISE(auto manifest_list,
-                          GetJsonValue<std::string>(json, kManifestList));
-
   ICEBERG_ASSIGN_OR_RAISE(auto parent_snapshot_id,
                           GetJsonIntegerOptional<int64_t>(json, kParentSnapshotId));
+
+  ICEBERG_ASSIGN_OR_RAISE(auto manifest_list,
+                          GetJsonValueOptional<std::string>(json, kManifestList));
+  ICEBERG_ASSIGN_OR_RAISE(auto root_manifest,
+                          GetJsonValueOptional<std::string>(json, kRootManifest));
+  if (root_manifest.has_value() && manifest_list.has_value()) {
+    return JsonParseError("Snapshot cannot contain both manifest-list and root-manifest");
+  }
+  if (!root_manifest.has_value() && !manifest_list.has_value()) {
+    return JsonParseError("Snapshot is missing both manifest-list and root-manifest");
+  }
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto constraint_statuses,
+      GetJsonValueOptional<nlohmann::json::object_t>(json, kConstraintStatuses));
+  if (constraint_statuses.has_value() && !constraint_statuses->empty()) {
+    return NotSupported("Snapshot constraint statuses are not supported yet");
+  }
 
   ICEBERG_ASSIGN_OR_RAISE(auto summary_json,
                           GetJsonValueOptional<nlohmann::json>(json, kSummary));
@@ -1156,15 +1186,7 @@ Result<std::unique_ptr<Snapshot>> SnapshotFromJson(const nlohmann::json& json) {
             "Invalid snapshot summary field value for '{}' (JSON value of type {})", key,
             value.type_name());
       }
-      if (key == SnapshotSummaryFields::kOperation &&
-          !kValidDataOperation.contains(value.get<std::string>())) {
-        return JsonParseError("Invalid snapshot operation in snapshot summary");
-      }
       summary[key] = value.get<std::string>();
-    }
-    // If summary is available but operation is missing, set operation to overwrite.
-    if (!summary.contains(SnapshotSummaryFields::kOperation)) {
-      summary[SnapshotSummaryFields::kOperation] = DataOperation::kOverwrite;
     }
   }
 
@@ -1173,30 +1195,33 @@ Result<std::unique_ptr<Snapshot>> SnapshotFromJson(const nlohmann::json& json) {
   ICEBERG_ASSIGN_OR_RAISE(auto added_rows,
                           GetJsonIntegerOptional<int64_t>(json, kAddedRows));
 
-  if (first_row_id.has_value() && first_row_id.value() < 0) {
-    return JsonParseError("Invalid first-row-id (cannot be negative): {}",
-                          first_row_id.value());
-  }
-  if (added_rows.has_value() && added_rows.value() < 0) {
-    return JsonParseError("Invalid added-rows (cannot be negative): {}",
-                          added_rows.value());
-  }
-  if (first_row_id.has_value() && !added_rows.has_value()) {
-    return JsonParseError("Invalid added-rows (required when first-row-id is set): null");
-  }
-  if (!first_row_id.has_value()) {
-    added_rows = std::nullopt;
+  std::optional<int64_t> root_size_in_bytes;
+  if (root_manifest.has_value()) {
+    ICEBERG_ASSIGN_OR_RAISE(root_size_in_bytes,
+                            GetJsonIntegerOptional<int64_t>(json, kRootSizeInBytes));
+  } else if (summary_json.has_value()) {
+    summary.try_emplace(SnapshotSummaryFields::kOperation, DataOperation::kOverwrite);
   }
 
   ICEBERG_ASSIGN_OR_RAISE(auto schema_id,
                           GetJsonIntegerOptional<int32_t>(json, kSchemaId));
   ICEBERG_ASSIGN_OR_RAISE(auto key_id, GetJsonValueOptional<std::string>(json, kKeyId));
 
-  return std::make_unique<Snapshot>(
+  auto snapshot = std::make_unique<Snapshot>(
       snapshot_id, parent_snapshot_id,
       sequence_number.value_or(TableMetadata::kInitialSequenceNumber), timestamp_ms,
-      manifest_list, std::move(summary), schema_id, first_row_id, added_rows,
-      std::move(key_id));
+      std::move(manifest_list).value_or(""), std::move(summary), schema_id, first_row_id,
+      added_rows, std::move(key_id), std::move(root_manifest), root_size_in_bytes);
+  if (!snapshot->root_manifest) {
+    // Reject negative added-rows even when first-row-id is absent.
+    if (auto status = snapshot->Validate(); !status) {
+      return JsonParseError(std::move(status.error().message));
+    }
+    if (!first_row_id) {
+      snapshot->added_rows.reset();
+    }
+  }
+  return snapshot;
 }
 
 nlohmann::json ToJson(const BlobMetadata& blob_metadata) {
@@ -1411,7 +1436,7 @@ Result<nlohmann::json> ToJson(const TableMetadata& table_metadata) {
   json[kProperties] = table_metadata.properties.configs();
 
   if (std::ranges::any_of(table_metadata.snapshots, [&](const auto& snapshot) {
-        return snapshot->snapshot_id == table_metadata.current_snapshot_id;
+        return snapshot && snapshot->snapshot_id == table_metadata.current_snapshot_id;
       })) {
     json[kCurrentSnapshotId] = table_metadata.current_snapshot_id;
   } else {
@@ -1423,7 +1448,12 @@ Result<nlohmann::json> ToJson(const TableMetadata& table_metadata) {
   }
 
   json[kRefs] = ToJsonMap(table_metadata.refs);
-  json[kSnapshots] = ToJsonList(table_metadata.snapshots);
+  auto snapshots_json = nlohmann::json::array();
+  for (const auto& snapshot : table_metadata.snapshots) {
+    ICEBERG_PRECHECK(snapshot != nullptr, "Cannot write null snapshot");
+    snapshots_json.push_back(ToJson(*snapshot));
+  }
+  json[kSnapshots] = std::move(snapshots_json);
   json[kStatistics] = ToJsonList(table_metadata.statistics);
   json[kPartitionStatistics] = ToJsonList(table_metadata.partition_statistics);
   if (!table_metadata.encryption_keys.empty()) {
@@ -1464,9 +1494,11 @@ Result<std::shared_ptr<Schema>> ParseSchemas(
 
     ICEBERG_ASSIGN_OR_RAISE(current_schema_id,
                             GetJsonInteger<int32_t>(json, kCurrentSchemaId));
+    // In v4, primary-key constraints replace schema identifier fields.
+    const bool read_identifier_fields = format_version < kMinFormatVersionConstraints;
     for (const auto& schema_json : schema_array) {
       ICEBERG_ASSIGN_OR_RAISE(std::shared_ptr<Schema> schema,
-                              SchemaFromJson(schema_json));
+                              ParseSchema(schema_json, read_identifier_fields));
       ICEBERG_RETURN_UNEXPECTED(schema->Validate(format_version));
       if (schema->schema_id() == current_schema_id) {
         current_schema = schema;
@@ -1612,8 +1644,23 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataFromJson(const nlohmann::jso
 
   ICEBERG_ASSIGN_OR_RAISE(table_metadata->table_uuid,
                           GetJsonValueOrDefault<std::string>(json, kTableUuid));
+  if (format_version >= kMinFormatVersionConstraints) {
+    ICEBERG_ASSIGN_OR_RAISE(
+        auto constraints,
+        GetJsonValueOptional<nlohmann::json::array_t>(json, kConstraints));
+    if (constraints && !constraints->empty()) {
+      return NotSupported("Table constraints are not supported yet");
+    }
+    ICEBERG_ASSIGN_OR_RAISE(auto last_constraint_id,
+                            GetJsonIntegerOptional<int32_t>(json, kLastConstraintId));
+    if (last_constraint_id.value_or(0) != 0) {
+      return NotSupported("Table constraint IDs are not supported yet");
+    }
+  }
   ICEBERG_ASSIGN_OR_RAISE(table_metadata->location,
-                          GetJsonValue<std::string>(json, kLocation));
+                          format_version >= kMinFormatVersionOptionalLocation
+                              ? GetJsonValueOrDefault<std::string>(json, kLocation)
+                              : GetJsonValue<std::string>(json, kLocation));
 
   if (table_metadata->format_version > 1) {
     ICEBERG_ASSIGN_OR_RAISE(table_metadata->last_sequence_number,

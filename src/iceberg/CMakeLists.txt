@@ -461,6 +461,17 @@ if(ICEBERG_BUILD_BUNDLE)
         target_compile_definitions(${target} PRIVATE ICEBERG_ENCRYPTION_ENABLED=0)
       endif()
       if(ICEBERG_S3)
+        if(ARROW_VENDORED)
+          target_link_libraries(${target} PUBLIC arrow_s3_static)
+        elseif(target STREQUAL "iceberg_bundle_static")
+          target_link_libraries(${target}
+                                PUBLIC "$<IF:$<TARGET_EXISTS:ArrowS3::arrow_s3_static>,ArrowS3::arrow_s3_static,ArrowS3::arrow_s3_shared>"
+          )
+        else()
+          target_link_libraries(${target}
+                                PUBLIC "$<IF:$<TARGET_EXISTS:ArrowS3::arrow_s3_shared>,ArrowS3::arrow_s3_shared,ArrowS3::arrow_s3_static>"
+          )
+        endif()
         target_compile_definitions(${target}
                                    PUBLIC "$<BUILD_INTERFACE:ICEBERG_S3_ENABLED=1>")
       else()

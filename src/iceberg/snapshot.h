@@ -417,6 +417,16 @@ struct ICEBERG_EXPORT Snapshot {
   /// encrypted key metadata of the manifest list. Set only for encrypted tables.
   std::optional<std::string> key_id;
 
+  /// Location of the root manifest for a snapshot written in format version 4
+  /// or later. Mutually exclusive with manifest_list. Snapshots written in
+  /// earlier formats retain their manifest list after a table upgrade.
+  std::optional<std::string> root_manifest;
+  /// Size of the root manifest in bytes. Required when root_manifest is set.
+  std::optional<int64_t> root_size_in_bytes;
+
+  /// \brief Validate the snapshot metadata.
+  Status Validate() const;
+
   /// \brief Create a new Snapshot instance with validation on the inputs.
   static Result<std::unique_ptr<Snapshot>> Make(
       int64_t sequence_number, int64_t snapshot_id,
