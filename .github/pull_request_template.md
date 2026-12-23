@@ -12,6 +12,11 @@ Keep it brief and skip any sections that don't apply.
 
 ### How were these changes tested?
 
+<!--
+Describe the tests added or updated and the behavior they cover, or identify relevant existing tests.
+Do not include local test run results, such as pass/fail counts or test logs.
+-->
+
 ### Are there any user-facing changes?
 
 <!-- For example, changes to a public API or the default behavior of a table scan. -->
