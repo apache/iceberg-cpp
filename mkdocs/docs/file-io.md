@@ -168,3 +168,43 @@ them to the table's FileIO. A custom FileIO selected through `io-impl` must
 implement `SupportsStorageCredentials`; otherwise table access with vended
 credentials is unsupported. With automatic resolution, `ResolvingFileIO`
 forwards credentials to registered delegates that support them.
+
+## Manifest content caching
+
+Tables can cache published manifests and manifest lists. Writers must use a fresh
+path for each new file, even after an earlier file has been deleted. Multiple
+snapshots may reference the same immutable file.
+
+Per-table cache settings come from `FileIO::properties()`. REST catalogs merge
+catalog and table I/O settings into the table's `FileIO`. Applications that
+inject a `FileIO` supply these settings through its `properties()` method.
+
+| Property | Default |
+|---|---|
+| `io.manifest.cache-enabled` | `false` |
+| `io.manifest.cache.max-total-bytes` | `104857600` (100 MiB) |
+| `io.manifest.cache.max-content-length` | `8388608` (8 MiB) |
+
+Independent table loads have separate caches and byte budgets. A table and its
+manifest I/O adapters share ownership of its cache. The process-wide registry
+tracks the cache through a weak reference once it stores its first file.
+Destroying the last cache handle frees its slot.
+
+By default, at most eight caches retain files at once. Call
+`iceberg::SetManifestCacheLimit(max_caches)` from
+`iceberg/util/content_cache.h` with a positive integer to change the
+limit. Lowering it immediately evicts the least recently used caches, even if
+their tables are still loaded. The next cacheable insertion repopulates an
+evicted cache. Active readers and input files can still hold bytes after
+eviction, and concurrent load buffers are outside the retained byte budget.
+
+When a transaction abort or snapshot expiration deletes a manifest or manifest
+list, cleanup goes directly to storage. Cached bytes remain readable until
+LRU eviction or destruction of the cache. Active readers can finish with bytes
+they already hold.
+
+Refresh and transaction commit can reuse a table's cache when the table UUID,
+cache settings, and `FileIO` instance match. A replacement `FileIO` starts
+with a fresh cache, including when it carries rotated credentials. A cached
+`FileIO` must continue to resolve paths in the same storage namespace.
+Data files and table metadata JSON continue to use storage I/O directly.

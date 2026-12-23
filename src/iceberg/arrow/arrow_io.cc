@@ -427,18 +427,22 @@ class ArrowInputFile : public InputFile {
     if (file_size_.has_value()) {
       return *file_size_;
     }
-    ICEBERG_ARROW_ASSIGN_OR_RETURN(auto info, fs_->GetFileInfo(path_));
-    if (info.type() == ::arrow::fs::FileType::NotFound) {
-      return IOError("File does not exist: {}", location_);
+    auto info = fs_->GetFileInfo(path_);
+    if (info.ok()) {
+      if (info->type() == ::arrow::fs::FileType::NotFound) {
+        return IOError("File does not exist: {}", location_);
+      }
+      if (info->type() == ::arrow::fs::FileType::Directory) {
+        return IOError("Not a regular file: {}", location_);
+      }
+      if (info->type() == ::arrow::fs::FileType::File &&
+          info->size() != ::arrow::fs::kNoSize) {
+        return info->size();
+      }
     }
-    if (info.type() != ::arrow::fs::FileType::File) {
-      return IOError("Not a regular file: {}", location_);
-    }
-    if (info.size() != ::arrow::fs::kNoSize) {
-      return info.size();
-    }
-    // Some filesystems report a file without a size.
-    ICEBERG_ARROW_ASSIGN_OR_RETURN(auto input, fs_->OpenInputFile(info));
+    // A readable file may have no stat information or an unknown type.
+    ::arrow::fs::FileInfo file_info(path_, ::arrow::fs::FileType::File);
+    ICEBERG_ARROW_ASSIGN_OR_RETURN(auto input, fs_->OpenInputFile(file_info));
     auto size_result = input->GetSize();
     auto close_status = input->Close();
     if (!size_result.ok() && !close_status.ok()) {
@@ -633,9 +637,10 @@ std::unique_ptr<FileIO> ArrowFileSystemFileIO::MakeMockFileIO() {
           std::chrono::system_clock::now()));
 }
 
-std::unique_ptr<FileIO> ArrowFileSystemFileIO::MakeLocalFileIO() {
+std::unique_ptr<FileIO> ArrowFileSystemFileIO::MakeLocalFileIO(
+    std::unordered_map<std::string, std::string> properties) {
   return std::make_unique<ArrowFileSystemFileIO>(
-      std::make_shared<::arrow::fs::LocalFileSystem>());
+      std::make_shared<::arrow::fs::LocalFileSystem>(), std::move(properties));
 }
 
 std::unique_ptr<FileIO> MakeMockFileIO() {

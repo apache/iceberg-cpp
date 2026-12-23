@@ -1130,7 +1130,7 @@ TEST_F(ExpireSnapshotsCleanupTest, PlannedManifestsTaskReadsExpiredListUntilClea
   batch.release(&batch);
   rows.release(&rows);
 
-  table_->ClearManifestCache();
+  internal::ClearManifestCache(*table_);
   EXPECT_FALSE(task->Open(128).has_value());
 }
 
@@ -1196,7 +1196,7 @@ TEST_P(ExpirationLifecycleTest, LaterReferencesSuppressPhysicalDeletion) {
               HasValue(::testing::Eq(manifest_bytes)));
   EXPECT_THAT(manifest_io->ReadFile(expired_list, std::nullopt),
               HasValue(::testing::Eq(list_bytes)));
-  table_->ClearManifestCache();
+  internal::ClearManifestCache(*table_);
   EXPECT_FALSE(manifest_io->ReadFile(manifest_path, std::nullopt).has_value());
   EXPECT_FALSE(manifest_io->ReadFile(expired_list, std::nullopt).has_value());
   if (custom_delete) {

@@ -26,6 +26,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <arrow/filesystem/type_fwd.h>
@@ -75,16 +77,23 @@ OpenArrowOutputStream(const std::shared_ptr<FileIO>& io, const std::string& path
 /// \brief A concrete implementation of FileIO for Arrow file system.
 class ICEBERG_BUNDLE_EXPORT ArrowFileSystemFileIO : public FileIO {
  public:
-  explicit ArrowFileSystemFileIO(std::shared_ptr<::arrow::fs::FileSystem> arrow_fs)
-      : arrow_fs_(std::move(arrow_fs)) {}
+  explicit ArrowFileSystemFileIO(
+      std::shared_ptr<::arrow::fs::FileSystem> arrow_fs,
+      std::unordered_map<std::string, std::string> properties = {})
+      : arrow_fs_(std::move(arrow_fs)), properties_(std::move(properties)) {}
 
   /// \brief Make an in-memory FileIO backed by arrow::fs::internal::MockFileSystem.
   static std::unique_ptr<FileIO> MakeMockFileIO();
 
   /// \brief Make a local FileIO backed by arrow::fs::LocalFileSystem.
-  static std::unique_ptr<FileIO> MakeLocalFileIO();
+  static std::unique_ptr<FileIO> MakeLocalFileIO(
+      std::unordered_map<std::string, std::string> properties = {});
 
   ~ArrowFileSystemFileIO() override = default;
+
+  const std::unordered_map<std::string, std::string>& properties() const override {
+    return properties_;
+  }
 
   /// \brief Create an input file handle for the given location.
   Result<std::unique_ptr<InputFile>> NewInputFile(std::string file_location) override;
@@ -117,6 +126,7 @@ class ICEBERG_BUNDLE_EXPORT ArrowFileSystemFileIO : public FileIO {
   Result<std::string> ResolvePath(const std::string& file_location);
 
   std::shared_ptr<::arrow::fs::FileSystem> arrow_fs_;
+  const std::unordered_map<std::string, std::string> properties_;
 };
 
 }  // namespace iceberg::arrow

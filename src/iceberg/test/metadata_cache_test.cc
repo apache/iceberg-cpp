@@ -46,6 +46,7 @@
 #include "iceberg/test/matchers.h"
 #include "iceberg/test/mock_catalog.h"
 #include "iceberg/test/mock_io.h"
+#include "iceberg/util/content_cache.h"
 #include "iceberg/util/macros.h"
 
 namespace iceberg::internal {
@@ -1101,7 +1102,7 @@ TEST(MetadataCacheTest, TableClearsCachedContent) {
       MakeCachedTable(file_io, {{ContentCacheProperties::kEnabled.key(), "true"}}));
   ASSERT_THAT(ReadCached(*internal::ManifestIO(*table), "snap.avro"), IsOk());
 
-  table->ClearManifestCache();
+  internal::ClearManifestCache(*table);
 
   ASSERT_THAT(ReadCached(*internal::ManifestIO(*table), "snap.avro"), IsOk());
   ASSERT_THAT(ReadCached(*internal::ManifestIO(*table), "snap.avro"), IsOk());
@@ -1183,7 +1184,7 @@ TEST(MetadataCacheTest, DisabledTableUsesStorageDirectly) {
   CountingMockFileIO io;
   io.AddFile("manifest.avro", "manifest");
   ICEBERG_UNWRAP_OR_FAIL(auto table, MakeCachedTable(io));
-  EXPECT_FALSE(table->ManifestCacheEnabled());
+  EXPECT_EQ(internal::ManifestIO(*table), table->io());
   EXPECT_EQ(internal::ManifestIO(*table), table->io());
   ASSERT_THAT(ReadCached(*internal::ManifestIO(*table), "manifest.avro"), IsOk());
   ASSERT_THAT(ReadCached(*internal::ManifestIO(*table), "manifest.avro"), IsOk());
@@ -1195,7 +1196,7 @@ TEST(MetadataCacheTest, TablePropertiesDoNotEnableManifestCache) {
   ICEBERG_UNWRAP_OR_FAIL(
       auto table, MakeCachedTable(io, {}, "metadata.json",
                                   {{ContentCacheProperties::kEnabled.key(), "true"}}));
-  EXPECT_FALSE(table->ManifestCacheEnabled());
+  EXPECT_EQ(internal::ManifestIO(*table), table->io());
   EXPECT_EQ(internal::ManifestIO(*table), table->io());
 }
 
@@ -1212,7 +1213,7 @@ TEST(MetadataCacheTest, TablePropertiesDoNotOverrideFileIOCacheSettings) {
                       {{ContentCacheProperties::kEnabled.key(), "false"},
                        {ContentCacheProperties::kMaxTotalBytes.key(), "invalid"},
                        {ContentCacheProperties::kMaxContentLength.key(), "1"}}));
-  EXPECT_TRUE(table->ManifestCacheEnabled());
+  EXPECT_NE(internal::ManifestIO(*table), table->io());
   ASSERT_THAT(ReadCached(*internal::ManifestIO(*table), "manifest.avro"), IsOk());
   ASSERT_THAT(ReadCached(*internal::ManifestIO(*table), "manifest.avro"), IsOk());
   EXPECT_EQ(io.open_count, 1);
@@ -1271,14 +1272,14 @@ TEST(MetadataCacheTest, LoweringGlobalLimitImmediatelyReleasesOldCacheContent) {
   ContentCacheTestAccess::Insert(first, "first.avro", std::move(content));
   ContentCacheTestAccess::Insert(second, "second.avro",
                                  std::make_shared<const std::vector<std::byte>>(8));
-  ASSERT_THAT(Table::SetManifestCacheLimit(1), IsOk());
+  ASSERT_THAT(SetManifestCacheLimit(1), IsOk());
   EXPECT_TRUE(weak_content.expired());
   EXPECT_TRUE(second->Find("second.avro"));
 }
 
 TEST(MetadataCacheTest, RejectsNonPositiveGlobalLimits) {
-  EXPECT_THAT(Table::SetManifestCacheLimit(0), IsError(ErrorKind::kInvalidArgument));
-  EXPECT_THAT(Table::SetManifestCacheLimit(-1), IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(SetManifestCacheLimit(0), IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(SetManifestCacheLimit(-1), IsError(ErrorKind::kInvalidArgument));
 }
 
 TEST(MetadataCacheTest, ConcurrentReadsSurviveGlobalEviction) {
@@ -1322,7 +1323,7 @@ TEST(MetadataCacheTest, CompatibleRefreshPreservesCachedContent) {
   ASSERT_THAT(table->Refresh(), IsOk());
   ASSERT_THAT(ReadCached(*internal::ManifestIO(*table), "manifest.avro"), IsOk());
   EXPECT_EQ(io.open_count, 1);
-  table->ClearManifestCache();
+  internal::ClearManifestCache(*table);
   ASSERT_THAT(ReadCached(*internal::ManifestIO(*table), "manifest.avro"), IsOk());
   EXPECT_EQ(io.open_count, 2);
 }
@@ -1348,7 +1349,7 @@ TEST(MetadataCacheTest, RepeatedRefreshPreservesCatalogOwnedTable) {
   ASSERT_EQ(loaded->io(), loaded_io);
   ASSERT_THAT(table->Refresh(), IsOk());
   EXPECT_EQ(table->metadata(), loaded_metadata);
-  table->ClearManifestCache();
+  internal::ClearManifestCache(*table);
   ASSERT_NE(internal::ManifestIO(*loaded), nullptr);
   EXPECT_THAT(ReadCached(*internal::ManifestIO(*loaded), "manifest.avro"),
               HasValue(::testing::Eq("manifest")));
@@ -1465,7 +1466,7 @@ TEST(MetadataCacheTest, InvalidCacheLimitsFallBackToStorage) {
           auto table,
           MakeCachedTable(
               io, {{ContentCacheProperties::kEnabled.key(), "true"}, {key, value}}));
-      EXPECT_FALSE(table->ManifestCacheEnabled());
+      EXPECT_EQ(internal::ManifestIO(*table), table->io());
       EXPECT_EQ(internal::ManifestIO(*table), table->io());
     }
   }

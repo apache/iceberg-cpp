@@ -43,6 +43,8 @@ namespace internal {
 class ContentCache;
 // Used by snapshot readers and writers for immutable manifests and manifest lists.
 ICEBERG_EXPORT const std::shared_ptr<FileIO>& ManifestIO(const Table& table);
+// Release retained bytes without changing the table or its FileIO.
+ICEBERG_EXPORT void ClearManifestCache(Table& table);
 }  // namespace internal
 
 /// \brief Represents an Iceberg table
@@ -133,18 +135,6 @@ class ICEBERG_EXPORT Table : public std::enable_shared_from_this<Table> {
 
   /// \brief Returns a FileIO to read and write table data and metadata files
   const std::shared_ptr<FileIO>& io() const;
-
-  /// \brief Return whether this table caches manifest content.
-  /// Per-table cache settings come exclusively from io()->properties().
-  bool ManifestCacheEnabled() const { return content_cache_ != nullptr; }
-
-  /// \brief Release manifest content retained by this table.
-  void ClearManifestCache();
-
-  /// \brief Set the process-wide maximum number of retained manifest caches.
-  /// The limit defaults to 8 and must be positive. Lowering it immediately evicts
-  /// the least recently used caches. Active readers may retain bytes after eviction.
-  static Status SetManifestCacheLimit(int32_t max_caches);
 
   /// \brief Returns the current metadata for this table
   const std::shared_ptr<TableMetadata>& metadata() const;
@@ -274,6 +264,7 @@ class ICEBERG_EXPORT Table : public std::enable_shared_from_this<Table> {
  private:
   friend class Transaction;
   friend const std::shared_ptr<FileIO>& internal::ManifestIO(const Table& table);
+  friend void internal::ClearManifestCache(Table& table);
   Status InitializeManifestCache();
   bool CanReuseManifestCache(const Table& source) const;
   void ReuseManifestCache(const Table& source);

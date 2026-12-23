@@ -603,9 +603,12 @@ Result<std::shared_ptr<Table>> Transaction::Commit() {
     return commit_result;
   }
 
-  commit_result.value()->ReuseManifestCache(*ctx_->table);
-  ctx_->table = std::move(commit_result.value());
   state_ = TransactionState::kCommitted;
+  internal::LogAndIgnoreFailure("Manifest cache reuse", [&]() -> Status {
+    commit_result.value()->ReuseManifestCache(*ctx_->table);
+    return {};
+  });
+  ctx_->table = std::move(commit_result.value());
   FinalizeUpdates(*ctx_->table->metadata());
   return ctx_->table;
 }

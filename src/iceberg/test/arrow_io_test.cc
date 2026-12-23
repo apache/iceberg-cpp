@@ -89,6 +89,21 @@ class TrackingLocalFileSystem : public ::arrow::fs::LocalFileSystem {
   std::vector<std::shared_ptr<::arrow::io::RandomAccessFile>> opened_inputs;
 };
 
+class StatFailureFileSystem : public TrackingLocalFileSystem {
+ public:
+  explicit StatFailureFileSystem(bool fail_stat) : fail_stat_(fail_stat) {}
+  using TrackingLocalFileSystem::GetFileInfo;
+  ::arrow::Result<::arrow::fs::FileInfo> GetFileInfo(const std::string& path) override {
+    if (fail_stat_) {
+      return ::arrow::Status::IOError("stat failed");
+    }
+    return ::arrow::fs::FileInfo(path, ::arrow::fs::FileType::Unknown);
+  }
+
+ private:
+  bool fail_stat_;
+};
+
 class SizeFailureArrowFile : public ::arrow::io::RandomAccessFile {
  public:
   explicit SizeFailureArrowFile(bool fail_close) : fail_close_(fail_close) {}
@@ -483,6 +498,48 @@ TEST_F(LocalFileIOTest, UnhintedHandleObservesAnOverwrite) {
   ASSERT_THAT(stream->ReadFully(0, std::as_writable_bytes(std::span(data))), IsOk());
   EXPECT_EQ(data, "10");
   EXPECT_THAT(stream->Close(), IsOk());
+}
+
+TEST_F(LocalFileIOTest, SizeFallsBackWhenStatFailsOrTypeIsUnknown) {
+  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "hello"), IsOk());
+  for (bool fail_stat : {false, true}) {
+    SCOPED_TRACE(fail_stat);
+    auto fs = std::make_shared<StatFailureFileSystem>(fail_stat);
+    auto io = std::make_shared<arrow::ArrowFileSystemFileIO>(fs);
+    ICEBERG_UNWRAP_OR_FAIL(auto input, io->NewInputFile(temp_filepath_));
+    EXPECT_THAT(input->Size(), HasValue(::testing::Eq(5)));
+    ASSERT_EQ(fs->opened_inputs.size(), 1);
+    EXPECT_TRUE(fs->opened_inputs.back()->closed());
+    ICEBERG_UNWRAP_OR_FAIL(auto stream, input->Open());
+    std::array<std::byte, 5> data;
+    ASSERT_THAT(stream->ReadFully(0, data), IsOk());
+    EXPECT_EQ(std::string(reinterpret_cast<const char*>(data.data()), data.size()),
+              "hello");
+    EXPECT_THAT(stream->Close(), IsOk());
+  }
+}
+
+TEST_F(LocalFileIOTest, RegistryLocalFileIOPreservesCacheProperties) {
+  arrow::RegisterAll();
+  FileIORegistry::Properties properties{
+      {internal::ContentCacheProperties::kEnabled.key(), "true"},
+      {internal::ContentCacheProperties::kMaxTotalBytes.key(), "32"}};
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto loaded, FileIORegistry::Load(FileIORegistry::kArrowLocalFileIO, properties));
+  auto io = std::shared_ptr<FileIO>(std::move(loaded));
+  EXPECT_EQ(io->properties(), properties);
+  ASSERT_THAT(io->WriteFile(temp_filepath_, "manifest"), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table,
+      Table::Make({.ns = {}, .name = "test"}, std::make_shared<TableMetadata>(),
+                  "metadata.json", io, std::make_shared<MockCatalog>()));
+  auto manifest_io = internal::ManifestIO(*table);
+  ASSERT_NE(manifest_io, io);
+  ASSERT_THAT(manifest_io->ReadFile(temp_filepath_, std::nullopt),
+              HasValue(::testing::Eq("manifest")));
+  ASSERT_THAT(io->DeleteFile(temp_filepath_), IsOk());
+  EXPECT_THAT(manifest_io->ReadFile(temp_filepath_, std::nullopt),
+              HasValue(::testing::Eq("manifest")));
 }
 
 TEST_F(LocalFileIOTest, CachedInputCreationUsesFileInfoWithoutOpeningStream) {

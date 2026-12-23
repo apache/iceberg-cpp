@@ -338,7 +338,7 @@ Result<std::unique_ptr<TableScanBuilder<ScanType>>> TableScanBuilder<ScanType>::
   auto builder =
       std::unique_ptr<TableScanBuilder<ScanType>>(new TableScanBuilder<ScanType>(
           table.metadata(), table.io(), table.full_name(), table.reporter()));
-  builder->context_.manifest_io = internal::ManifestIO(table);
+  builder->manifest_io_ = internal::ManifestIO(table);
   return builder;
 }
 
@@ -583,7 +583,12 @@ Result<std::unique_ptr<ScanType>> TableScanBuilder<ScanType>::Build() {
   ICEBERG_RETURN_UNEXPECTED(context_.Validate());
 
   ICEBERG_ASSIGN_OR_RAISE(auto schema, ResolveSnapshotSchema());
-  return ScanType::Make(metadata_, schema.get(), io_, std::move(context_));
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto scan, ScanType::Make(metadata_, schema.get(), io_, std::move(context_)));
+  if (manifest_io_) {
+    scan->manifest_io_ = manifest_io_;
+  }
+  return scan;
 }
 
 // Explicit template instantiations
@@ -597,7 +602,8 @@ TableScan::TableScan(std::shared_ptr<TableMetadata> metadata,
     : metadata_(std::move(metadata)),
       schema_(std::move(schema)),
       io_(std::move(file_io)),
-      context_(std::move(context)) {}
+      context_(std::move(context)),
+      manifest_io_(io_) {}
 
 TableScan::~TableScan() = default;
 

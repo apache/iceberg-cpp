@@ -17,6 +17,8 @@
  * under the License.
  */
 
+#include "iceberg/util/content_cache.h"
+
 #include <algorithm>
 #include <cstring>
 #include <list>
@@ -458,3 +460,12 @@ Result<std::unique_ptr<InputFile>> ContentCache::NewInputFile(
 }
 
 }  // namespace iceberg::internal
+
+namespace iceberg {
+
+Status SetManifestCacheLimit(int32_t max_caches) {
+  ICEBERG_RETURN_UNEXPECTED(internal::ContentCache::SetGlobalCapacity(max_caches));
+  return {};
+}
+
+}  // namespace iceberg

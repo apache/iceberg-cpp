@@ -327,9 +327,6 @@ struct ICEBERG_EXPORT TableScanContext {
   std::string table_name;
   std::shared_ptr<MetricsReporter> metrics_reporter;
 
-  // Table-owned manifest content cache, independent from data-file I/O.
-  std::shared_ptr<FileIO> manifest_io;
-
   // Validate the context parameters to see if they have conflicts.
   [[nodiscard]] Status Validate() const;
 };
@@ -524,6 +521,8 @@ class ICEBERG_TEMPLATE_CLASS_EXPORT TableScanBuilder : public ErrorCollector {
 
   std::shared_ptr<TableMetadata> metadata_;
   std::shared_ptr<FileIO> io_;
+  // Capture the table-owned adapter independently of scan settings.
+  std::shared_ptr<FileIO> manifest_io_;
   internal::TableScanContext context_;
   std::shared_ptr<Schema> snapshot_schema_;
   std::optional<std::vector<std::string>> requested_column_stats_;
@@ -566,13 +565,16 @@ class ICEBERG_EXPORT TableScan {
 
   const std::shared_ptr<TableMetadata> metadata_;
   const std::shared_ptr<Schema> schema_;
-  const std::shared_ptr<FileIO>& manifest_io() const {
-    return context_.manifest_io ? context_.manifest_io : io_;
-  }
+  const std::shared_ptr<FileIO>& manifest_io() const { return manifest_io_; }
 
   const std::shared_ptr<FileIO> io_;
   const internal::TableScanContext context_;
   mutable std::shared_ptr<Schema> projected_schema_;
+
+ private:
+  template <typename ScanType>
+  friend class TableScanBuilder;
+  std::shared_ptr<FileIO> manifest_io_;
 };
 
 /// \brief A base template class for incremental scans that read changes between

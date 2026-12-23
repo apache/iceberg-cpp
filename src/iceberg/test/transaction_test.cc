@@ -99,7 +99,7 @@ TEST_F(TransactionTest, CommitPreservesTableManifestContentCache) {
   auto& io = static_cast<FileIOWithProperties<arrow::ArrowFileSystemFileIO>&>(*file_io_);
   io.config["io.manifest.cache-enabled"] = "true";
   ICEBERG_UNWRAP_OR_FAIL(table_, catalog_->LoadTable(table_ident_));
-  ASSERT_TRUE(table_->ManifestCacheEnabled());
+  ASSERT_NE(internal::ManifestIO(*table_), table_->io());
 
   const auto manifest_path = table_location_ + "/metadata/cached-manifest.avro";
   ASSERT_THAT(file_io_->WriteFile(manifest_path, "manifest bytes"), IsOk());

@@ -344,7 +344,7 @@ TEST_F(FastAppendTest, AbortDeletesStagedManifestsAndPreservesCachedBytes) {
   auto& io = static_cast<FileIOWithProperties<arrow::ArrowFileSystemFileIO>&>(*file_io_);
   io.config["io.manifest.cache-enabled"] = "true";
   ICEBERG_UNWRAP_OR_FAIL(table_, catalog_->LoadTable(table_ident_));
-  ASSERT_TRUE(table_->ManifestCacheEnabled());
+  ASSERT_NE(internal::ManifestIO(*table_), table_->io());
   const auto& manifest_io = internal::ManifestIO(*table_);
   ICEBERG_UNWRAP_OR_FAIL(auto txn, table_->NewTransaction());
   ICEBERG_UNWRAP_OR_FAIL(auto append, txn->NewFastAppend());
@@ -368,7 +368,7 @@ TEST_F(FastAppendTest, AbortDeletesStagedManifestsAndPreservesCachedBytes) {
     EXPECT_THAT(manifest_io->ReadFile(staged[i], std::nullopt),
                 HasValue(::testing::Eq(contents[i])));
   }
-  table_->ClearManifestCache();
+  internal::ClearManifestCache(*table_);
   for (const auto& path : staged) {
     EXPECT_FALSE(manifest_io->ReadFile(path, std::nullopt).has_value());
   }
@@ -377,7 +377,7 @@ TEST_F(FastAppendTest, AbortDeletesStagedManifestsAndPreservesCachedBytes) {
 TEST_F(FastAppendTest, InvalidManifestCacheSettingsDoNotDeleteCommittedFiles) {
   auto& io = static_cast<FileIOWithProperties<arrow::ArrowFileSystemFileIO>&>(*file_io_);
   io.config = {{"io.manifest.cache-enabled", "true"},
-               {"io.manifest.cache.max-total-bytes", "invalid"}};
+               {"io.manifest.cache.max-total-bytes", "0"}};
   ICEBERG_UNWRAP_OR_FAIL(table_, catalog_->LoadTable(table_ident_));
   ICEBERG_UNWRAP_OR_FAIL(auto txn, table_->NewTransaction());
   ICEBERG_UNWRAP_OR_FAIL(auto append, txn->NewFastAppend());
@@ -385,9 +385,10 @@ TEST_F(FastAppendTest, InvalidManifestCacheSettingsDoNotDeleteCommittedFiles) {
   ASSERT_THAT(append->Commit(), IsOk());
 
   ICEBERG_UNWRAP_OR_FAIL(auto committed, txn->Commit());
-  EXPECT_FALSE(committed->ManifestCacheEnabled());
+  EXPECT_EQ(internal::ManifestIO(*committed), committed->io());
   ICEBERG_UNWRAP_OR_FAIL(auto reloaded, catalog_->LoadTable(table_ident_));
   ICEBERG_UNWRAP_OR_FAIL(auto snapshot, reloaded->current_snapshot());
+  EXPECT_THAT(file_io_->ReadFile(snapshot->manifest_list, std::nullopt), IsOk());
   SnapshotReader reader(snapshot.get());
   ICEBERG_UNWRAP_OR_FAIL(auto manifests, reader.Manifests(file_io_));
   ASSERT_FALSE(manifests.empty());

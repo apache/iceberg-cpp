@@ -126,13 +126,10 @@ const std::shared_ptr<FileIO>& internal::ManifestIO(const Table& table) {
   return table.manifest_io_;
 }
 
-void Table::ClearManifestCache() {
-  if (content_cache_) content_cache_->Clear();
-}
-
-Status Table::SetManifestCacheLimit(int32_t max_caches) {
-  ICEBERG_RETURN_UNEXPECTED(internal::ContentCache::SetGlobalCapacity(max_caches));
-  return {};
+void internal::ClearManifestCache(Table& table) {
+  if (table.content_cache_) {
+    table.content_cache_->Clear();
+  }
 }
 
 bool Table::CanReuseManifestCache(const Table& source) const {
