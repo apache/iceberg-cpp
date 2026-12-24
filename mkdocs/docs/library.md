@@ -48,6 +48,15 @@ These optional catalog libraries cover REST, Hive Metastore, and SQL databases.
 Each depends on `iceberg` and its own client libraries, not on `iceberg_data` or
 `iceberg_bundle`.
 
+### `iceberg_kms`
+
+This optional library holds the AWS KMS client, built on the AWS SDK for C++. It
+needs a system AWS SDK with the `kms` component, because the AWS SDK that Arrow
+bundles for S3 does not include it. Java also ships Google Cloud KMS and Azure Key
+Vault clients built on those clouds' SDKs; iceberg-cpp does not, because they would
+add google-cloud-cpp and azure-sdk-for-cpp as dependencies. Applications can
+register clients backed by those SDKs with `KmsRegistry::Register`.
+
 ## Source and header ownership
 
 Production files are kept in the directory for the library that builds them:
@@ -79,3 +88,5 @@ follows:
   `iceberg::avro::RegisterAll()`.
 - Parquet readers and writers are registered by
   `iceberg::parquet::RegisterAll()`.
+- The AWS KMS client is registered as `aws` in `KmsRegistry` when `iceberg_kms`
+  is loaded, or by `iceberg::kms::RegisterAwsKeyManagementClient()`.

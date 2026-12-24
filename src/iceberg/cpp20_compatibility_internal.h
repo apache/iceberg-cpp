@@ -94,6 +94,8 @@
 #include "iceberg/inspect/metadata_table.h"
 #include "iceberg/inspect/refs_table.h"
 #include "iceberg/inspect/snapshots_table.h"
+#include "iceberg/kms/aws_key_management_client.h"
+#include "iceberg/kms/iceberg_kms_export.h"
 #include "iceberg/labels.h"
 #include "iceberg/location_provider.h"
 #include "iceberg/logging/cerr_logger.h"
