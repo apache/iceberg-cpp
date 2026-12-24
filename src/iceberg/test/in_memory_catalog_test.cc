@@ -42,6 +42,7 @@
 #include "iceberg/test/mock_io.h"
 #include "iceberg/test/test_resource.h"
 #include "iceberg/transaction.h"
+#include "iceberg/transform.h"
 #include "iceberg/update/update_properties.h"
 #include "iceberg/util/uuid.h"
 
@@ -485,6 +486,32 @@ TEST_F(InMemoryCatalogTest, StageCreateTable) {
 
   auto commit_res = staged_table2->Commit();
   EXPECT_THAT(commit_res, IsError(ErrorKind::kAlreadyExists));
+}
+
+TEST_F(InMemoryCatalogTest, StageCreatePartitionedTable) {
+  TableIdentifier table_ident{.ns = {}, .name = "t1"};
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeRequired(1, "x", int64())},
+      /*schema_id=*/1);
+  ICEBERG_UNWRAP_OR_FAIL(auto partitioned_spec_unique,
+                         PartitionSpec::Make(0, {PartitionField(1, 1000, "x_bucket",
+                                                                Transform::Bucket(8))}));
+  std::shared_ptr<PartitionSpec> partitioned_spec(std::move(partitioned_spec_unique));
+  auto sort_order = SortOrder::Unsorted();
+
+  // A partitioned staged create must commit the partitioned spec, not
+  // silently fall back to unpartitioned because the spec id is still 0.
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto staged_table,
+      catalog_->StageCreateTable(table_ident, schema, partitioned_spec, sort_order,
+                                 GenerateTestTableLocation(table_ident.name), {}));
+  ICEBERG_UNWRAP_OR_FAIL(auto created_table, staged_table->Commit());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto loaded, catalog_->LoadTable(table_ident));
+  ICEBERG_UNWRAP_OR_FAIL(auto spec, loaded->metadata()->PartitionSpec());
+  EXPECT_FALSE(spec->IsUnpartitioned());
+  ASSERT_EQ(spec->fields().size(), 1);
+  EXPECT_EQ(spec->fields()[0].name(), "x_bucket");
 }
 
 TEST_F(InMemoryCatalogTest, DropTable) {
