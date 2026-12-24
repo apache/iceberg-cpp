@@ -159,7 +159,7 @@ jobs:
         shell: bash
         env:
           # Enables the Homebrew keg-only OpenSSL lookup, which only runs on macOS.
-          ICEBERG_EXTRA_CMAKE_ARGS: "-DICEBERG_CXX20_COMPAT=ON -DICEBERG_ENCRYPTION=ON"
+          ICEBERG_EXTRA_CMAKE_ARGS: "-DICEBERG_CXX20_COMPAT=ON -DICEBERG_ENCRYPTION=ON -DICEBERG_BUILD_CLI=ON"
         run: |
           ci/scripts/build_iceberg.sh \
             --source-dir "$(pwd)" \
@@ -230,7 +230,7 @@ jobs:
       - name: Build Iceberg
         shell: pwsh
         env:
-          ICEBERG_EXTRA_CMAKE_ARGS: "-DICEBERG_CXX20_COMPAT=ON -DICEBERG_ENCRYPTION=ON"
+          ICEBERG_EXTRA_CMAKE_ARGS: "-DICEBERG_CXX20_COMPAT=ON -DICEBERG_ENCRYPTION=ON -DICEBERG_BUILD_CLI=ON"
         run: |
           $ErrorActionPreference = "Stop"
           bash -lc '
