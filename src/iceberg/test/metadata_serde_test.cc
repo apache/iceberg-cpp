@@ -320,6 +320,8 @@ TEST(MetadataSerdeTest, DeserializeV1RejectsPartiallyMissingPartitionFieldIds) {
       {.position = 1, .field_id = 1000},
       {.position = 1, .field_id = 1001},
       {.position = 0, .field_id = 1001},
+      // An explicit -1 is not a missing ID.
+      {.position = 0, .field_id = -1},
   };
   constexpr std::string_view kExpectedError = "missing field IDs: 1 missing of 2 fields";
 
@@ -339,6 +341,26 @@ TEST(MetadataSerdeTest, DeserializeV1RejectsPartiallyMissingPartitionFieldIds) {
     EXPECT_THAT(legacy_result, IsError(ErrorKind::kJsonParseError));
     EXPECT_THAT(legacy_result, HasErrorMessage(kExpectedError));
   }
+}
+
+TEST(MetadataSerdeTest, DeserializeV1RejectsNonArrayPartitionFields) {
+  constexpr std::string_view kExpectedError =
+      "Cannot parse partition fields from non-array (JSON value of type object)";
+
+  auto json = V1MetadataWithoutPartitionFieldIdsJson();
+  const nlohmann::json object_fields = {{"b", json["partition-spec"][0]},
+                                        {"a", json["partition-spec"][1]}};
+  json["partition-specs"][1]["fields"] = object_fields;
+  auto result = TableMetadataFromJson(json);
+  EXPECT_THAT(result, IsError(ErrorKind::kJsonParseError));
+  EXPECT_THAT(result, HasErrorMessage(kExpectedError));
+
+  auto legacy_json = V1MetadataWithoutPartitionFieldIdsJson();
+  legacy_json.erase("partition-specs");
+  legacy_json["partition-spec"] = object_fields;
+  auto legacy_result = TableMetadataFromJson(legacy_json);
+  EXPECT_THAT(legacy_result, IsError(ErrorKind::kJsonParseError));
+  EXPECT_THAT(legacy_result, HasErrorMessage(kExpectedError));
 }
 
 TEST(MetadataSerdeTest, DeserializeV2RejectsPartitionSpecsWithoutFieldIds) {
