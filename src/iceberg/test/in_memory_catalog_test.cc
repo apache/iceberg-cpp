@@ -509,9 +509,8 @@ TEST_F(InMemoryCatalogTest, StageCreatePartitionedTable) {
 
   ICEBERG_UNWRAP_OR_FAIL(auto loaded, catalog_->LoadTable(table_ident));
   ICEBERG_UNWRAP_OR_FAIL(auto spec, loaded->metadata()->PartitionSpec());
-  EXPECT_FALSE(spec->IsUnpartitioned());
-  ASSERT_EQ(spec->fields().size(), 1);
-  EXPECT_EQ(spec->fields()[0].name(), "x_bucket");
+  EXPECT_EQ(*spec, *partitioned_spec);
+  EXPECT_EQ(loaded->metadata()->last_partition_id, 1000);
 }
 
 TEST_F(InMemoryCatalogTest, DropTable) {
