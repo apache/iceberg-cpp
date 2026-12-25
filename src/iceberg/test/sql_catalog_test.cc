@@ -41,14 +41,18 @@
 #include "iceberg/catalog/sql/connection_uri_internal.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/schema.h"
+#include "iceberg/snapshot.h"
 #include "iceberg/sort_order.h"
 #include "iceberg/table.h"
 #include "iceberg/table_identifier.h"
 #include "iceberg/table_metadata.h"
+#include "iceberg/table_requirement.h"
+#include "iceberg/table_update.h"
 #include "iceberg/test/matchers.h"
 #include "iceberg/transaction.h"
 #include "iceberg/type.h"
 #include "iceberg/update/update_properties.h"
+#include "iceberg/util/timepoint.h"
 
 namespace iceberg::sql {
 
@@ -295,6 +299,62 @@ TEST_F(SqlCatalogTest, TableLifecycle) {
   EXPECT_THAT(catalog_->DropTable(renamed, /*purge=*/false), IsOk());
   EXPECT_THAT(catalog_->TableExists(renamed), HasValue(::testing::Eq(false)));
   EXPECT_THAT(catalog_->DropTable(renamed, false), IsError(ErrorKind::kNoSuchTable));
+}
+
+TEST_F(SqlCatalogTest, UpdateTableStopsOnRetryableAddSnapshotError) {
+  Namespace ns{{"db"}};
+  ASSERT_THAT(catalog_->CreateNamespace(ns, {}), IsOk());
+  TableIdentifier ident{.ns = ns, .name = "t1"};
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table,
+      catalog_->CreateTable(ident, MakeSchema(), PartitionSpec::Unpartitioned(),
+                            SortOrder::Unsorted(), MakeTableLocation(ident.name),
+                            {{"format-version", "3"}}));
+
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto staged_snapshot,
+      Snapshot::Make(/*sequence_number=*/1, /*snapshot_id=*/101,
+                     /*parent_snapshot_id=*/std::nullopt, TimePointMsFromUnixMs(1000),
+                     DataOperation::kAppend, /*summary=*/{},
+                     table->metadata()->current_schema_id,
+                     "s3://bucket/manifest-list-1.avro", /*first_row_id=*/0,
+                     /*added_rows=*/10));
+  std::vector<std::unique_ptr<TableRequirement>> stage_requirements;
+  stage_requirements.push_back(
+      std::make_unique<table::AssertUUID>(table->metadata()->table_uuid));
+  std::vector<std::unique_ptr<TableUpdate>> stage_updates;
+  stage_updates.push_back(
+      std::make_unique<table::AddSnapshot>(std::move(staged_snapshot)));
+  ASSERT_THAT(catalog_->UpdateTable(ident, stage_requirements, stage_updates), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto conflicting_snapshot,
+      Snapshot::Make(/*sequence_number=*/1, /*snapshot_id=*/102,
+                     /*parent_snapshot_id=*/std::nullopt, TimePointMsFromUnixMs(2000),
+                     DataOperation::kAppend, /*summary=*/{},
+                     table->metadata()->current_schema_id,
+                     "s3://bucket/manifest-list-2.avro", /*first_row_id=*/0,
+                     /*added_rows=*/5));
+  std::vector<std::unique_ptr<TableRequirement>> requirements;
+  requirements.push_back(
+      std::make_unique<table::AssertUUID>(table->metadata()->table_uuid));
+  requirements.push_back(std::make_unique<table::AssertRefSnapshotID>(
+      std::string(SnapshotRef::kMainBranch), std::nullopt));
+  std::vector<std::unique_ptr<TableUpdate>> updates;
+  updates.push_back(
+      std::make_unique<table::AddSnapshot>(std::move(conflicting_snapshot)));
+  updates.push_back(std::make_unique<table::SetSnapshotRef>(
+      std::string(SnapshotRef::kMainBranch), 102, SnapshotRefType::kBranch));
+
+  auto result = catalog_->UpdateTable(ident, requirements, updates);
+  EXPECT_THAT(result, IsError(ErrorKind::kRetryableValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("Cannot add snapshot with sequence number 1"));
+  EXPECT_THAT(result, ::testing::Not(HasErrorMessage("unknown snapshot")));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto loaded, catalog_->LoadTable(ident));
+  EXPECT_EQ(loaded->metadata()->last_sequence_number, 1);
+  EXPECT_EQ(loaded->metadata()->snapshots.size(), 1);
+  EXPECT_TRUE(loaded->metadata()->refs.empty());
 }
 
 class SqlCatalogFormatVersionTest
