@@ -21,6 +21,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <format>
 #include <limits>
 #include <utility>
 
@@ -35,6 +36,8 @@ namespace iceberg {
 namespace {
 
 using namespace std::chrono;  // NOLINT
+
+constexpr int64_t kDaysPer400Years = 146097;
 
 /// Parse a timezone offset of the form "+HH:mm" or "-HH:mm" and return the
 /// offset in microseconds (positive for east of UTC, negative for west).
@@ -212,9 +215,8 @@ Result<YearMonth> GetYearMonth(const Literal& literal, std::string_view unit) {
 
   // Gregorian dates repeat every 400 years. Only pass days in the first
   // cycle from 1970 to chrono so the calendar year always fits in chrono::year.
-  constexpr int64_t kDaysPerCycle = 146097;
-  const auto cycles = FloorDiv(epoch_days, kDaysPerCycle);
-  const auto day_in_cycle = epoch_days - cycles * kDaysPerCycle;
+  const auto cycles = FloorDiv(epoch_days, kDaysPer400Years);
+  const auto day_in_cycle = epoch_days - cycles * kDaysPer400Years;
   const year_month_day ymd{internal::kEpochDays +
                            days{static_cast<int32_t>(day_in_cycle)}};
   const auto years_in_cycle = (ymd.year() - internal::kEpochYmd.year()).count();
@@ -293,31 +295,65 @@ Result<int64_t> TemporalUtils::MicrosToNanos(int64_t micros) {
 }
 
 Result<int32_t> TemporalUtils::ParseDay(std::string_view str) {
-  auto dash1 = str.find('-', (!str.empty() && (str[0] == '-' || str[0] == '+')) ? 1 : 0);
-  auto dash2 = str.find('-', dash1 + 1);
-  if (str.size() < 10 || dash1 == std::string_view::npos ||
-      dash2 == std::string_view::npos) [[unlikely]] {
+  // Like Java's ISO_LOCAL_DATE, the year has at least 4 digits and a year with more
+  // than 4 digits must carry a sign.
+  const bool has_sign = !str.empty() && (str[0] == '-' || str[0] == '+');
+  const size_t year_start = has_sign ? 1 : 0;
+  const auto dash1 = str.find('-', year_start);
+  if (dash1 == std::string_view::npos || str.size() != dash1 + 6 || str[dash1 + 3] != '-')
+      [[unlikely]] {
     return InvalidArgument("Invalid date string: '{}'", str);
   }
-  auto year_str = str.substr(0, dash1);
-  if (!year_str.empty() && year_str[0] == '+') {
-    year_str = year_str.substr(1);
+  const auto year_str = str.substr(year_start, dash1 - year_start);
+  if (year_str.size() < 4 || year_str.size() > 10 || (!has_sign && year_str.size() > 4))
+      [[unlikely]] {
+    return InvalidArgument("Invalid date string: '{}'", str);
   }
-  ICEBERG_ASSIGN_OR_RAISE(auto year_value, StringUtils::ParseNumber<int32_t>(year_str));
-  ICEBERG_ASSIGN_OR_RAISE(auto month_value, StringUtils::ParseNumber<int32_t>(str.substr(
-                                                dash1 + 1, dash2 - dash1 - 1)));
+  ICEBERG_ASSIGN_OR_RAISE(auto year_digits, StringUtils::ParseNumber<uint64_t>(year_str));
+  ICEBERG_ASSIGN_OR_RAISE(auto month_value,
+                          StringUtils::ParseNumber<uint32_t>(str.substr(dash1 + 1, 2)));
   ICEBERG_ASSIGN_OR_RAISE(auto day_value,
-                          StringUtils::ParseNumber<int32_t>(str.substr(dash2 + 1)));
+                          StringUtils::ParseNumber<uint32_t>(str.substr(dash1 + 4, 2)));
+  if (str[0] == '-' && year_digits == 0) [[unlikely]] {
+    return InvalidArgument("Invalid date string: '{}'", str);
+  }
+  const auto year_value = str[0] == '-' ? -static_cast<int64_t>(year_digits)
+                                        : static_cast<int64_t>(year_digits);
 
-  auto ymd = std::chrono::year{year_value} /
-             std::chrono::month{static_cast<unsigned>(month_value)} /
-             std::chrono::day{static_cast<unsigned>(day_value)};
+  // Gregorian dates repeat every 400 years. Only pass a year from the first cycle
+  // after 1970 to chrono so it always fits in chrono::year.
+  const auto cycles = FloorDiv(year_value - 1970, int64_t{400});
+  const auto ymd = year{static_cast<int32_t>(year_value - cycles * 400)} /
+                   month{month_value} / day{day_value};
   if (!ymd.ok()) [[unlikely]] {
     return InvalidArgument("Invalid date: '{}'", str);
   }
 
-  auto days_since_epoch = std::chrono::sys_days{ymd} - internal::kEpochDays;
-  return static_cast<int32_t>(days_since_epoch.count());
+  const auto days_since_epoch =
+      (sys_days{ymd} - internal::kEpochDays).count() + cycles * kDaysPer400Years;
+  if (days_since_epoch > std::numeric_limits<int32_t>::max() ||
+      days_since_epoch < std::numeric_limits<int32_t>::min()) [[unlikely]] {
+    return InvalidArgument("Date is out of range: '{}'", str);
+  }
+  return static_cast<int32_t>(days_since_epoch);
+}
+
+std::string TemporalUtils::FormatDay(int32_t days_since_epoch) {
+  const auto cycles = FloorDiv(int64_t{days_since_epoch}, kDaysPer400Years);
+  const auto day_in_cycle = days_since_epoch - cycles * kDaysPer400Years;
+  const year_month_day ymd{internal::kEpochDays +
+                           days{static_cast<int32_t>(day_in_cycle)}};
+  const auto year_value = cycles * 400 + static_cast<int32_t>(ymd.year());
+  const auto mm = static_cast<unsigned>(ymd.month());
+  const auto dd = static_cast<unsigned>(ymd.day());
+  // Like Java's ISO_LOCAL_DATE: '+' for years after 9999, '-' for years before 0000.
+  if (year_value > 9999) {
+    return std::format("+{}-{:02d}-{:02d}", year_value, mm, dd);
+  }
+  if (year_value < 0) {
+    return std::format("-{:04d}-{:02d}-{:02d}", -year_value, mm, dd);
+  }
+  return std::format("{:04d}-{:02d}-{:02d}", year_value, mm, dd);
 }
 
 Result<int64_t> TemporalUtils::ParseTime(std::string_view str) {

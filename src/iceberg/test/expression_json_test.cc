@@ -409,6 +409,29 @@ INSTANTIATE_TEST_SUITE_P(
       return info.param.name;
     });
 
+// Like Java's SingleValueParser, years after 9999 or before 0000 carry a sign.
+TEST(LiteralJsonTest, ExtendedYearsRoundTrip) {
+  const std::vector<std::pair<Literal, std::string>> cases = {
+      {Literal::Date(2932896), "9999-12-31"},
+      {Literal::Date(2932897), "+10000-01-01"},
+      {Literal::Date(-719529), "-0001-12-31"},
+      {Literal::Date(std::numeric_limits<int32_t>::max()), "+5881580-07-11"},
+      {Literal::Timestamp(std::numeric_limits<int64_t>::max()),
+       "+294247-01-10T04:00:54.775807"},
+      {Literal::TimestampTz(253402300800000000LL), "+10000-01-01T00:00:00+00:00"},
+      {Literal::TimestampTz(-62167219201000000LL), "-0001-12-31T23:59:59+00:00"},
+      {Literal::TimestampNs(std::numeric_limits<int64_t>::min()),
+       "1677-09-21T00:12:43.145224192"},
+  };
+  for (const auto& [literal, expected] : cases) {
+    ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(literal));
+    EXPECT_EQ(json, nlohmann::json(expected));
+    ICEBERG_UNWRAP_OR_FAIL(auto parsed, LiteralFromJson(json, literal.type().get()));
+    EXPECT_EQ(parsed, literal) << expected;
+  }
+  EXPECT_FALSE(LiteralFromJson(nlohmann::json("12345-01-01"), date().get()).has_value());
+}
+
 // --- LiteralFromJson(json, type) type-aware tests ---
 
 struct LiteralFromJsonTypedParam {
