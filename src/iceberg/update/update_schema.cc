@@ -282,6 +282,178 @@ bool ValidateDefaultLiteral(const Literal& value) {
   return !value.IsNull() && !value.IsAboveMax() && !value.IsBelowMin();
 }
 
+bool SameDefault(const std::shared_ptr<const Literal>& lhs,
+                 const std::shared_ptr<const Literal>& rhs) {
+  if (lhs == nullptr || rhs == nullptr) {
+    return lhs == rhs;
+  }
+  return *lhs == *rhs;
+}
+
+/// \brief Adds the changes that evolve an existing schema into its union with a new
+/// schema, matching fields by name.
+///
+/// This follows Java's UnionByNameVisitor: nested fields are visited before their
+/// parent struct, fields missing from the existing schema are added, and fields present
+/// in both are widened, made optional, or given the new doc and write default. Fields
+/// that exist only in the existing schema are left unchanged.
+class UnionByNameVisitor {
+ public:
+  UnionByNameVisitor(UpdateSchema& update, const Schema& existing_schema,
+                     bool case_sensitive)
+      : update_(update),
+        existing_schema_(existing_schema),
+        case_sensitive_(case_sensitive) {}
+
+  Status Visit(const Schema& new_schema) {
+    return VisitStruct(new_schema, existing_schema_, kTableRootId);
+  }
+
+ private:
+  /// \param existing_id ID of the existing field whose type is `existing_struct`, or
+  /// kTableRootId for the schema itself.
+  Status VisitStruct(const StructType& new_struct, const StructType& existing_struct,
+                     int32_t existing_id) {
+    std::vector<const SchemaField*> partners;
+    partners.reserve(new_struct.fields().size());
+    for (const auto& field : new_struct.fields()) {
+      ICEBERG_ASSIGN_OR_RAISE(
+          auto partner, existing_struct.GetFieldByName(field.name(), case_sensitive_));
+      const SchemaField* existing_field = partner.has_value() ? &partner->get() : nullptr;
+      if (existing_field != nullptr) {
+        ICEBERG_RETURN_UNEXPECTED(VisitNested(field, *existing_field));
+      }
+      partners.push_back(existing_field);
+    }
+
+    for (size_t pos = 0; pos < partners.size(); ++pos) {
+      const auto& field = new_struct.fields()[pos];
+      if (partners[pos] == nullptr) {
+        ICEBERG_RETURN_UNEXPECTED(AddField(existing_id, field));
+      } else {
+        ICEBERG_RETURN_UNEXPECTED(UpdateField(field, *partners[pos]));
+      }
+    }
+    return {};
+  }
+
+  /// \brief Visits the children of a field that exists in both schemas.
+  ///
+  /// Nothing is visited when the field types are of different kinds; UpdateField
+  /// reports that change.
+  Status VisitNested(const SchemaField& new_field, const SchemaField& existing_field) {
+    const auto& new_type = *new_field.type();
+    const auto& existing_type = *existing_field.type();
+    if (!new_type.is_nested() || new_type.type_id() != existing_type.type_id()) {
+      return {};
+    }
+
+    switch (new_type.type_id()) {
+      case TypeId::kStruct:
+        return VisitStruct(internal::checked_cast<const StructType&>(new_type),
+                           internal::checked_cast<const StructType&>(existing_type),
+                           existing_field.field_id());
+      case TypeId::kList: {
+        const auto& new_list = internal::checked_cast<const ListType&>(new_type);
+        const auto& existing_list =
+            internal::checked_cast<const ListType&>(existing_type);
+        ICEBERG_RETURN_UNEXPECTED(
+            VisitNested(new_list.element(), existing_list.element()));
+        return UpdateField(new_list.element(), existing_list.element());
+      }
+      case TypeId::kMap: {
+        const auto& new_map = internal::checked_cast<const MapType&>(new_type);
+        const auto& existing_map = internal::checked_cast<const MapType&>(existing_type);
+        ICEBERG_RETURN_UNEXPECTED(VisitNested(new_map.key(), existing_map.key()));
+        ICEBERG_RETURN_UNEXPECTED(VisitNested(new_map.value(), existing_map.value()));
+        ICEBERG_RETURN_UNEXPECTED(UpdateField(new_map.key(), existing_map.key()));
+        return UpdateField(new_map.value(), existing_map.value());
+      }
+      default:
+        return {};
+    }
+  }
+
+  Status AddField(int32_t parent_id, const SchemaField& field) {
+    std::optional<std::string> parent_name;
+    if (parent_id != kTableRootId) {
+      ICEBERG_ASSIGN_OR_RAISE(auto name, existing_schema_.FindColumnNameById(parent_id));
+      ICEBERG_CHECK(name.has_value(), "Cannot find column name for field id: {}",
+                    parent_id);
+      parent_name = std::string(*name);
+    }
+
+    std::optional<Literal> initial_default;
+    if (field.initial_default() != nullptr) {
+      initial_default = *field.initial_default();
+    }
+    update_.AddColumn(std::optional<std::string_view>(parent_name), field.name(),
+                      field.type(), field.doc(), initial_default);
+
+    // AddColumn uses the initial default as the write default too.
+    if (!SameDefault(field.initial_default(), field.write_default())) {
+      std::string full_name = parent_name.has_value()
+                                  ? std::format("{}.{}", *parent_name, field.name())
+                                  : std::string(field.name());
+      std::optional<Literal> write_default;
+      if (field.write_default() != nullptr) {
+        write_default = *field.write_default();
+      }
+      update_.UpdateColumnDefault(full_name, std::move(write_default));
+    }
+    return {};
+  }
+
+  Status UpdateField(const SchemaField& new_field, const SchemaField& existing_field) {
+    ICEBERG_ASSIGN_OR_RAISE(
+        auto name, existing_schema_.FindColumnNameById(existing_field.field_id()));
+    ICEBERG_CHECK(name.has_value(), "Cannot find column name for field id: {}",
+                  existing_field.field_id());
+    std::string full_name(*name);
+
+    if (new_field.optional() && !existing_field.optional()) {
+      update_.MakeColumnOptional(full_name);
+    }
+
+    if (!IsIgnorableTypeUpdate(existing_field.type(), new_field.type())) {
+      if (!new_field.type()->is_primitive()) {
+        return InvalidArgument("Cannot change column type: {}: {} -> {}", full_name,
+                               *existing_field.type(), *new_field.type());
+      }
+      update_.UpdateColumn(
+          full_name, internal::checked_pointer_cast<PrimitiveType>(new_field.type()));
+    }
+
+    if (!new_field.doc().empty() && new_field.doc() != existing_field.doc()) {
+      update_.UpdateColumnDoc(full_name, new_field.doc());
+    }
+
+    // The initial default of an existing field never changes.
+    if (new_field.write_default() != nullptr &&
+        !SameDefault(new_field.write_default(), existing_field.write_default())) {
+      update_.UpdateColumnDefault(full_name, *new_field.write_default());
+    }
+    return {};
+  }
+
+  /// \brief Whether the existing type already covers the new type.
+  ///
+  /// A primitive update is ignorable when the new type can be promoted to the existing
+  /// one, i.e. it is the same or narrower (long -> int). Types of the same nested kind
+  /// are reconciled by visiting their children.
+  static bool IsIgnorableTypeUpdate(const std::shared_ptr<Type>& existing_type,
+                                    const std::shared_ptr<Type>& new_type) {
+    if (existing_type->is_primitive()) {
+      return new_type->is_primitive() && IsPromotionAllowed(new_type, existing_type);
+    }
+    return existing_type->type_id() == new_type->type_id();
+  }
+
+  UpdateSchema& update_;
+  const Schema& existing_schema_;
+  bool case_sensitive_;
+};
+
 }  // namespace
 
 Result<std::shared_ptr<UpdateSchema>> UpdateSchema::Make(
@@ -619,8 +791,9 @@ UpdateSchema& UpdateSchema::MoveAfter(std::string_view name,
 }
 
 UpdateSchema& UpdateSchema::UnionByNameWith(std::shared_ptr<Schema> new_schema) {
-  // TODO(Guotao Yu): Implement UnionByNameWith
-  AddError(NotImplemented("UpdateSchema::UnionByNameWith not implemented"));
+  ICEBERG_BUILDER_CHECK(new_schema != nullptr, "Cannot union with a null schema");
+  UnionByNameVisitor visitor(*this, *schema_, case_sensitive_);
+  ICEBERG_BUILDER_RETURN_IF_ERROR(visitor.Visit(*new_schema));
   return *this;
 }
 
