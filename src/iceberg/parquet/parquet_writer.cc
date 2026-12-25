@@ -234,6 +234,60 @@ Result<std::optional<int32_t>> ParseCodecLevel(const WriterProperties& propertie
   return level;
 }
 
+// Arrow's RecordBatch writer owns the row group. Observe the groups it opens so we
+// can measure encoder buffers while Arrow handles nested columns and their levels.
+class BufferedFileContents final : public ::parquet::ParquetFileWriter::Contents {
+ public:
+  BufferedFileContents(std::shared_ptr<::arrow::io::OutputStream> output,
+                       std::shared_ptr<::parquet::schema::GroupNode> schema,
+                       std::shared_ptr<::parquet::WriterProperties> properties,
+                       std::shared_ptr<const ::arrow::KeyValueMetadata> metadata)
+      : Contents(schema, metadata),
+        writer_(::parquet::ParquetFileWriter::Open(std::move(output), std::move(schema),
+                                                   std::move(properties),
+                                                   std::move(metadata))) {}
+
+  void Close() override {
+    current_ = nullptr;
+    writer_->Close();
+    file_metadata_ = writer_->metadata();
+  }
+  ::parquet::RowGroupWriter* AppendRowGroup() override {
+    return current_ = writer_->AppendRowGroup();
+  }
+  ::parquet::RowGroupWriter* AppendBufferedRowGroup() override {
+    return current_ = writer_->AppendBufferedRowGroup();
+  }
+  void AddKeyValueMetadata(
+      const std::shared_ptr<const ::arrow::KeyValueMetadata>& metadata) override {
+    writer_->AddKeyValueMetadata(metadata);
+    key_value_metadata_ = writer_->key_value_metadata();
+  }
+  int64_t num_rows() const override { return writer_->num_rows(); }
+  int num_columns() const override { return writer_->num_columns(); }
+  int num_row_groups() const override { return writer_->num_row_groups(); }
+  const std::shared_ptr<::parquet::WriterProperties>& properties() const override {
+    return writer_->properties();
+  }
+
+  int64_t EstimatedRowGroupBytes() const {
+    if (!current_) {
+      return 0;
+    }
+    const auto buffered = current_->estimated_buffered_stats();
+    // In buffered mode even pages written by the page writer stay in memory
+    // until the group closes. Count those, pages awaiting the dictionary,
+    // and the values and levels that have not yet formed a page.
+    return current_->total_compressed_bytes_written() +
+           current_->total_compressed_bytes() + buffered.value_bytes +
+           buffered.def_level_bytes + buffered.rep_level_bytes + buffered.dict_bytes;
+  }
+
+ private:
+  std::unique_ptr<::parquet::ParquetFileWriter> writer_;
+  ::parquet::RowGroupWriter* current_ = nullptr;
+};
+
 }  // namespace
 
 class ParquetWriter::Impl {
@@ -269,9 +323,12 @@ class ParquetWriter::Impl {
         options.properties.Get(WriterProperties::kParquetCompression), compression));
 
     ICEBERG_ASSIGN_OR_RAISE(output_stream_, OpenOutputStream(options));
-    auto file_writer = ::parquet::ParquetFileWriter::Open(
+    auto file_writer = std::make_unique<::parquet::ParquetFileWriter>();
+    auto contents = std::make_unique<BufferedFileContents>(
         output_stream_, std::move(schema_node), std::move(writer_properties),
         std::make_shared<::arrow::KeyValueMetadata>(options.metadata));
+    contents_ = contents.get();
+    file_writer->Open(std::move(contents));
     ICEBERG_ARROW_RETURN_NOT_OK(
         ::parquet::arrow::FileWriter::Make(pool_, std::move(file_writer), arrow_schema_,
                                            std::move(arrow_writer_properties), &writer_));
@@ -309,6 +366,7 @@ class ParquetWriter::Impl {
       split_offsets_.push_back(metadata_->RowGroup(i)->file_offset());
     }
     writer_.reset();
+    contents_ = nullptr;
 
     ICEBERG_ARROW_ASSIGN_OR_RETURN(total_bytes_, output_stream_->Tell());
     ICEBERG_ARROW_RETURN_NOT_OK(output_stream_->Close());
@@ -321,11 +379,8 @@ class ParquetWriter::Impl {
     if (Closed()) {
       return total_bytes_;
     }
-    // Return current flushed length when writer is still open.
-    // It would be good if we could get the number of buffered bytes
-    // from the internal RowGroupWriter.
     ICEBERG_ARROW_ASSIGN_OR_RETURN(auto current_pos, output_stream_->Tell());
-    return current_pos;
+    return current_pos + contents_->EstimatedRowGroupBytes();
   }
 
   std::vector<int64_t> split_offsets() const { return split_offsets_; }
@@ -339,6 +394,7 @@ class ParquetWriter::Impl {
   }
 
  private:
+  BufferedFileContents* contents_ = nullptr;  // Owned by writer_.
   // TODO(gangwu): make memory pool configurable
   ::arrow::MemoryPool* pool_ = ::arrow::default_memory_pool();
   // Schema to write from the Iceberg table.

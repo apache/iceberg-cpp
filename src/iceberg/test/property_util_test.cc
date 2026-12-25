@@ -36,7 +36,7 @@ namespace iceberg {
 
 namespace {
 
-constexpr std::string_view kKey = "test.enabled";
+constexpr std::string_view kKey = "test.property";
 
 std::unordered_map<std::string, std::string> Properties(std::string_view value) {
   return {{std::string(kKey), std::string(value)}};
@@ -59,6 +59,25 @@ SchemaField MapToStruct(int32_t id, std::string_view name) {
 }
 
 }  // namespace
+
+TEST(PropertyUtilTest, Int64DefaultsOnlyWhenPropertyIsAbsent) {
+  using ::testing::Eq;
+  EXPECT_THAT(PropertyUtil::PropertyAsInt64({}, kKey, 42), HasValue(Eq(42)));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt64(Properties("0"), kKey, 42), HasValue(Eq(0)));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt64(Properties("-1"), kKey, 42),
+              HasValue(Eq(-1)));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt64(Properties("4294967296"), kKey, 42),
+              HasValue(Eq(4294967296LL)));
+}
+
+TEST(PropertyUtilTest, Int64RejectsMalformedAndOutOfRangeValues) {
+  for (const auto* value : {"", "12MB", "9223372036854775808", "-9223372036854775809"}) {
+    SCOPED_TRACE(value);
+    auto result = PropertyUtil::PropertyAsInt64(Properties(value), kKey, 42);
+    EXPECT_THAT(result, IsError(ErrorKind::kInvalidArgument));
+    EXPECT_THAT(result, HasErrorMessage(kKey));
+  }
+}
 
 TEST(PropertyUtilTest, BooleanDefaultsWhenPropertyIsAbsent) {
   const std::unordered_map<std::string, std::string> empty;

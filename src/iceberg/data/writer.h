@@ -38,7 +38,7 @@ namespace iceberg {
 struct ICEBERG_DATA_EXPORT WriteResult {
   /// Usually a writer produces a single data or delete file.
   /// Position delete writer may produce multiple file-scoped delete files.
-  /// In the future, multiple files can be produced if file rolling is supported.
+  /// A rolling writer returns the files in the order in which they were finalized.
   std::vector<std::shared_ptr<DataFile>> data_files;
   /// Data files referenced by the produced delete files.
   std::vector<std::string> referenced_data_files;
