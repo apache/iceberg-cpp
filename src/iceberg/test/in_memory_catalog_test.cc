@@ -333,6 +333,20 @@ TEST_F(InMemoryCatalogTest, RegisterTableNonexistentNamespace) {
   EXPECT_THAT(table, IsError(ErrorKind::kNoSuchNamespace));
 }
 
+TEST_F(InMemoryCatalogTest, RegisterTableDuplicate) {
+  TableIdentifier table_ident{.ns = {}, .name = "t1"};
+
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata,
+                         ReadTableMetadataFromResource("TableMetadataV2Valid.json"));
+  auto table_location = GenerateTestTableLocation(table_ident.name);
+  auto metadata_location = std::format("{}v1.metadata.json", table_location);
+  ASSERT_THAT(TableMetadataUtil::Write(*file_io_, metadata_location, *metadata), IsOk());
+
+  ASSERT_THAT(catalog_->RegisterTable(table_ident, metadata_location), IsOk());
+  EXPECT_THAT(catalog_->RegisterTable(table_ident, metadata_location),
+              IsError(ErrorKind::kAlreadyExists));
+}
+
 TEST_F(InMemoryCatalogTest, RefreshTable) {
   TableIdentifier table_ident{.ns = {}, .name = "t1"};
   auto schema = std::make_shared<Schema>(
