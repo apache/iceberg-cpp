@@ -343,8 +343,15 @@ TEST_F(InMemoryCatalogTest, RegisterTableDuplicate) {
   ASSERT_THAT(TableMetadataUtil::Write(*file_io_, metadata_location, *metadata), IsOk());
 
   ASSERT_THAT(catalog_->RegisterTable(table_ident, metadata_location), IsOk());
-  EXPECT_THAT(catalog_->RegisterTable(table_ident, metadata_location),
+
+  auto other_location = std::format("{}v2.metadata.json", table_location);
+  ASSERT_THAT(TableMetadataUtil::Write(*file_io_, other_location, *metadata), IsOk());
+  EXPECT_THAT(catalog_->RegisterTable(table_ident, other_location),
               IsError(ErrorKind::kAlreadyExists));
+
+  // The existing registration is kept.
+  ICEBERG_UNWRAP_OR_FAIL(auto table, catalog_->LoadTable(table_ident));
+  EXPECT_EQ(table->metadata_file_location(), metadata_location);
 }
 
 TEST_F(InMemoryCatalogTest, RefreshTable) {
