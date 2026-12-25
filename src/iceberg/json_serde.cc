@@ -1083,19 +1083,54 @@ Result<std::unique_ptr<PartitionField>> PartitionFieldFromJson(
 
 namespace {
 
-Result<std::unique_ptr<PartitionSpec>> ParseBoundPartitionSpec(
-    const Schema& schema, const nlohmann::json& json, int32_t spec_id,
-    bool allow_missing_fields) {
-  ICEBERG_ASSIGN_OR_RAISE(auto fields, GetJsonValue<nlohmann::json>(json, kFields));
-
-  std::vector<PartitionField> partition_fields;
-  for (const auto& field_json : fields) {
-    ICEBERG_ASSIGN_OR_RAISE(auto partition_field, PartitionFieldFromJson(field_json));
-    partition_fields.push_back(std::move(*partition_field));
+/// \brief Parse the partition fields of a single spec.
+///
+/// V1 metadata may omit partition field IDs. The reference implementation assigned them
+/// sequentially in each spec starting at 1000, so the same IDs are restored here.
+///
+/// \param[in] json The JSON array of partition fields.
+/// \param[in] format_version The format version of the table.
+/// \return The partition fields with their field IDs set.
+Result<std::vector<PartitionField>> ParsePartitionFields(
+    const nlohmann::json& json, std::optional<int8_t> format_version) {
+  if (!json.is_array()) {
+    return JsonParseError(
+        "Cannot parse partition fields from non-array (JSON value of type {})",
+        json.type_name());
   }
 
-  return PartitionSpec::Make(schema, spec_id, std::move(partition_fields),
-                             allow_missing_fields);
+  const bool allow_field_id_missing = format_version == 1;
+  int32_t next_partition_field_id = PartitionSpec::kLegacyPartitionDataIdStart;
+  size_t missing_field_id_count = 0;
+  std::vector<PartitionField> fields;
+  for (const auto& field_json : json) {
+    ICEBERG_ASSIGN_OR_RAISE(auto field,
+                            PartitionFieldFromJson(field_json, allow_field_id_missing));
+    int32_t field_id = field->field_id();
+    if (allow_field_id_missing && !field_json.contains(kFieldId)) {
+      field_id = next_partition_field_id++;
+      ++missing_field_id_count;
+    }
+    fields.emplace_back(field->source_id(), field_id, std::string(field->name()),
+                        field->transform());
+  }
+
+  // Reject specs where only some IDs are missing: an assigned ID could collide with an
+  // explicit one.
+  if (missing_field_id_count > 0 && missing_field_id_count != fields.size()) {
+    return JsonParseError(
+        "Cannot parse partition spec with missing field IDs: {} missing of {} fields",
+        missing_field_id_count, fields.size());
+  }
+  return fields;
+}
+
+Result<std::unique_ptr<PartitionSpec>> ParseBoundPartitionSpec(
+    const Schema& schema, const nlohmann::json& json, int32_t spec_id,
+    bool allow_missing_fields, std::optional<int8_t> format_version = std::nullopt) {
+  ICEBERG_ASSIGN_OR_RAISE(auto fields_json, GetJsonValue<nlohmann::json>(json, kFields));
+  ICEBERG_ASSIGN_OR_RAISE(auto fields, ParsePartitionFields(fields_json, format_version));
+  return PartitionSpec::Make(schema, spec_id, std::move(fields), allow_missing_fields);
 }
 
 }  // namespace
@@ -1546,8 +1581,12 @@ Status ParsePartitionSpecs(const nlohmann::json& json, int8_t format_version,
                             GetJsonInteger<int32_t>(json, kDefaultSpecId));
 
     for (const auto& spec_json : spec_array) {
+      ICEBERG_ASSIGN_OR_RAISE(auto spec_id, GetJsonInteger<int32_t>(spec_json, kSpecId));
       ICEBERG_ASSIGN_OR_RAISE(
-          auto spec, PartitionSpecFromJson(current_schema, spec_json, default_spec_id));
+          auto spec,
+          ParseBoundPartitionSpec(*current_schema, spec_json, spec_id,
+                                  /*allow_missing_fields=*/spec_id != default_spec_id,
+                                  format_version));
       partition_specs.push_back(std::move(spec));
     }
   } else {
@@ -1558,26 +1597,8 @@ Status ParsePartitionSpecs(const nlohmann::json& json, int8_t format_version,
 
     ICEBERG_ASSIGN_OR_RAISE(auto partition_spec_json,
                             GetJsonValue<nlohmann::json>(json, kPartitionSpec));
-    if (!partition_spec_json.is_array()) {
-      return JsonParseError(
-          "Cannot parse v1 partition spec from non-array (JSON value of type {})",
-          partition_spec_json.type_name());
-    }
-
-    int32_t next_partition_field_id = PartitionSpec::kLegacyPartitionDataIdStart;
-    std::vector<PartitionField> fields;
-    for (const auto& entry_json : partition_spec_json) {
-      ICEBERG_ASSIGN_OR_RAISE(
-          auto field, PartitionFieldFromJson(
-                          entry_json, /*allow_field_id_missing=*/format_version == 1));
-      int32_t field_id = field->field_id();
-      if (field_id == SchemaField::kInvalidFieldId) {
-        // If the field ID is not set, we need to assign a new one
-        field_id = next_partition_field_id++;
-      }
-      fields.emplace_back(field->source_id(), field_id, std::string(field->name()),
-                          std::move(field->transform()));
-    }
+    ICEBERG_ASSIGN_OR_RAISE(auto fields,
+                            ParsePartitionFields(partition_spec_json, format_version));
 
     // Create partition spec with schema validation
     ICEBERG_ASSIGN_OR_RAISE(
