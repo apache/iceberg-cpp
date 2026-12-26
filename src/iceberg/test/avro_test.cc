@@ -632,6 +632,37 @@ TEST_P(AvroReaderParameterizedTest, ReadsMappedFieldAndPartitionConstantWithoutF
   VerifyExhausted(*reader);
 }
 
+TEST_P(AvroReaderParameterizedTest, ReadFieldAfterMappedNull) {
+  const auto path = CreateNewTempFilePathWithSuffix(".avro");
+  const auto file_schema = ::avro::compileJsonSchemaFromString(R"({
+    "type": "record", "name": "row",
+    "fields": [{"name": "name", "type": ["null", "string"]},
+               {"name": "id", "type": "int"}]
+  })");
+  ::avro::DataFileWriter<::avro::GenericDatum> writer(path.c_str(), file_schema);
+  ::avro::GenericDatum row(file_schema);
+  auto& record = row.value<::avro::GenericRecord>();
+  record.fieldAt(0).selectBranch(0);
+  record.fieldAt(1).value<int32_t>() = 42;
+  writer.write(row);
+  writer.close();
+
+  // Adding field IDs changes the reader schema, so Avro uses a resolving decoder.
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeOptional(1, "name", string()),
+                               SchemaField::MakeRequired(2, "id", int32())});
+  ICEBERG_UNWRAP_OR_FAIL(auto mapping, CreateMapping(*schema));
+  ReaderOptions options{.path = path,
+                        .io = arrow::ArrowFileSystemFileIO::MakeLocalFileIO(),
+                        .projection = schema,
+                        .name_mapping = std::move(mapping)};
+  options.properties.Set(ReaderProperties::kAvroSkipDatum, skip_datum_);
+  ICEBERG_UNWRAP_OR_FAIL(auto reader,
+                         ReaderFactoryRegistry::Open(FileFormatType::kAvro, options));
+  ASSERT_NO_FATAL_FAILURE(VerifyNextBatch(*reader, "[[null, 42]]"));
+  VerifyExhausted(*reader);
+}
+
 TEST_P(AvroReaderParameterizedTest, RepeatedReadsReportInvalidConstant) {
   ASSERT_NO_FATAL_FAILURE(CreateSimpleAvroFile());
   ICEBERG_UNWRAP_OR_FAIL(

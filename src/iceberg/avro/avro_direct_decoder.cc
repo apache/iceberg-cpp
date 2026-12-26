@@ -625,11 +625,14 @@ Status DecodeFieldToBuilder(const ::avro::NodePtr& avro_node, ::avro::Decoder& d
 
     const auto& branch_node = avro_node->leafAt(branch_index);
     if (branch_node->type() == ::avro::AVRO_NULL) {
+      // A null has no payload, but a resolving decoder must advance past the branch.
+      decoder.decodeNull();
       if (is_row_lineage) {
-        return arrow::AppendInheritedRowLineageValue(projected_field.field_id(),
-                                                     metadata_context, array_builder);
+        ICEBERG_RETURN_UNEXPECTED(arrow::AppendInheritedRowLineageValue(
+            projected_field.field_id(), metadata_context, array_builder));
+      } else {
+        ICEBERG_ARROW_RETURN_NOT_OK(array_builder->AppendNull());
       }
-      ICEBERG_ARROW_RETURN_NOT_OK(array_builder->AppendNull());
       return {};
     } else {
       return DecodeFieldToBuilder(branch_node, decoder, projection, projected_field,
