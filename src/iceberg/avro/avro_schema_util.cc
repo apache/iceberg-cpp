@@ -539,6 +539,20 @@ Result<int32_t> GetFieldId(const ::avro::NodePtr& node, size_t field_idx) {
   return GetId(node, kFieldIdKey, field_idx);
 }
 
+// Like GetId, but returns nullopt when the attribute is absent, for example on a field
+// that a name mapping does not cover.
+Result<std::optional<int32_t>> FindId(const ::avro::NodePtr& node,
+                                      const std::string& attr_name, size_t field_idx) {
+  if (field_idx >= node->customAttributes()) {
+    return std::nullopt;
+  }
+  auto id_str = node->customAttributesAt(field_idx).getAttribute(attr_name);
+  if (!id_str.has_value()) {
+    return std::nullopt;
+  }
+  return StringUtils::ParseNumber<int32_t>(id_str.value());
+}
+
 Status ValidateAvroSchemaEvolution(const Type& expected_type,
                                    const ::avro::NodePtr& avro_node) {
   if (avro_node->type() == ::avro::AVRO_NULL) {
@@ -742,18 +756,20 @@ Result<FieldProjection> ProjectStruct(const StructType& struct_type,
   std::unordered_map<int32_t, NodeInfo> node_info_map;
   node_info_map.reserve(avro_node->leaves());
 
+  static const std::string kFieldIdKey{kFieldIdProp};
   for (size_t i = 0; i < avro_node->leaves(); ++i) {
-    ICEBERG_ASSIGN_OR_RAISE(int32_t field_id, GetFieldId(avro_node, i));
+    // Skip unmapped record fields. ProjectList and ProjectMap require their child IDs.
+    ICEBERG_ASSIGN_OR_RAISE(auto field_id, FindId(avro_node, kFieldIdKey, i));
     // A partition value takes precedence over a field ID supplied by name mapping.
-    if (options.ids_from_name_mapping && options.id_to_constant.contains(field_id)) {
-      continue;
-    }
-    ::avro::NodePtr field_node = avro_node->leafAt(i);
-    if (const auto [iter, inserted] = node_info_map.emplace(
-            std::piecewise_construct, std::forward_as_tuple(field_id),
-            std::forward_as_tuple(i, field_node));
-        !inserted) [[unlikely]] {
-      return InvalidSchema("Duplicate field id found in Avro schema: {}", field_id);
+    if (field_id.has_value() &&
+        !(options.ids_from_name_mapping && options.id_to_constant.contains(*field_id))) {
+      ::avro::NodePtr field_node = avro_node->leafAt(i);
+      if (const auto [iter, inserted] = node_info_map.emplace(
+              std::piecewise_construct, std::forward_as_tuple(*field_id),
+              std::forward_as_tuple(i, field_node));
+          !inserted) [[unlikely]] {
+        return InvalidSchema("Duplicate field id found in Avro schema: {}", *field_id);
+      }
     }
   }
 
@@ -949,38 +965,33 @@ void CopyCustomAttributes(const ::avro::CustomAttributes& source,
   }
 }
 
-Result<MappedFieldConstRef> FindMappedField(const NameMapping& mapping,
-                                            const std::vector<std::string>& names) {
-  auto field_opt = mapping.Find(names);
-  if (!field_opt.has_value()) {
-    return InvalidSchema("Field '{}' not found in name mapping", names.back());
+// A mapping may omit a field or list it without an ID.
+std::optional<int32_t> FindMappedFieldId(const NameMapping& mapping,
+                                         const std::vector<std::string>& names) {
+  auto field = mapping.Find(names);
+  if (!field.has_value()) {
+    return std::nullopt;
   }
-
-  const MappedField& field = field_opt.value().get();
-  if (!field.field_id.has_value()) {
-    return InvalidSchema("Field ID is missing for field '{}' in name mapping",
-                         names.back());
-  }
-
-  return field_opt.value();
+  return field->get().field_id;
 }
 
 template <typename NodeType>
 Status ProcessChildNode(const ::avro::NodePtr& parent_node, size_t child_index,
-                        const std::string& child_name, std::string_view fieldIdPropKy,
+                        const std::string& child_name, std::string_view field_id_prop,
                         const NameMapping& mapping, std::vector<std::string>& names,
                         NodeType& new_parent_node) {
   NamesGuard guard(names, child_name);
-  ICEBERG_ASSIGN_OR_RAISE(auto mapped_field, FindMappedField(mapping, names));
+  auto field_id = FindMappedFieldId(mapping, names);
 
   ICEBERG_ASSIGN_OR_RAISE(
       auto new_child_node,
       MakeAvroNodeWithFieldIds(parent_node->leafAt(child_index), mapping, names));
 
   ::avro::CustomAttributes attributes;
-  attributes.addAttribute(std::string(fieldIdPropKy),
-                          std::to_string(*mapped_field.get().field_id),
-                          /*addQuote=*/false);
+  if (field_id.has_value()) {
+    attributes.addAttribute(std::string(field_id_prop), std::to_string(*field_id),
+                            /*addQuote=*/false);
+  }
   if (parent_node->customAttributes() > child_index) {
     CopyCustomAttributes(parent_node->customAttributesAt(child_index), attributes);
   }
@@ -1021,6 +1032,7 @@ Result<::avro::NodePtr> MakeArrayNodeWithFieldIds(const ::avro::NodePtr& origina
   }
 
   auto new_array_node = std::make_shared<::avro::NodeArray>();
+  new_array_node->setLogicalType(original_node->logicalType());
 
   // Check if this is a map represented as array
   if (HasMapLogicalType(original_node)) {
@@ -1036,8 +1048,9 @@ Result<::avro::NodePtr> MakeArrayNodeWithFieldIds(const ::avro::NodePtr& origina
     return new_array_node;
   }
 
-  ICEBERG_RETURN_UNEXPECTED(ProcessChildNode(original_node, 0, "element", kElementIdProp,
-                                             mapping, names, new_array_node));
+  ICEBERG_RETURN_UNEXPECTED(
+      ProcessChildNode(original_node, 0, std::string(ListType::kElementName),
+                       kElementIdProp, mapping, names, new_array_node));
 
   return new_array_node;
 }
@@ -1049,11 +1062,32 @@ Result<::avro::NodePtr> MakeMapNodeWithFieldIds(const ::avro::NodePtr& original_
     return InvalidSchema("Map type must have exactly two leaves");
   }
 
+  // Like ToAvroNodeVisitor, keep the implicit string key that NodeMap creates and put
+  // both IDs in the map's single set of custom attributes.
+  ::avro::CustomAttributes attributes;
+  if (original_node->customAttributes() > 0) {
+    CopyCustomAttributes(original_node->customAttributesAt(0), attributes);
+  }
+  {
+    NamesGuard guard(names, std::string(MapType::kKeyName));
+    if (auto key_id = FindMappedFieldId(mapping, names); key_id.has_value()) {
+      attributes.addAttribute(std::string(kKeyIdProp), std::to_string(*key_id),
+                              /*addQuote=*/false);
+    }
+  }
+
+  NamesGuard guard(names, std::string(MapType::kValueName));
+  if (auto value_id = FindMappedFieldId(mapping, names); value_id.has_value()) {
+    attributes.addAttribute(std::string(kValueIdProp), std::to_string(*value_id),
+                            /*addQuote=*/false);
+  }
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto new_value_node,
+      MakeAvroNodeWithFieldIds(original_node->leafAt(1), mapping, names));
+
   auto new_map_node = std::make_shared<::avro::NodeMap>();
-  ICEBERG_RETURN_UNEXPECTED(ProcessChildNode(original_node, 0, "key", kKeyIdProp, mapping,
-                                             names, new_map_node));
-  ICEBERG_RETURN_UNEXPECTED(ProcessChildNode(original_node, 1, "value", kValueIdProp,
-                                             mapping, names, new_map_node));
+  new_map_node->addLeaf(new_value_node);
+  new_map_node->addCustomAttributesForField(attributes);
   return new_map_node;
 }
 
