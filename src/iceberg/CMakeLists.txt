@@ -285,6 +285,7 @@ set(ICEBERG_DATA_SOURCES
     data/file_scan_task_reader.cc
     data/parallel_scan_reader.cc
     data/position_delete_writer.cc
+    data/rolling_file_writer.cc
     data/writer.cc)
 
 set(ICEBERG_DATA_STATIC_BUILD_INTERFACE_LIBS)

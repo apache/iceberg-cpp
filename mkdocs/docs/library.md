@@ -79,3 +79,55 @@ follows:
   `iceberg::avro::RegisterAll()`.
 - Parquet readers and writers are registered by
   `iceberg::parquet::RegisterAll()`.
+
+## Rolling data files
+
+Use `DataWriter::Make` to write one file at a specified path. To split a
+partition across files, use `RollingFileWriter::MakeDataWriter`. The rolling
+writer ignores `DataWriterOptions::path` and uses the location provider to
+generate a path for each file. Empty input produces no files. If `schema`
+or `io` is missing, `Write` returns an error on the first non-empty batch.
+
+Set `write.target-file-size-bytes` to a positive decimal integer. The default
+is 512 MiB. Before writing each non-empty batch, the rolling writer checks
+the current file length. If the length exceeds the target, it starts a new
+file. If the length equals the target, the batch stays in the current file.
+Each batch goes to a single file, so a large batch can push the file well
+past the target. Parquet includes an estimate of the active row group in
+the length. Compression and the file footer also affect the final size.
+
+This example writes one partition with a file size target of 256 MiB.
+Register the Parquet writer before calling it. Each call to `Write` consumes
+the corresponding Arrow batch. After a successful close, `data_files` in
+the returned result lists the files in write order with their final sizes
+and split offsets. Commit those files to the table separately.
+
+```cpp
+#include <span>
+#include <utility>
+#include "iceberg/data/rolling_file_writer.h"
+#include "iceberg/location_provider.h"
+#include "iceberg/table.h"
+#include "iceberg/table_properties.h"
+#include "iceberg/util/macros.h"
+
+iceberg::Result<iceberg::WriteResult> WritePartition(
+    const iceberg::Table& table, iceberg::PartitionValues partition,
+    std::span<ArrowArray> batches) {
+  iceberg::DataWriterOptions options;
+  ICEBERG_ASSIGN_OR_RAISE(options.schema, table.schema());
+  ICEBERG_ASSIGN_OR_RAISE(options.spec, table.spec());
+  options.partition = std::move(partition);
+  options.io = table.io();
+  options.properties = table.properties().configs();
+  options.properties["write.target-file-size-bytes"] = "268435456";
+  ICEBERG_ASSIGN_OR_RAISE(auto locations, table.location_provider());
+  ICEBERG_ASSIGN_OR_RAISE(auto writer, iceberg::RollingFileWriter::MakeDataWriter(
+                                          std::move(options), std::move(locations)));
+  for (auto& batch : batches) {
+    ICEBERG_RETURN_UNEXPECTED(writer->Write(&batch));
+  }
+  ICEBERG_RETURN_UNEXPECTED(writer->Close());
+  return writer->Metadata();
+}
+```
