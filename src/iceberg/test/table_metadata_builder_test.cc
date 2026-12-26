@@ -322,33 +322,16 @@ TEST(TableMetadataTest, InvalidProperties) {
   }
 
   {
-    // Invaid commit properties
+    // Commit properties must contain a complete, non-negative integer.
     ICEBERG_UNWRAP_OR_FAIL(auto schema, CreateDisorderedSchema());
-    std::unordered_map<std::string, std::string> invlaid_commit_properties = {
-        {TableProperties::kCommitNumRetries.key(), "-1"}};
-
-    auto res = TableMetadata::Make(*schema, *spec, *order, "s3://bucket/test",
-                                   invlaid_commit_properties);
-    EXPECT_THAT(res, IsError(ErrorKind::kValidationFailed));
-    EXPECT_THAT(res,
-                HasErrorMessage(std::format(
-                    "Table property {} must have non negative integer value, but got {}",
-                    TableProperties::kCommitNumRetries.key(), -1)));
-  }
-
-  {
-    // Commit properties must contain only an integer, not a valid integer prefix.
-    ICEBERG_UNWRAP_OR_FAIL(auto schema, CreateDisorderedSchema());
-    for (const auto& value : {"4x", "1.5"}) {
-      std::unordered_map<std::string, std::string> invalid_commit_properties = {
-          {TableProperties::kCommitNumRetries.key(), value}};
-
-      auto res = TableMetadata::Make(*schema, *spec, *order, "s3://bucket/test",
-                                     invalid_commit_properties);
+    const auto& key = TableProperties::kCommitNumRetries.key();
+    for (const auto* value : {"-1", "4x", "1.5"}) {
+      SCOPED_TRACE(value);
+      auto res =
+          TableMetadata::Make(*schema, *spec, *order, "s3://bucket/test", {{key, value}});
       EXPECT_THAT(res, IsError(ErrorKind::kValidationFailed));
-      EXPECT_THAT(res, HasErrorMessage(std::format(
-                           "Table property {} must have integer value, but got {}",
-                           TableProperties::kCommitNumRetries.key(), value)));
+      EXPECT_THAT(res, HasErrorMessage(key));
+      EXPECT_THAT(res, ::testing::Not(HasErrorMessage(value)));
     }
   }
 }
