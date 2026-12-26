@@ -1,0 +1,698 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="structiceberg_1_1ContentStatsUtil" kind="struct" language="C++" prot="public">
+    <compoundname>iceberg::ContentStatsUtil</compoundname>
+    <includes refid="content__stats__util_8h" local="no">content_stats_util.h</includes>
+    <sectiondef kind="public-static-attrib">
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1a2f30b63f60c662749646112e5f069fb9" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kNumReservedFieldStatsIds</definition>
+        <argsstring></argsstring>
+        <name>kNumReservedFieldStatsIds</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kNumReservedFieldStatsIds</qualifiedname>
+        <initializer>= 200</initializer>
+        <briefdescription>
+<para>Number of stats IDs reserved for each table field. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="70" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="70" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1ad5889d5339c36b40af4b05385ee5f5b7" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kMetadataStatsRangeStart</definition>
+        <argsstring></argsstring>
+        <name>kMetadataStatsRangeStart</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kMetadataStatsRangeStart</qualifiedname>
+        <initializer>= 9&apos;000</initializer>
+        <briefdescription>
+<para>First stats ID of the metadata range [9_000, 10_000) (inclusive). </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="72" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="72" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1a2d43ba3910c55200a0ae71e85be33a91" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kContentStatsRangeStart</definition>
+        <argsstring></argsstring>
+        <name>kContentStatsRangeStart</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kContentStatsRangeStart</qualifiedname>
+        <initializer>= 10&apos;000</initializer>
+        <briefdescription>
+<para>First stats ID used by table fields (inclusive); also the end of the metadata range. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="75" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="75" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1a57438d2f963ba5dd44023d0ce3282f31" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kContentStatsRangeEnd</definition>
+        <argsstring></argsstring>
+        <name>kContentStatsRangeEnd</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kContentStatsRangeEnd</qualifiedname>
+        <initializer>= 200&apos;000&apos;000</initializer>
+        <briefdescription>
+<para>End of the stats ID range, for table fields (exclusive). </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="77" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="77" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1a9a100477944792c1400898990da01987" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kDataFieldIdEnd</definition>
+        <argsstring></argsstring>
+        <name>kDataFieldIdEnd</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kDataFieldIdEnd</qualifiedname>
+        <initializer>= 999&apos;950</initializer>
+        <briefdescription>
+<para>End of the data field IDs that can have stats (exclusive). </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="79" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="79" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1a181bc80db483d04202d03ec2e2d22351" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kLastUpdatedSequenceNumberBaseId</definition>
+        <argsstring></argsstring>
+        <name>kLastUpdatedSequenceNumberBaseId</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kLastUpdatedSequenceNumberBaseId</qualifiedname>
+        <initializer>= 9&apos;000</initializer>
+        <briefdescription>
+<para>Base ID of <computeroutput>_last_updated_sequence_number</computeroutput> stats. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="82" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="82" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1ad5ac50aef94ba4d2efe1f992b84d88bf" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kRowIdBaseId</definition>
+        <argsstring></argsstring>
+        <name>kRowIdBaseId</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kRowIdBaseId</qualifiedname>
+        <initializer>= 9&apos;200</initializer>
+        <briefdescription>
+<para>Base ID of <computeroutput>_row_id</computeroutput> stats. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="84" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="84" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1a3f4701ed0c647f2b0d23d814309a272a" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kLowerBoundOffset</definition>
+        <argsstring></argsstring>
+        <name>kLowerBoundOffset</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kLowerBoundOffset</qualifiedname>
+        <initializer>= 1</initializer>
+        <briefdescription>
+<para>Offsets of the stats within a field stats struct. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="87" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="87" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1a63d4ed9fa4e1d675332fa773858b4a40" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kUpperBoundOffset</definition>
+        <argsstring></argsstring>
+        <name>kUpperBoundOffset</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kUpperBoundOffset</qualifiedname>
+        <initializer>= 2</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="88" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="88" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1a2ef0c137ddf070c2e8f6dca71427f7cb" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kValueCountOffset</definition>
+        <argsstring></argsstring>
+        <name>kValueCountOffset</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kValueCountOffset</qualifiedname>
+        <initializer>= 3</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="89" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="89" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1a41101cd5cab6ae984b45e5b3ef761a01" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kNullValueCountOffset</definition>
+        <argsstring></argsstring>
+        <name>kNullValueCountOffset</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kNullValueCountOffset</qualifiedname>
+        <initializer>= 4</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="90" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="90" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1ad26f5c7b5013b3a710e21e62f60d009a" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kNanValueCountOffset</definition>
+        <argsstring></argsstring>
+        <name>kNanValueCountOffset</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kNanValueCountOffset</qualifiedname>
+        <initializer>= 5</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="91" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="91" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1a3b793b7a79dd16c5a781caba143ccb43" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kTotalBytesOffset</definition>
+        <argsstring></argsstring>
+        <name>kTotalBytesOffset</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kTotalBytesOffset</qualifiedname>
+        <initializer>= 6</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="92" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="92" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1a86d8fe70d90d2de6ba4ad14561e39294" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kGeoLowerXOffset</definition>
+        <argsstring></argsstring>
+        <name>kGeoLowerXOffset</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kGeoLowerXOffset</qualifiedname>
+        <initializer>= 10</initializer>
+        <briefdescription>
+<para>Offsets of the <computeroutput>geo_lower</computeroutput> fields (x, y, z, m). </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="95" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="95" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1a1a6b654bbf0dd4bb8a924871919c0d76" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kGeoLowerYOffset</definition>
+        <argsstring></argsstring>
+        <name>kGeoLowerYOffset</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kGeoLowerYOffset</qualifiedname>
+        <initializer>= 11</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="96" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="96" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1ab094bb54edef2d313c669dfbe5611f3a" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kGeoLowerZOffset</definition>
+        <argsstring></argsstring>
+        <name>kGeoLowerZOffset</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kGeoLowerZOffset</qualifiedname>
+        <initializer>= 12</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="97" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="97" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1af4e52d67d3f65fc2de4432f9d955565e" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kGeoLowerMOffset</definition>
+        <argsstring></argsstring>
+        <name>kGeoLowerMOffset</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kGeoLowerMOffset</qualifiedname>
+        <initializer>= 13</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="98" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="98" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1a65944bd51a8706cccbde7d3959884c57" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kGeoUpperXOffset</definition>
+        <argsstring></argsstring>
+        <name>kGeoUpperXOffset</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kGeoUpperXOffset</qualifiedname>
+        <initializer>= 14</initializer>
+        <briefdescription>
+<para>Offsets of the <computeroutput>geo_upper</computeroutput> fields (x, y, z, m). </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="101" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="101" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1a9827c1df19426e3d35e26242d3569b14" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kGeoUpperYOffset</definition>
+        <argsstring></argsstring>
+        <name>kGeoUpperYOffset</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kGeoUpperYOffset</qualifiedname>
+        <initializer>= 15</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="102" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="102" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1aac0712dea56e67264bcaf86891295f53" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kGeoUpperZOffset</definition>
+        <argsstring></argsstring>
+        <name>kGeoUpperZOffset</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kGeoUpperZOffset</qualifiedname>
+        <initializer>= 16</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="103" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="103" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1aacf722a82ff4b44f8f046b84ec492c60" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr int32_t</type>
+        <definition>constexpr int32_t iceberg::ContentStatsUtil::kGeoUpperMOffset</definition>
+        <argsstring></argsstring>
+        <name>kGeoUpperMOffset</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kGeoUpperMOffset</qualifiedname>
+        <initializer>= 17</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="104" column="28" bodyfile="iceberg/stats/content_stats_util.h" bodystart="104" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1aa3812661d40dd0a7fea6f2d3df7a46bb" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr std::string_view</type>
+        <definition>constexpr std::string_view iceberg::ContentStatsUtil::kLowerBoundName</definition>
+        <argsstring></argsstring>
+        <name>kLowerBoundName</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kLowerBoundName</qualifiedname>
+        <initializer>= &quot;lower_bound&quot;</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="106" column="37" bodyfile="iceberg/stats/content_stats_util.h" bodystart="106" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1adec8912fef5511f6a3a602f0a93ef0e1" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr std::string_view</type>
+        <definition>constexpr std::string_view iceberg::ContentStatsUtil::kUpperBoundName</definition>
+        <argsstring></argsstring>
+        <name>kUpperBoundName</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kUpperBoundName</qualifiedname>
+        <initializer>= &quot;upper_bound&quot;</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="107" column="37" bodyfile="iceberg/stats/content_stats_util.h" bodystart="107" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1ad83a77ee36a5219d841abb76ffd47f81" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr std::string_view</type>
+        <definition>constexpr std::string_view iceberg::ContentStatsUtil::kValueCountName</definition>
+        <argsstring></argsstring>
+        <name>kValueCountName</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kValueCountName</qualifiedname>
+        <initializer>= &quot;value_count&quot;</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="108" column="37" bodyfile="iceberg/stats/content_stats_util.h" bodystart="108" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1a5c078f4378a9cb3273a800b8607b37f9" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr std::string_view</type>
+        <definition>constexpr std::string_view iceberg::ContentStatsUtil::kNullValueCountName</definition>
+        <argsstring></argsstring>
+        <name>kNullValueCountName</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kNullValueCountName</qualifiedname>
+        <initializer>= &quot;null_value_count&quot;</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="109" column="37" bodyfile="iceberg/stats/content_stats_util.h" bodystart="109" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1ac86b988e55948e9d9b40f79d840f9ca9" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr std::string_view</type>
+        <definition>constexpr std::string_view iceberg::ContentStatsUtil::kNanValueCountName</definition>
+        <argsstring></argsstring>
+        <name>kNanValueCountName</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kNanValueCountName</qualifiedname>
+        <initializer>= &quot;nan_value_count&quot;</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="110" column="37" bodyfile="iceberg/stats/content_stats_util.h" bodystart="110" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ContentStatsUtil_1a961bcde3fa63ce77c0bb9626038acb5d" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr std::string_view</type>
+        <definition>constexpr std::string_view iceberg::ContentStatsUtil::kTotalBytesName</definition>
+        <argsstring></argsstring>
+        <name>kTotalBytesName</name>
+        <qualifiedname>iceberg::ContentStatsUtil::kTotalBytesName</qualifiedname>
+        <initializer>= &quot;total_bytes&quot;</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="111" column="37" bodyfile="iceberg/stats/content_stats_util.h" bodystart="111" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-static-func">
+      <memberdef kind="function" id="structiceberg_1_1ContentStatsUtil_1a248399c4a9277f2ba0752584887fcf81" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>std::optional&lt; int32_t &gt;</type>
+        <definition>static std::optional&lt; int32_t &gt; iceberg::ContentStatsUtil::BaseId</definition>
+        <argsstring>(int32_t field_id)</argsstring>
+        <name>BaseId</name>
+        <qualifiedname>iceberg::ContentStatsUtil::BaseId</qualifiedname>
+        <param>
+          <type>int32_t</type>
+          <declname>field_id</declname>
+        </param>
+        <briefdescription>
+<para>Return the base-id of a table field: the stats ID of its field stats struct, and the start of its stats ID range. </para>
+        </briefdescription>
+        <detaileddescription>
+<para><parameterlist kind="param"><parameteritem>
+<parameternamelist>
+<parametername>field_id</parametername>
+</parameternamelist>
+<parameterdescription>
+<para>a table field ID </para>
+</parameterdescription>
+</parameteritem>
+</parameterlist>
+<simplesect kind="return"><para>the base-id, or std::nullopt if stats for the field cannot be stored (the range would fall outside the stats ID range, or the field is a metadata field other than <computeroutput>_last_updated_sequence_number</computeroutput> and <computeroutput>_row_id</computeroutput>) </para>
+</simplesect>
+</para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="120" column="24"/>
+      </memberdef>
+      <memberdef kind="function" id="structiceberg_1_1ContentStatsUtil_1aa1b5971a41dafd5d8d1d9205bac122f8" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; int32_t &gt;</type>
+        <definition>static Result&lt; int32_t &gt; iceberg::ContentStatsUtil::FieldId</definition>
+        <argsstring>(int32_t stats_id)</argsstring>
+        <name>FieldId</name>
+        <qualifiedname>iceberg::ContentStatsUtil::FieldId</qualifiedname>
+        <param>
+          <type>int32_t</type>
+          <declname>stats_id</declname>
+        </param>
+        <briefdescription>
+<para>Return the table field ID that a stats ID belongs to (the inverse of BaseId plus an offset). </para>
+        </briefdescription>
+        <detaileddescription>
+<para><parameterlist kind="param"><parameteritem>
+<parameternamelist>
+<parametername>stats_id</parametername>
+</parameternamelist>
+<parameterdescription>
+<para>a stats ID: the field ID of a field stats struct, or of a stat in one </para>
+</parameterdescription>
+</parameteritem>
+</parameterlist>
+<simplesect kind="return"><para>the table field ID; InvalidArgument if the ID is outside the stats range, or NotSupported if it is in the metadata range but not used by a reserved field </para>
+</simplesect>
+</para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="129" column="17"/>
+      </memberdef>
+      <memberdef kind="function" id="structiceberg_1_1ContentStatsUtil_1a049b88955cfdf43ebdec33b83bbc0513" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; int32_t &gt;</type>
+        <definition>static Result&lt; int32_t &gt; iceberg::ContentStatsUtil::StatOffset</definition>
+        <argsstring>(int32_t stats_id)</argsstring>
+        <name>StatOffset</name>
+        <qualifiedname>iceberg::ContentStatsUtil::StatOffset</qualifiedname>
+        <param>
+          <type>int32_t</type>
+          <declname>stats_id</declname>
+        </param>
+        <briefdescription>
+<para>Return the offset of a stats ID within its field stats struct. </para>
+        </briefdescription>
+        <detaileddescription>
+<para><parameterlist kind="param"><parameteritem>
+<parameternamelist>
+<parametername>stats_id</parametername>
+</parameternamelist>
+<parameterdescription>
+<para>a stats ID </para>
+</parameterdescription>
+</parameteritem>
+</parameterlist>
+<simplesect kind="return"><para>the offset, 0 for the ID of the stats struct itself; InvalidArgument if the ID is outside the stats range </para>
+</simplesect>
+</para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="136" column="17"/>
+      </memberdef>
+      <memberdef kind="function" id="structiceberg_1_1ContentStatsUtil_1ad8024dad790602bea976e6950b802d27" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1StructType" kindref="compound">StructType</ref> &gt;</type>
+        <definition>static std::shared_ptr&lt; StructType &gt; iceberg::ContentStatsUtil::FieldStatsType</definition>
+        <argsstring>(const SchemaField &amp;field, MetricsMode mode)</argsstring>
+        <name>FieldStatsType</name>
+        <qualifiedname>iceberg::ContentStatsUtil::FieldStatsType</qualifiedname>
+        <param>
+          <type>const <ref refid="classiceberg_1_1SchemaField" kindref="compound">SchemaField</ref> &amp;</type>
+          <declname>field</declname>
+        </param>
+        <param>
+          <type><ref refid="structiceberg_1_1MetricsMode" kindref="compound">MetricsMode</ref></type>
+          <declname>mode</declname>
+        </param>
+        <briefdescription>
+<para>Build the stats struct of one field for a metrics mode, for writing. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>The metrics mode is the table&apos;s per-column setting for which stats writers collect (<computeroutput>write.metadata.metrics.default</computeroutput> and <computeroutput>write.metadata.metrics.column.&lt;name&gt;</computeroutput>, see <ref refid="classiceberg_1_1MetricsConfig" kindref="compound">MetricsConfig</ref>):<itemizedlist>
+<listitem><para><computeroutput>none</computeroutput>: no stats, so no stats struct;</para>
+</listitem><listitem><para><computeroutput>counts</computeroutput>: <computeroutput>value_count</computeroutput>, <computeroutput>null_value_count</computeroutput>, <computeroutput>nan_value_count</computeroutput>, <computeroutput>total_bytes</computeroutput>;</para>
+</listitem><listitem><para><computeroutput>truncate(N)</computeroutput> and <computeroutput>full</computeroutput>: counts plus <computeroutput>lower_bound</computeroutput> and <computeroutput>upper_bound</computeroutput>. Truncation shortens bound values but does not change their type.</para>
+</listitem></itemizedlist>
+</para>
+<para><computeroutput>null_value_count</computeroutput> is included only for optional fields, as the spec says.</para>
+<para>The stats IDs are derived from <computeroutput>field.field_id()</computeroutput> (see BaseId).</para>
+<para><parameterlist kind="param"><parameteritem>
+<parameternamelist>
+<parametername>field</parametername>
+</parameternamelist>
+<parameterdescription>
+<para>a primitive or variant table field </para>
+</parameterdescription>
+</parameteritem>
+<parameteritem>
+<parameternamelist>
+<parametername>mode</parametername>
+</parameternamelist>
+<parameterdescription>
+<para>the metrics mode of the field </para>
+</parameterdescription>
+</parameteritem>
+</parameterlist>
+<simplesect kind="return"><para>the stats struct, or nullptr if the field has no stats (mode <computeroutput>none</computeroutput>, a nested type, or a field ID that has no stats ID range) </para>
+</simplesect>
+</para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="156" column="26"/>
+      </memberdef>
+      <memberdef kind="function" id="structiceberg_1_1ContentStatsUtil_1ac9072edbb7b88cb5b2543fa9e7646541" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1StructType" kindref="compound">StructType</ref> &gt;</type>
+        <definition>static std::shared_ptr&lt; StructType &gt; iceberg::ContentStatsUtil::StatsWriteType</definition>
+        <argsstring>(const Schema &amp;schema, const MetricsConfig &amp;metrics_config)</argsstring>
+        <name>StatsWriteType</name>
+        <qualifiedname>iceberg::ContentStatsUtil::StatsWriteType</qualifiedname>
+        <param>
+          <type>const <ref refid="classiceberg_1_1Schema" kindref="compound">Schema</ref> &amp;</type>
+          <declname>schema</declname>
+        </param>
+        <param>
+          <type>const <ref refid="classiceberg_1_1MetricsConfig" kindref="compound">MetricsConfig</ref> &amp;</type>
+          <declname>metrics_config</declname>
+        </param>
+        <briefdescription>
+<para>Build the <computeroutput>content_stats</computeroutput> struct a writer puts in manifests for a table. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>This is the exact type that is written: which stats are present follows the table&apos;s metrics config, so it differs between tables and can change over time. It is the type of <computeroutput>tracked_file.content_stats</computeroutput> when manifests are written.</para>
+<para>It has a stats struct for every field that is not nested, is not in a list or a map, can be stored in the stats ID range, and whose metrics mode is not <computeroutput>none</computeroutput>. Fields are ordered by stats ID. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="168" column="26"/>
+      </memberdef>
+      <memberdef kind="function" id="structiceberg_1_1ContentStatsUtil_1a9ee9a584da729aa4c1ba1f87dca8e83f" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1StructType" kindref="compound">StructType</ref> &gt;</type>
+        <definition>static std::shared_ptr&lt; StructType &gt; iceberg::ContentStatsUtil::StatsReadType</definition>
+        <argsstring>(const Schema &amp;schema, std::span&lt; const int32_t &gt; field_ids)</argsstring>
+        <name>StatsReadType</name>
+        <qualifiedname>iceberg::ContentStatsUtil::StatsReadType</qualifiedname>
+        <param>
+          <type>const <ref refid="classiceberg_1_1Schema" kindref="compound">Schema</ref> &amp;</type>
+          <declname>schema</declname>
+        </param>
+        <param>
+          <type>std::span&lt; const int32_t &gt;</type>
+          <declname>field_ids</declname>
+        </param>
+        <briefdescription>
+<para>Build the <computeroutput>content_stats</computeroutput> projection a reader requests for some fields. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>A reader doesn&apos;t know the metrics config a file was written with, so it asks for every stat that any writer may have written for the requested fields, and only for those fields (e.g. the columns of a scan filter). Readers match by stats ID, and a stat missing from a file reads as null, meaning unknown.</para>
+<para>So it uses the same rules as StatsWriteType with mode <computeroutput>full</computeroutput> for every requested field, and it also includes <computeroutput>null_value_count</computeroutput> for required fields: the spec writes it for optional fields only, but Java writes it for all fields. IDs of fields that are missing from the schema or have no stats are ignored. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/stats/content_stats_util.h" line="182" column="26"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>Utilities to derive the v4 <computeroutput>content_stats</computeroutput> struct from a table schema. </para>
+    </briefdescription>
+    <detaileddescription>
+<para>In v4, a manifest entry&apos;s column stats are one struct, <computeroutput>content_stats</computeroutput>, with an optional <emphasis>field stats struct</emphasis> per table field (e.g. <computeroutput>lower_bound</computeroutput>, <computeroutput>value_count</computeroutput>). The field IDs inside <computeroutput>content_stats</computeroutput> are computed from the table field IDs. The terms below are the spec&apos;s (&quot;Content Stats&quot; section):</para>
+<para><itemizedlist>
+<listitem><para><bold>stats ID</bold>: the field ID of any field inside <computeroutput>content_stats</computeroutput>, either a field stats struct or one of its stats. Stats IDs are a separate ID space from table field IDs. The spec assigns them as follows (start inclusive, end exclusive):<itemizedlist>
+<listitem><para>[9_000, 9_200): <computeroutput>_last_updated_sequence_number</computeroutput>;</para>
+</listitem><listitem><para>[9_200, 9_400): <computeroutput>_row_id</computeroutput>;</para>
+</listitem><listitem><para>[10_000, 200_000_000): table fields.</para>
+</listitem></itemizedlist>
+</para>
+<para>[9_400, 10_000) is not assigned: FieldId returns NotSupported for it, as Java does.</para>
+</listitem><listitem><para><bold>base-id</bold>: the first stats ID of a table field&apos;s range of 200 stats IDs, <computeroutput>10_000 + 200 * field-id</computeroutput>. The field stats struct itself uses the base-id. The two reserved metadata fields have fixed base-ids instead: 9_000 for <computeroutput>_last_updated_sequence_number</computeroutput> and 9_200 for <computeroutput>_row_id</computeroutput>.</para>
+</listitem><listitem><para><bold>offset</bold>: identifies a stat within the range, stats ID = base-id + offset (1 <computeroutput>lower_bound</computeroutput>, 2 <computeroutput>upper_bound</computeroutput>, 3 <computeroutput>value_count</computeroutput>, ...).</para>
+</listitem></itemizedlist>
+</para>
+<para>For example, stats for table field 2 use stats IDs [10_400, 10_599]: its stats struct has ID 10_400, and its <computeroutput>lower_bound</computeroutput> (offset 1) has ID 10_401.</para>
+<para>Stats structs are named after their field&apos;s path joined with <computeroutput>_</computeroutput> (<computeroutput>a.b</computeroutput> becomes <computeroutput>a_b</computeroutput>). Names are informational, since stats are resolved by ID, but they are kept unique (ignoring case): when names collide, each gets <computeroutput>_&lt;field-id&gt;</computeroutput> appended. </para>
+    </detaileddescription>
+    <collaborationgraph>
+      <node id="1">
+        <label>iceberg::ContentStatsUtil</label>
+        <link refid="structiceberg_1_1ContentStatsUtil"/>
+        <childnode refid="2" relation="usage">
+          <edgelabel>kLowerBoundName</edgelabel>
+          <edgelabel>kNanValueCountName</edgelabel>
+          <edgelabel>kNullValueCountName</edgelabel>
+          <edgelabel>kTotalBytesName</edgelabel>
+          <edgelabel>kUpperBoundName</edgelabel>
+          <edgelabel>kValueCountName</edgelabel>
+        </childnode>
+      </node>
+      <node id="3">
+        <label>std::basic_string_view&lt; Char &gt;</label>
+      </node>
+      <node id="2">
+        <label>std::string_view</label>
+        <childnode refid="3" relation="public-inheritance">
+        </childnode>
+      </node>
+    </collaborationgraph>
+    <location file="iceberg/stats/content_stats_util.h" line="68" column="1" bodyfile="iceberg/stats/content_stats_util.h" bodystart="68" bodyend="184"/>
+    <listofallmembers>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a248399c4a9277f2ba0752584887fcf81" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>BaseId</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1aa1b5971a41dafd5d8d1d9205bac122f8" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>FieldId</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1ad8024dad790602bea976e6950b802d27" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>FieldStatsType</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a57438d2f963ba5dd44023d0ce3282f31" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kContentStatsRangeEnd</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a2d43ba3910c55200a0ae71e85be33a91" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kContentStatsRangeStart</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a9a100477944792c1400898990da01987" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kDataFieldIdEnd</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1af4e52d67d3f65fc2de4432f9d955565e" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kGeoLowerMOffset</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a86d8fe70d90d2de6ba4ad14561e39294" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kGeoLowerXOffset</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a1a6b654bbf0dd4bb8a924871919c0d76" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kGeoLowerYOffset</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1ab094bb54edef2d313c669dfbe5611f3a" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kGeoLowerZOffset</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1aacf722a82ff4b44f8f046b84ec492c60" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kGeoUpperMOffset</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a65944bd51a8706cccbde7d3959884c57" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kGeoUpperXOffset</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a9827c1df19426e3d35e26242d3569b14" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kGeoUpperYOffset</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1aac0712dea56e67264bcaf86891295f53" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kGeoUpperZOffset</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a181bc80db483d04202d03ec2e2d22351" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kLastUpdatedSequenceNumberBaseId</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1aa3812661d40dd0a7fea6f2d3df7a46bb" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kLowerBoundName</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a3f4701ed0c647f2b0d23d814309a272a" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kLowerBoundOffset</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1ad5889d5339c36b40af4b05385ee5f5b7" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kMetadataStatsRangeStart</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1ac86b988e55948e9d9b40f79d840f9ca9" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kNanValueCountName</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1ad26f5c7b5013b3a710e21e62f60d009a" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kNanValueCountOffset</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a5c078f4378a9cb3273a800b8607b37f9" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kNullValueCountName</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a41101cd5cab6ae984b45e5b3ef761a01" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kNullValueCountOffset</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a2f30b63f60c662749646112e5f069fb9" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kNumReservedFieldStatsIds</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1ad5ac50aef94ba4d2efe1f992b84d88bf" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kRowIdBaseId</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a961bcde3fa63ce77c0bb9626038acb5d" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kTotalBytesName</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a3b793b7a79dd16c5a781caba143ccb43" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kTotalBytesOffset</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1adec8912fef5511f6a3a602f0a93ef0e1" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kUpperBoundName</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a63d4ed9fa4e1d675332fa773858b4a40" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kUpperBoundOffset</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1ad83a77ee36a5219d841abb76ffd47f81" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kValueCountName</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a2ef0c137ddf070c2e8f6dca71427f7cb" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>kValueCountOffset</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a049b88955cfdf43ebdec33b83bbc0513" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>StatOffset</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1a9ee9a584da729aa4c1ba1f87dca8e83f" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>StatsReadType</name></member>
+      <member refid="structiceberg_1_1ContentStatsUtil_1ac9072edbb7b88cb5b2543fa9e7646541" prot="public" virt="non-virtual"><scope>iceberg::ContentStatsUtil</scope><name>StatsWriteType</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

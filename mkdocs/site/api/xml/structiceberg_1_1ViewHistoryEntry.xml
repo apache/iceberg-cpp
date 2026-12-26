@@ -1,0 +1,77 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="structiceberg_1_1ViewHistoryEntry" kind="struct" language="C++" prot="public">
+    <compoundname>iceberg::ViewHistoryEntry</compoundname>
+    <includes refid="view__metadata_8h" local="no">view_metadata.h</includes>
+    <sectiondef kind="public-attrib">
+      <memberdef kind="variable" id="structiceberg_1_1ViewHistoryEntry_1aa76d0482eecf8d8628f1dec87ff8e644" prot="public" static="no" mutable="no">
+        <type><ref refid="namespaceiceberg_1a26b5236cc1bac2db397a235e5159efbc" kindref="member">TimePointMs</ref></type>
+        <definition>TimePointMs iceberg::ViewHistoryEntry::timestamp_ms</definition>
+        <argsstring></argsstring>
+        <name>timestamp_ms</name>
+        <qualifiedname>iceberg::ViewHistoryEntry::timestamp_ms</qualifiedname>
+        <initializer>{}</initializer>
+        <briefdescription>
+<para>The timestamp in milliseconds of the change to the current version. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_metadata.h" line="44" column="15" bodyfile="iceberg/view/view_metadata.h" bodystart="44" bodyend="44"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ViewHistoryEntry_1afbb9ec2fc37bcd373db16c7c11fe52f8" prot="public" static="no" mutable="no">
+        <type>int32_t</type>
+        <definition>int32_t iceberg::ViewHistoryEntry::version_id</definition>
+        <argsstring></argsstring>
+        <name>version_id</name>
+        <qualifiedname>iceberg::ViewHistoryEntry::version_id</qualifiedname>
+        <initializer>= 0</initializer>
+        <briefdescription>
+<para>ID of the view version that was made current. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_metadata.h" line="46" column="11" bodyfile="iceberg/view/view_metadata.h" bodystart="46" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="friend">
+      <memberdef kind="friend" id="structiceberg_1_1ViewHistoryEntry_1ac73a41ef222d7881c4146ea17a653d0a" prot="public" static="no" const="no" explicit="no" inline="yes" virt="non-virtual">
+        <type>bool</type>
+        <definition>bool operator==</definition>
+        <argsstring>(const ViewHistoryEntry &amp;lhs, const ViewHistoryEntry &amp;rhs)</argsstring>
+        <name>operator==</name>
+        <qualifiedname>iceberg::ViewHistoryEntry::operator==</qualifiedname>
+        <param>
+          <type>const <ref refid="structiceberg_1_1ViewHistoryEntry" kindref="compound">ViewHistoryEntry</ref> &amp;</type>
+          <declname>lhs</declname>
+        </param>
+        <param>
+          <type>const <ref refid="structiceberg_1_1ViewHistoryEntry" kindref="compound">ViewHistoryEntry</ref> &amp;</type>
+          <declname>rhs</declname>
+        </param>
+        <briefdescription>
+<para>Compare two view history entries for equality. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_metadata.h" line="49" column="15" bodyfile="iceberg/view/view_metadata.h" bodystart="49" bodyend="51"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>Represents a view history entry, which records a change to the current version of a view. </para>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <location file="iceberg/view/view_metadata.h" line="42" column="1" bodyfile="iceberg/view/view_metadata.h" bodystart="42" bodyend="52"/>
+    <listofallmembers>
+      <member refid="structiceberg_1_1ViewHistoryEntry_1ac73a41ef222d7881c4146ea17a653d0a" prot="public" virt="non-virtual"><scope>iceberg::ViewHistoryEntry</scope><name>operator==</name></member>
+      <member refid="structiceberg_1_1ViewHistoryEntry_1aa76d0482eecf8d8628f1dec87ff8e644" prot="public" virt="non-virtual"><scope>iceberg::ViewHistoryEntry</scope><name>timestamp_ms</name></member>
+      <member refid="structiceberg_1_1ViewHistoryEntry_1afbb9ec2fc37bcd373db16c7c11fe52f8" prot="public" virt="non-virtual"><scope>iceberg::ViewHistoryEntry</scope><name>version_id</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

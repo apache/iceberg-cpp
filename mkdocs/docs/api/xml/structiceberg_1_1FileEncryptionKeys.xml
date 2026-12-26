@@ -1,0 +1,85 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="structiceberg_1_1FileEncryptionKeys" kind="struct" language="C++" prot="public">
+    <compoundname>iceberg::FileEncryptionKeys</compoundname>
+    <includes refid="standard__encryption__manager_8h" local="no">standard_encryption_manager.h</includes>
+    <sectiondef kind="public-attrib">
+      <memberdef kind="variable" id="structiceberg_1_1FileEncryptionKeys_1a9d167762527df51ab472ca1bcc336cf6" prot="public" static="no" mutable="no">
+        <type><ref refid="structiceberg_1_1EncryptedKey" kindref="compound">EncryptedKey</ref></type>
+        <definition>EncryptedKey iceberg::FileEncryptionKeys::key_encryption_key</definition>
+        <argsstring></argsstring>
+        <name>key_encryption_key</name>
+        <qualifiedname>iceberg::FileEncryptionKeys::key_encryption_key</qualifiedname>
+        <briefdescription>
+<para>The key encryption key, wrapped by the table master key in the KMS. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="42" column="16" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="42" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1FileEncryptionKeys_1aca72b4a80e0b409c3800a3db6f49d14a" prot="public" static="no" mutable="no">
+        <type><ref refid="structiceberg_1_1EncryptedKey" kindref="compound">EncryptedKey</ref></type>
+        <definition>EncryptedKey iceberg::FileEncryptionKeys::file_key</definition>
+        <argsstring></argsstring>
+        <name>file_key</name>
+        <qualifiedname>iceberg::FileEncryptionKeys::file_key</qualifiedname>
+        <briefdescription>
+<para>The manifest list key metadata, encrypted by the key encryption key. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_encryption_manager.h" line="44" column="16" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="44" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>The two keys produced by registering a manifest list&apos;s key metadata. </para>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <collaborationgraph>
+      <node id="2">
+        <label>iceberg::EncryptedKey</label>
+        <link refid="structiceberg_1_1EncryptedKey"/>
+        <childnode refid="3" relation="usage">
+          <edgelabel>encrypted_key_metadata</edgelabel>
+          <edgelabel>key_id</edgelabel>
+        </childnode>
+        <childnode refid="5" relation="usage">
+          <edgelabel>properties</edgelabel>
+        </childnode>
+      </node>
+      <node id="1">
+        <label>iceberg::FileEncryptionKeys</label>
+        <link refid="structiceberg_1_1FileEncryptionKeys"/>
+        <childnode refid="2" relation="usage">
+          <edgelabel>file_key</edgelabel>
+          <edgelabel>key_encryption_key</edgelabel>
+        </childnode>
+      </node>
+      <node id="4">
+        <label>std::basic_string&lt; Char &gt;</label>
+      </node>
+      <node id="3">
+        <label>std::string</label>
+        <childnode refid="4" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="5">
+        <label>std::unordered_map&lt; std::string, std::string &gt;</label>
+        <childnode refid="3" relation="usage">
+          <edgelabel>elements</edgelabel>
+          <edgelabel>keys</edgelabel>
+        </childnode>
+      </node>
+    </collaborationgraph>
+    <location file="iceberg/encryption/standard_encryption_manager.h" line="40" column="1" bodyfile="iceberg/encryption/standard_encryption_manager.h" bodystart="40" bodyend="45"/>
+    <listofallmembers>
+      <member refid="structiceberg_1_1FileEncryptionKeys_1aca72b4a80e0b409c3800a3db6f49d14a" prot="public" virt="non-virtual"><scope>iceberg::FileEncryptionKeys</scope><name>file_key</name></member>
+      <member refid="structiceberg_1_1FileEncryptionKeys_1a9d167762527df51ab472ca1bcc336cf6" prot="public" virt="non-virtual"><scope>iceberg::FileEncryptionKeys</scope><name>key_encryption_key</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

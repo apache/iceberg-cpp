@@ -1,0 +1,56 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1ParallelScanReader" kind="class" language="C++" prot="public">
+    <compoundname>iceberg::ParallelScanReader</compoundname>
+    <includes refid="parallel__scan__reader_8h" local="no">parallel_scan_reader.h</includes>
+    <innerclass refid="structiceberg_1_1ParallelScanReader_1_1Options" prot="public">iceberg::ParallelScanReader::Options</innerclass>
+    <sectiondef kind="public-static-func">
+      <memberdef kind="function" id="classiceberg_1_1ParallelScanReader_1a309e53735241c84eb13489e81c7cbb7f" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="structArrowArrayStream" kindref="compound">ArrowArrayStream</ref> &gt;</type>
+        <definition>static Result&lt; ArrowArrayStream &gt; iceberg::ParallelScanReader::Open</definition>
+        <argsstring>(FileScanTaskGroupStreamPtr groups, Options options)</argsstring>
+        <name>Open</name>
+        <qualifiedname>iceberg::ParallelScanReader::Open</qualifiedname>
+        <param>
+          <type><ref refid="namespaceiceberg_1a1fc2295fd74a1b787c2ddb7d3a995378" kindref="member">FileScanTaskGroupStreamPtr</ref></type>
+          <declname>groups</declname>
+        </param>
+        <param>
+          <type><ref refid="structiceberg_1_1ParallelScanReader_1_1Options" kindref="compound">Options</ref></type>
+          <declname>options</declname>
+        </param>
+        <briefdescription>
+<para>Start reading <computeroutput>groups</computeroutput> and return a stream of their projected live rows. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>The returned stream owns <computeroutput>groups</computeroutput>. Workers are submitted before <ref refid="classiceberg_1_1ParallelScanReader_1a309e53735241c84eb13489e81c7cbb7f" kindref="member">Open()</ref> returns. The reader creates no threads; the caller controls the shared executor budget. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/parallel_scan_reader.h" line="109" column="17"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>Reads the groups of a FileScanTaskGroupStream with a fixed set of workers. </para>
+    </briefdescription>
+    <detaileddescription>
+<para>Each worker owns its own <ref refid="classiceberg_1_1FileScanTaskReader" kindref="compound">FileScanTaskReader</ref>. Workers take groups from the single-pass group stream one at a time, read the tasks within a group in order, and place each completed batch into an output queue bounded by batch count and by charged bytes. The caller receives one Arrow C stream that yields batches as workers admit them.</para>
+<para>Output order across groups is unspecified; the batches of one task keep their order relative to each other. Every batch matches the projected schema.</para>
+<para>Residual filters are always enforced: <computeroutput>apply_residuals</computeroutput> in the reader options is forced on. The projected schema must contain every field referenced by the task residual. A missing field is reported through the stream. <computeroutput>reader_options.case_sensitive</computeroutput> must match the planning scan&apos;s <computeroutput><ref refid="classiceberg_1_1TableScan_1a6a9482354ac1979bf49df7482f1e6c2d" kindref="member">TableScan::is_case_sensitive()</ref></computeroutput>, because task residuals are unbound and groups do not carry that setting.</para>
+<para>Queue memory: <computeroutput>max_queued_bytes</computeroutput> limits admission using an estimate of each batch&apos;s buffer size. A batch larger than the budget is admitted only when the queue is empty, as its sole batch. Zero-byte batches still count toward <computeroutput>max_queued_batches</computeroutput>. This is not a limit on process memory: format reader buffers, delete indexes, allocator overhead, and arrays already returned to the caller are outside the budget. Each worker can also hold one completed batch while it waits for admission. Per worker, expect roughly one open format reader with its read buffers, one task&apos;s delete index, and one completed batch, in addition to the queue budget.</para>
+<para>Preconditions, which the reader cannot check:<itemizedlist>
+<listitem><para>Format reader factories are registered before <ref refid="classiceberg_1_1ParallelScanReader_1a309e53735241c84eb13489e81c7cbb7f" kindref="member">Open()</ref> and are not changed until the returned stream is released.</para>
+</listitem><listitem><para><computeroutput>reader_options.io</computeroutput> supports concurrent reads from several threads.</para>
+</listitem><listitem><para>Tasks and their shared data and delete file metadata are not mutated while the stream is in use.</para>
+</listitem><listitem><para>Any executor passed to <computeroutput><ref refid="classiceberg_1_1TableScanBuilder_1aeb25e0c360e14ed81a32e9980503e3c4" kindref="member">TableScanBuilder::PlanWith()</ref></computeroutput> outlives the returned stream, which owns the lazy group stream.</para>
+</listitem></itemizedlist>
+</para>
+<para><ref refid="classiceberg_1_1Stream" kindref="compound">Stream</ref> callbacks follow the Arrow C stream contract: they must not be called concurrently, and <computeroutput>release</computeroutput> must not race with <computeroutput>get_next</computeroutput>, <computeroutput>get_schema</computeroutput>, or <computeroutput>get_last_error</computeroutput>. Releasing the stream between callbacks stops assigning work, cancels parked workers, releases batches that were not returned, and waits for running callbacks. A planning call or read already in progress finishes first. Cancelling a <computeroutput>get_next</computeroutput> that is blocked on another thread is not supported.</para>
+<para>When planning, reading, schema checking, or batch sizing fails, the reader stops assigning work, releases queued batches, and reports the first error from the next <computeroutput>get_next</computeroutput> call as <computeroutput>EIO</computeroutput>. The message from <computeroutput>get_last_error</computeroutput> includes the file path for task read errors and the byte range for splits. Arrays already returned to the caller remain valid after the stream is released. </para>
+    </detaileddescription>
+    <location file="iceberg/data/parallel_scan_reader.h" line="85" column="1" bodyfile="iceberg/data/parallel_scan_reader.h" bodystart="85" bodyend="111"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1ParallelScanReader_1a309e53735241c84eb13489e81c7cbb7f" prot="public" virt="non-virtual"><scope>iceberg::ParallelScanReader</scope><name>Open</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

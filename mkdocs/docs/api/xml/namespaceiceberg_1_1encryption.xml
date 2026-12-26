@@ -1,0 +1,43 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="namespaceiceberg_1_1encryption" kind="namespace" language="C++">
+    <compoundname>iceberg::encryption</compoundname>
+    <sectiondef kind="func">
+      <memberdef kind="function" id="encryption__register_8h_1a54a4cbbd62ae1f53448af2907b1cb9da" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>ICEBERG_BUNDLE_EXPORT void</type>
+        <definition>ICEBERG_BUNDLE_EXPORT void iceberg::encryption::RegisterAll</definition>
+        <argsstring>()</argsstring>
+        <name>RegisterAll</name>
+        <qualifiedname>iceberg::encryption::RegisterAll</qualifiedname>
+        <briefdescription>
+<para>Register the standard factory if encryption is enabled in the bundle and the registry is empty. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encryption_register.h" line="31" column="28" declfile="iceberg/encryption/encryption_register.h" declline="31" declcolumn="28"/>
+      </memberdef>
+      <memberdef kind="function" id="encryption__register_8h_1a414db45c62a38419605cc15ad06dc326" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>ICEBERG_BUNDLE_EXPORT bool</type>
+        <definition>ICEBERG_BUNDLE_EXPORT bool iceberg::encryption::IsEncryptionAvailable</definition>
+        <argsstring>()</argsstring>
+        <name>IsEncryptionAvailable</name>
+        <qualifiedname>iceberg::encryption::IsEncryptionAvailable</qualifiedname>
+        <briefdescription>
+<para>Whether the bundle was built with table encryption support. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encryption_register.h" line="34" column="28" declfile="iceberg/encryption/encryption_register.h" declline="34" declcolumn="28"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <location file="iceberg/encryption/encryption_register.h" line="27" column="1"/>
+  </compounddef>
+</doxygen>

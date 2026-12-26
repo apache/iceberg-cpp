@@ -1,0 +1,78 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1EncryptedOutputFile" kind="class" language="C++" prot="public" abstract="yes">
+    <compoundname>iceberg::EncryptedOutputFile</compoundname>
+    <derivedcompoundref refid="classiceberg_1_1NativeEncryptionOutputFile" prot="public" virt="non-virtual">iceberg::NativeEncryptionOutputFile</derivedcompoundref>
+    <includes refid="encrypted__file_8h" local="no">encrypted_file.h</includes>
+    <sectiondef kind="public-func">
+      <memberdef kind="function" id="classiceberg_1_1EncryptedOutputFile_1a410e4eafd69dcd2230969831781e58c7" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type></type>
+        <definition>virtual iceberg::EncryptedOutputFile::~EncryptedOutputFile</definition>
+        <argsstring>()=default</argsstring>
+        <name>~EncryptedOutputFile</name>
+        <qualifiedname>iceberg::EncryptedOutputFile::~EncryptedOutputFile</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_file.h" line="82" column="11"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptedOutputFile_1a508e5e08de144b6b424b835439a49f59" prot="public" static="no" const="yes" explicit="no" inline="no" virt="pure-virtual">
+        <type><ref refid="classiceberg_1_1OutputFile" kindref="compound">OutputFile</ref> &amp;</type>
+        <definition>virtual OutputFile &amp; iceberg::EncryptedOutputFile::encrypting_output_file</definition>
+        <argsstring>() const =0</argsstring>
+        <name>encrypting_output_file</name>
+        <qualifiedname>iceberg::EncryptedOutputFile::encrypting_output_file</qualifiedname>
+        <briefdescription>
+<para>Borrow the encrypting output file from this wrapper. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_file.h" line="85" column="22"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptedOutputFile_1af353185788a421fb0e099c65f0f8c8de" prot="public" static="no" const="yes" explicit="no" inline="no" virt="pure-virtual">
+        <type>const <ref refid="classiceberg_1_1EncryptionKeyMetadata" kindref="compound">EncryptionKeyMetadata</ref> &amp;</type>
+        <definition>virtual const EncryptionKeyMetadata &amp; iceberg::EncryptedOutputFile::key_metadata</definition>
+        <argsstring>() const =0</argsstring>
+        <name>key_metadata</name>
+        <qualifiedname>iceberg::EncryptedOutputFile::key_metadata</qualifiedname>
+        <reimplementedby refid="classiceberg_1_1NativeEncryptionOutputFile_1a27aecc1b4ff08e70c33bf405e8676a2e">key_metadata</reimplementedby>
+        <briefdescription>
+<para>The key metadata that was used to encrypt this file. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_file.h" line="88" column="39"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>An encrypting output file together with the key metadata that was used (or will be used) to encrypt it. </para>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <inheritancegraph>
+      <node id="1">
+        <label>iceberg::EncryptedOutputFile</label>
+        <link refid="classiceberg_1_1EncryptedOutputFile"/>
+      </node>
+      <node id="2">
+        <label>iceberg::NativeEncryptionOutputFile</label>
+        <link refid="classiceberg_1_1NativeEncryptionOutputFile"/>
+        <childnode refid="1" relation="public-inheritance">
+        </childnode>
+      </node>
+    </inheritancegraph>
+    <location file="iceberg/encryption/encrypted_file.h" line="80" column="1" bodyfile="iceberg/encryption/encrypted_file.h" bodystart="80" bodyend="89"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1EncryptedOutputFile_1a508e5e08de144b6b424b835439a49f59" prot="public" virt="pure-virtual"><scope>iceberg::EncryptedOutputFile</scope><name>encrypting_output_file</name></member>
+      <member refid="classiceberg_1_1EncryptedOutputFile_1af353185788a421fb0e099c65f0f8c8de" prot="public" virt="pure-virtual"><scope>iceberg::EncryptedOutputFile</scope><name>key_metadata</name></member>
+      <member refid="classiceberg_1_1EncryptedOutputFile_1a410e4eafd69dcd2230969831781e58c7" prot="public" virt="virtual"><scope>iceberg::EncryptedOutputFile</scope><name>~EncryptedOutputFile</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

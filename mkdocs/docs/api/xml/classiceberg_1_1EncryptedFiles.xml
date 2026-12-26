@@ -1,0 +1,66 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1EncryptedFiles" kind="class" language="C++" prot="public">
+    <compoundname>iceberg::EncryptedFiles</compoundname>
+    <includes refid="encrypted__files_8h" local="no">encrypted_files.h</includes>
+    <sectiondef kind="public-static-func">
+      <memberdef kind="function" id="classiceberg_1_1EncryptedFiles_1afbc3dd85afa7f6b80c39b3965851e144" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1EncryptedInputFile" kindref="compound">EncryptedInputFile</ref> &gt; &gt;</type>
+        <definition>static Result&lt; std::unique_ptr&lt; EncryptedInputFile &gt; &gt; iceberg::EncryptedFiles::EncryptedInput</definition>
+        <argsstring>(std::unique_ptr&lt; InputFile &gt; encrypted_input_file, std::shared_ptr&lt; EncryptionKeyMetadata &gt; key_metadata)</argsstring>
+        <name>EncryptedInput</name>
+        <qualifiedname>iceberg::EncryptedFiles::EncryptedInput</qualifiedname>
+        <param>
+          <type>std::unique_ptr&lt; <ref refid="classiceberg_1_1InputFile" kindref="compound">InputFile</ref> &gt;</type>
+          <declname>encrypted_input_file</declname>
+        </param>
+        <param>
+          <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1EncryptionKeyMetadata" kindref="compound">EncryptionKeyMetadata</ref> &gt;</type>
+          <declname>key_metadata</declname>
+        </param>
+        <briefdescription>
+<para>Wrap a still-encrypted input file together with its key metadata. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_files.h" line="39" column="17"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptedFiles_1a3dd62888b299dc3b99f43b82274ab921" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1EncryptedOutputFile" kindref="compound">EncryptedOutputFile</ref> &gt; &gt;</type>
+        <definition>static Result&lt; std::unique_ptr&lt; EncryptedOutputFile &gt; &gt; iceberg::EncryptedFiles::EncryptedOutput</definition>
+        <argsstring>(std::unique_ptr&lt; OutputFile &gt; encrypting_output_file, std::shared_ptr&lt; EncryptionKeyMetadata &gt; key_metadata)</argsstring>
+        <name>EncryptedOutput</name>
+        <qualifiedname>iceberg::EncryptedFiles::EncryptedOutput</qualifiedname>
+        <param>
+          <type>std::unique_ptr&lt; <ref refid="classiceberg_1_1OutputFile" kindref="compound">OutputFile</ref> &gt;</type>
+          <declname>encrypting_output_file</declname>
+        </param>
+        <param>
+          <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1EncryptionKeyMetadata" kindref="compound">EncryptionKeyMetadata</ref> &gt;</type>
+          <declname>key_metadata</declname>
+        </param>
+        <briefdescription>
+<para>Pair an existing encrypting output file with its key metadata. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>To encrypt a plain output file, use <ref refid="classiceberg_1_1EncryptionManager_1a566f883c8deefd7807b9e2d706c0dc1c" kindref="member">EncryptionManager::Encrypt</ref>. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_files.h" line="46" column="17"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>Pairs existing input and output files with their key metadata. </para>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <location file="iceberg/encryption/encrypted_files.h" line="36" column="1" bodyfile="iceberg/encryption/encrypted_files.h" bodystart="36" bodyend="49"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1EncryptedFiles_1afbc3dd85afa7f6b80c39b3965851e144" prot="public" virt="non-virtual"><scope>iceberg::EncryptedFiles</scope><name>EncryptedInput</name></member>
+      <member refid="classiceberg_1_1EncryptedFiles_1a3dd62888b299dc3b99f43b82274ab921" prot="public" virt="non-virtual"><scope>iceberg::EncryptedFiles</scope><name>EncryptedOutput</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

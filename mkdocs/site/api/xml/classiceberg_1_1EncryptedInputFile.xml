@@ -1,0 +1,119 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1EncryptedInputFile" kind="class" language="C++" prot="public" abstract="yes">
+    <compoundname>iceberg::EncryptedInputFile</compoundname>
+    <derivedcompoundref refid="classiceberg_1_1NativeEncryptionInputFile" prot="public" virt="non-virtual">iceberg::NativeEncryptionInputFile</derivedcompoundref>
+    <includes refid="encrypted__file_8h" local="no">encrypted_file.h</includes>
+    <sectiondef kind="public-func">
+      <memberdef kind="function" id="classiceberg_1_1EncryptedInputFile_1ae6a9b1f978bbd38d42578d8a7e4960ab" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type></type>
+        <definition>virtual iceberg::EncryptedInputFile::~EncryptedInputFile</definition>
+        <argsstring>()=default</argsstring>
+        <name>~EncryptedInputFile</name>
+        <qualifiedname>iceberg::EncryptedInputFile::~EncryptedInputFile</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_file.h" line="38" column="11"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptedInputFile_1af3046458ce6ff747b67a3b83b22223de" prot="public" static="no" const="no" explicit="no" inline="no" refqual="rvalue" virt="pure-virtual">
+        <type>std::unique_ptr&lt; <ref refid="classiceberg_1_1InputFile" kindref="compound">InputFile</ref> &gt;</type>
+        <definition>virtual std::unique_ptr&lt; InputFile &gt; iceberg::EncryptedInputFile::DetachInputFile</definition>
+        <argsstring>() &amp;&amp;=0</argsstring>
+        <name>DetachInputFile</name>
+        <qualifiedname>iceberg::EncryptedInputFile::DetachInputFile</qualifiedname>
+        <briefdescription>
+<para>Transfer ownership of the still-encrypted raw input file. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>Returns nullptr if the wrapper has no file. Use the returned handle for file access after detaching. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_file.h" line="49" column="27"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptedInputFile_1a001f91e9a57f238401980a347cb873e5" prot="public" static="no" const="yes" explicit="no" inline="no" virt="pure-virtual">
+        <type>const <ref refid="classiceberg_1_1EncryptionKeyMetadata" kindref="compound">EncryptionKeyMetadata</ref> &amp;</type>
+        <definition>virtual const EncryptionKeyMetadata &amp; iceberg::EncryptedInputFile::key_metadata</definition>
+        <argsstring>() const =0</argsstring>
+        <name>key_metadata</name>
+        <qualifiedname>iceberg::EncryptedInputFile::key_metadata</qualifiedname>
+        <reimplementedby refid="classiceberg_1_1NativeEncryptionInputFile_1a50f9f409da42467b855393c17013cbb4">key_metadata</reimplementedby>
+        <briefdescription>
+<para>The key metadata needed to decrypt this file. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_file.h" line="52" column="39"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-static-func">
+      <memberdef kind="function" id="classiceberg_1_1EncryptedInputFile_1ab98616d3b4a3ba2517231ee276704210" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>std::unique_ptr&lt; <ref refid="classiceberg_1_1NativeEncryptionInputFile" kindref="compound">NativeEncryptionInputFile</ref> &gt;</type>
+        <definition>static std::unique_ptr&lt; NativeEncryptionInputFile &gt; iceberg::EncryptedInputFile::AsNative</definition>
+        <argsstring>(std::unique_ptr&lt; EncryptedInputFile &gt; &amp;encrypted)</argsstring>
+        <name>AsNative</name>
+        <qualifiedname>iceberg::EncryptedInputFile::AsNative</qualifiedname>
+        <param>
+          <type>std::unique_ptr&lt; <ref refid="classiceberg_1_1EncryptedInputFile" kindref="compound">EncryptedInputFile</ref> &gt; &amp;</type>
+          <declname>encrypted</declname>
+        </param>
+        <briefdescription>
+<para>Take ownership of a native wrapper, or leave encrypted intact and return null. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_file.h" line="42" column="26"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-func">
+      <memberdef kind="function" id="classiceberg_1_1EncryptedInputFile_1a9d48a063503affdbd8e356227746277e" prot="private" static="no" const="no" explicit="no" inline="yes" noexcept="yes" virt="virtual">
+        <type><ref refid="classiceberg_1_1NativeEncryptionInputFile" kindref="compound">NativeEncryptionInputFile</ref> *</type>
+        <definition>virtual NativeEncryptionInputFile * iceberg::EncryptedInputFile::native_input_file</definition>
+        <argsstring>() noexcept</argsstring>
+        <name>native_input_file</name>
+        <qualifiedname>iceberg::EncryptedInputFile::native_input_file</qualifiedname>
+        <reimplementedby refid="classiceberg_1_1NativeEncryptionInputFile_1ab274f56128c4c40d25f6826d0b9559e9">native_input_file</reimplementedby>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_file.h" line="55" column="37" bodyfile="iceberg/encryption/encrypted_file.h" bodystart="55" bodyend="55"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>An encrypted input file together with the key metadata needed to decrypt it. </para>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <inheritancegraph>
+      <node id="1">
+        <label>iceberg::EncryptedInputFile</label>
+        <link refid="classiceberg_1_1EncryptedInputFile"/>
+      </node>
+      <node id="2">
+        <label>iceberg::NativeEncryptionInputFile</label>
+        <link refid="classiceberg_1_1NativeEncryptionInputFile"/>
+        <childnode refid="1" relation="public-inheritance">
+        </childnode>
+      </node>
+    </inheritancegraph>
+    <location file="iceberg/encryption/encrypted_file.h" line="36" column="1" bodyfile="iceberg/encryption/encrypted_file.h" bodystart="36" bodyend="56"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1EncryptedInputFile_1ab98616d3b4a3ba2517231ee276704210" prot="public" virt="non-virtual"><scope>iceberg::EncryptedInputFile</scope><name>AsNative</name></member>
+      <member refid="classiceberg_1_1EncryptedInputFile_1af3046458ce6ff747b67a3b83b22223de" prot="public" virt="pure-virtual"><scope>iceberg::EncryptedInputFile</scope><name>DetachInputFile</name></member>
+      <member refid="classiceberg_1_1EncryptedInputFile_1a001f91e9a57f238401980a347cb873e5" prot="public" virt="pure-virtual"><scope>iceberg::EncryptedInputFile</scope><name>key_metadata</name></member>
+      <member refid="classiceberg_1_1EncryptedInputFile_1a9d48a063503affdbd8e356227746277e" prot="private" virt="virtual"><scope>iceberg::EncryptedInputFile</scope><name>native_input_file</name></member>
+      <member refid="classiceberg_1_1EncryptedInputFile_1ae6a9b1f978bbd38d42578d8a7e4960ab" prot="public" virt="virtual"><scope>iceberg::EncryptedInputFile</scope><name>~EncryptedInputFile</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

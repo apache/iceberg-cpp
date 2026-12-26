@@ -1,0 +1,71 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1EncryptionUtil" kind="class" language="C++" prot="public">
+    <compoundname>iceberg::EncryptionUtil</compoundname>
+    <includes refid="encryption__util_8h" local="no">encryption_util.h</includes>
+    <sectiondef kind="public-static-func">
+      <memberdef kind="function" id="classiceberg_1_1EncryptionUtil_1ae9a60baebf2000fe5c3e7c84f0db3c20" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::shared_ptr&lt; <ref refid="classiceberg_1_1EncryptionManager" kindref="compound">EncryptionManager</ref> &gt; &gt;</type>
+        <definition>static Result&lt; std::shared_ptr&lt; EncryptionManager &gt; &gt; iceberg::EncryptionUtil::MakeEncryptionManager</definition>
+        <argsstring>(const std::vector&lt; EncryptedKey &gt; &amp;keys, const TableProperties &amp;table_properties, std::shared_ptr&lt; KeyManagementClient &gt; kms_client)</argsstring>
+        <name>MakeEncryptionManager</name>
+        <qualifiedname>iceberg::EncryptionUtil::MakeEncryptionManager</qualifiedname>
+        <param>
+          <type>const std::vector&lt; <ref refid="structiceberg_1_1EncryptedKey" kindref="compound">EncryptedKey</ref> &gt; &amp;</type>
+          <declname>keys</declname>
+        </param>
+        <param>
+          <type>const <ref refid="classiceberg_1_1TableProperties" kindref="compound">TableProperties</ref> &amp;</type>
+          <declname>table_properties</declname>
+        </param>
+        <param>
+          <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1KeyManagementClient" kindref="compound">KeyManagementClient</ref> &gt;</type>
+          <declname>kms_client</declname>
+        </param>
+        <briefdescription>
+<para>Select plaintext for an unencrypted table, or the registered factory when the table has an encryption key ID. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>Requires a KMS client even for unencrypted tables. The table key ID must come from a trusted source, such as the catalog. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encryption_util.h" line="46" column="17"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptionUtil_1ad9daf779b090ed49b1afe4e7273118ff" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::vector&lt; uint8_t &gt; &gt;</type>
+        <definition>static Result&lt; std::vector&lt; uint8_t &gt; &gt; iceberg::EncryptionUtil::DecryptManifestListKeyMetadata</definition>
+        <argsstring>(const std::shared_ptr&lt; EncryptionManager &gt; &amp;manager, std::string_view manifest_list_key_id)</argsstring>
+        <name>DecryptManifestListKeyMetadata</name>
+        <qualifiedname>iceberg::EncryptionUtil::DecryptManifestListKeyMetadata</qualifiedname>
+        <param>
+          <type>const std::shared_ptr&lt; <ref refid="classiceberg_1_1EncryptionManager" kindref="compound">EncryptionManager</ref> &gt; &amp;</type>
+          <declname>manager</declname>
+        </param>
+        <param>
+          <type>std::string_view</type>
+          <declname>manifest_list_key_id</declname>
+        </param>
+        <briefdescription>
+<para>Decrypt the manifest list key metadata referenced by a snapshot&apos;s <computeroutput>key-id</computeroutput>. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>Fails with NotSupported if manager is not backed by <ref refid="classiceberg_1_1StandardEncryptionManager" kindref="compound">StandardEncryptionManager</ref>. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encryption_util.h" line="53" column="17"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>Manager construction and standard-specific operations. </para>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <location file="iceberg/encryption/encryption_util.h" line="39" column="1" bodyfile="iceberg/encryption/encryption_util.h" bodystart="39" bodyend="56"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1EncryptionUtil_1ad9daf779b090ed49b1afe4e7273118ff" prot="public" virt="non-virtual"><scope>iceberg::EncryptionUtil</scope><name>DecryptManifestListKeyMetadata</name></member>
+      <member refid="classiceberg_1_1EncryptionUtil_1ae9a60baebf2000fe5c3e7c84f0db3c20" prot="public" virt="non-virtual"><scope>iceberg::EncryptionUtil</scope><name>MakeEncryptionManager</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>
