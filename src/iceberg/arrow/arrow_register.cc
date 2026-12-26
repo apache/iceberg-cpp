@@ -23,6 +23,7 @@
 #include <string>
 #include <string_view>
 
+#include "iceberg/arrow/arrow_io_internal.h"
 #include "iceberg/arrow/arrow_io_util.h"
 #include "iceberg/arrow/s3/s3_properties.h"
 #include "iceberg/file_io_registry.h"
@@ -38,8 +39,10 @@ namespace {
 void RegisterLocalFileIO() {
   FileIORegistry::Register(
       std::string(FileIORegistry::kArrowLocalFileIO),
-      {.create = [](const FileIORegistry::Properties& /*properties*/)
-           -> Result<std::unique_ptr<FileIO>> { return MakeLocalFileIO(); },
+      {.create = [](const FileIORegistry::Properties& properties)
+           -> Result<std::unique_ptr<FileIO>> {
+         return ArrowFileSystemFileIO::MakeLocalFileIO(properties);
+       },
        .accepts =
            [](std::string_view scheme) { return scheme.empty() || scheme == "file"; }});
 }

@@ -17,6 +17,8 @@
  * under the License.
  */
 
+#include "iceberg/util/content_cache.h"
+
 #include <algorithm>
 #include <cstring>
 #include <list>
@@ -359,6 +361,11 @@ Result<int32_t> ContentCache::SetGlobalCapacity(int32_t max_caches) {
   return Registry::Global()->SetCapacity(max_caches);
 }
 
+std::shared_ptr<ContentCache> ContentCache::NewEmpty() const {
+  return std::shared_ptr<ContentCache>(
+      new ContentCache(io_, max_total_bytes_, max_content_length_));
+}
+
 std::shared_ptr<FileIO> ContentCache::Wrap() {
   return std::make_shared<ManifestFileIO>(shared_from_this());
 }
@@ -458,3 +465,12 @@ Result<std::unique_ptr<InputFile>> ContentCache::NewInputFile(
 }
 
 }  // namespace iceberg::internal
+
+namespace iceberg {
+
+Status SetManifestCacheLimit(int32_t max_caches) {
+  ICEBERG_RETURN_UNEXPECTED(internal::ContentCache::SetGlobalCapacity(max_caches));
+  return {};
+}
+
+}  // namespace iceberg

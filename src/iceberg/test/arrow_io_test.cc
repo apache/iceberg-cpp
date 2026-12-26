@@ -34,9 +34,13 @@
 #include "iceberg/arrow/arrow_io_internal.h"
 #include "iceberg/arrow/arrow_register.h"
 #include "iceberg/content_cache_internal.h"
+#include "iceberg/file_io.h"
 #include "iceberg/file_io_registry.h"
 #include "iceberg/resolving_file_io.h"
+#include "iceberg/table.h"
+#include "iceberg/table_metadata.h"
 #include "iceberg/test/matchers.h"
+#include "iceberg/test/mock_catalog.h"
 #include "iceberg/test/std_io.h"
 #include "iceberg/test/temp_file_test_base.h"
 
@@ -369,6 +373,29 @@ TEST_F(LocalFileIOTest, ReadWriteFile) {
   read_res = file_io_->ReadFile(temp_filepath_, std::nullopt);
   EXPECT_THAT(read_res, IsOk());
   EXPECT_THAT(read_res, HasValue(::testing::Eq("hello world")));
+}
+
+TEST_F(LocalFileIOTest, RegistryLocalFileIOPreservesCacheProperties) {
+  arrow::RegisterAll();
+  FileIORegistry::Properties properties{
+      {internal::ContentCacheProperties::kEnabled.key(), "true"},
+      {internal::ContentCacheProperties::kMaxTotalBytes.key(), "32"}};
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto loaded, FileIORegistry::Load(FileIORegistry::kArrowLocalFileIO, properties));
+  auto io = std::shared_ptr<FileIO>(std::move(loaded));
+  EXPECT_EQ(io->properties(), properties);
+  ASSERT_THAT(io->WriteFile(temp_filepath_, "manifest"), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table,
+      Table::Make({.ns = {}, .name = "test"}, std::make_shared<TableMetadata>(),
+                  "metadata.json", io, std::make_shared<MockCatalog>()));
+  auto manifest_io = internal::ManifestIO(*table);
+  ASSERT_NE(manifest_io, io);
+  ASSERT_THAT(manifest_io->ReadFile(temp_filepath_, std::nullopt),
+              HasValue(::testing::Eq("manifest")));
+  ASSERT_THAT(io->DeleteFile(temp_filepath_), IsOk());
+  EXPECT_THAT(manifest_io->ReadFile(temp_filepath_, std::nullopt),
+              HasValue(::testing::Eq("manifest")));
 }
 
 TEST_F(LocalFileIOTest, DeleteFile) {

@@ -603,8 +603,16 @@ Result<std::shared_ptr<Table>> Transaction::Commit() {
     return commit_result;
   }
 
-  ctx_->table = std::move(commit_result.value());
   state_ = TransactionState::kCommitted;
+  // A catalog may retain the returned table and already have warmed its cache.
+  // Only install the writer's cache on a result owned solely by this transaction.
+  if (commit_result->use_count() == 1) {
+    internal::LogAndIgnoreFailure("Manifest cache reuse", [&]() -> Status {
+      commit_result.value()->ReuseManifestCache(*ctx_->table);
+      return {};
+    });
+  }
+  ctx_->table = std::move(commit_result.value());
   FinalizeUpdates(*ctx_->table->metadata());
   return ctx_->table;
 }
@@ -652,8 +660,8 @@ void Transaction::FinalizeUpdates(const TableMetadata& committed) noexcept {
     }
     ICEBERG_ASSIGN_OR_RAISE(
         committed_files,
-        CommittedTransactionFiles(committed, ctx_->table->io(), std::move(snapshot_ids),
-                                  std::move(content_paths)));
+        CommittedTransactionFiles(committed, internal::ManifestIO(*ctx_->table),
+                                  std::move(snapshot_ids), std::move(content_paths)));
     return {};
   });
   // Skip staging cleanup on discovery failure to protect committed files.

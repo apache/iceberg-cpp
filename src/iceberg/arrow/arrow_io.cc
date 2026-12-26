@@ -22,6 +22,7 @@
 #include <limits>
 #include <mutex>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <arrow/buffer.h>
@@ -613,9 +614,10 @@ std::unique_ptr<FileIO> ArrowFileSystemFileIO::MakeMockFileIO() {
           std::chrono::system_clock::now()));
 }
 
-std::unique_ptr<FileIO> ArrowFileSystemFileIO::MakeLocalFileIO() {
+std::unique_ptr<FileIO> ArrowFileSystemFileIO::MakeLocalFileIO(
+    std::unordered_map<std::string, std::string> properties) {
   return std::make_unique<ArrowFileSystemFileIO>(
-      std::make_shared<::arrow::fs::LocalFileSystem>());
+      std::make_shared<::arrow::fs::LocalFileSystem>(), std::move(properties));
 }
 
 std::unique_ptr<FileIO> MakeMockFileIO() {

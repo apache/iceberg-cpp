@@ -801,6 +801,35 @@ class RewriteManifestsTest : public MinimalUpdateTestBase,
   std::shared_ptr<::testing::NiceMock<MockCatalog>> mock_catalog_;
 };
 
+TEST_P(RewriteManifestsTest, RewritesCachedManifestListAndEntries) {
+  auto& io = static_cast<FileIOWithProperties<arrow::ArrowFileSystemFileIO>&>(*file_io_);
+  io.config["io.manifest.cache-enabled"] = "true";
+  ASSERT_THAT(AppendFiles({file_a_}), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, table_->current_snapshot());
+  SnapshotReader reader(snapshot.get());
+  const auto& manifest_io = internal::ManifestIO(*table_);
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests, reader.Manifests(manifest_io));
+  ASSERT_EQ(manifests.size(), 1);
+  const auto& path = manifests.front().manifest_path;
+  ASSERT_THAT(manifest_io->ReadFile(path, std::nullopt), IsOk());
+  ASSERT_THAT(file_io_->DeleteFile(snapshot->manifest_list), IsOk());
+  ASSERT_THAT(file_io_->DeleteFile(path), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto txn, table_->NewTransaction());
+  ICEBERG_UNWRAP_OR_FAIL(auto rewrite, txn->NewRewriteManifests());
+  rewrite->ClusterBy([](const DataFile&) { return ""; });
+  ASSERT_THAT(rewrite->Commit(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto rewritten, txn->current().Snapshot());
+  SnapshotReader rewritten_reader(rewritten.get());
+  ICEBERG_UNWRAP_OR_FAIL(auto result, rewritten_reader.Manifests(file_io_));
+  ASSERT_EQ(result.size(), 1);
+  EXPECT_NE(result.front().manifest_path, path);
+  ExpectManifestEntriesWithSnapshotIds(result.front(), {file_a_->file_path},
+                                       {ManifestStatus::kExisting},
+                                       {snapshot->snapshot_id});
+  EXPECT_THAT(txn->Abort(), IsOk());
+}
+
 TEST_P(RewriteManifestsTest, RewriteManifestsAppendedDirectly) {
   SetSnapshotIdInheritanceEnabled();
   ICEBERG_UNWRAP_OR_FAIL(auto new_manifest,

@@ -504,6 +504,87 @@ TEST_F(RestCatalogLoadTableTest, InitializationUsesMergedServerConfig) {
   EXPECT_TRUE(tasks.empty());
 }
 
+class CacheRefreshFileIO : public NoOpFileIO {
+ public:
+  explicit CacheRefreshFileIO(std::unordered_map<std::string, std::string> properties)
+      : properties_(std::move(properties)) {}
+  const std::unordered_map<std::string, std::string>& properties() const override {
+    return properties_;
+  }
+  Result<std::string> ReadFile(const std::string&, std::optional<size_t>) override {
+    return properties_.at("test.storage-marker");
+  }
+
+ private:
+  std::unordered_map<std::string, std::string> properties_;
+};
+
+TEST_F(RestCatalogLoadTableTest, CommitReadsCacheMissThroughRefreshedFileIO) {
+  constexpr std::string_view kIO = "rest-catalog-unit-test-cache-refresh";
+  FileIORegistry::Register(std::string(kIO),
+                           {.create = [](const FileIORegistry::Properties& properties)
+                                -> Result<std::unique_ptr<FileIO>> {
+                             return std::make_unique<CacheRefreshFileIO>(properties);
+                           }});
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto root, MakeCatalog(all_plan_endpoints_, "", {{"io-impl", std::string(kIO)}}));
+  auto response = nlohmann::json::parse(kLoadTableDefaultResponse);
+  response["config"]["io.manifest.cache-enabled"] = "true";
+  response["config"]["test.storage-marker"] = "old";
+  const auto initial_response = response.dump();
+  response["config"]["test.storage-marker"] = "fresh";
+  EXPECT_CALL(*mock_client_, Get(::testing::EndsWith("/tables/my_table"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, initial_response)))
+      .WillOnce(Return(HttpResponse(200, response.dump())));
+  EXPECT_CALL(*mock_client_, Post(::testing::EndsWith("/tables/my_table"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, kCommitTableResponse)));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, root->AsCatalog());
+  ICEBERG_UNWRAP_OR_FAIL(auto table, catalog->LoadTable(identifier_));
+  ASSERT_THAT(internal::ManifestIO(*table)->ReadFile("old.avro", std::nullopt),
+              HasValue(::testing::Eq("old")));
+  ASSERT_THAT(table->Refresh(), IsOk());
+  std::vector<std::unique_ptr<TableUpdate>> updates;
+  updates.push_back(std::make_unique<table::SetProperties>(
+      std::unordered_map<std::string, std::string>{{"owner", "analytics"}}));
+  ICEBERG_UNWRAP_OR_FAIL(auto committed,
+                         table->catalog()->UpdateTable(identifier_, {}, updates));
+  EXPECT_EQ(committed->io(), table->io());
+  ASSERT_NE(internal::ManifestIO(*committed), committed->io());
+  EXPECT_THAT(internal::ManifestIO(*committed)->ReadFile("uncached.avro", std::nullopt),
+              HasValue(::testing::Eq("fresh")));
+}
+
+TEST_F(RestCatalogLoadTableTest, CommitKeepsRefreshedTableIO) {
+  ICEBERG_UNWRAP_OR_FAIL(auto root,
+                         MakeCatalog(all_plan_endpoints_, "", {{"io-impl", ""}}));
+  auto response = nlohmann::json::parse(kLoadTableDefaultResponse);
+  response["config"]["io.manifest.cache-enabled"] = "true";
+  const auto initial_response = response.dump();
+  response["config"]["io.manifest.cache-enabled"] = "false";
+  EXPECT_CALL(*mock_client_, Get(::testing::EndsWith("/tables/my_table"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, initial_response)))
+      .WillOnce(Return(HttpResponse(200, response.dump())));
+  EXPECT_CALL(*mock_client_, Post(::testing::EndsWith("/tables/my_table"), _, _, _, _))
+      .WillOnce(Return(HttpResponse(200, kCommitTableResponse)));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, root->AsCatalog());
+  ICEBERG_UNWRAP_OR_FAIL(auto table, catalog->LoadTable(identifier_));
+  const auto original_io = table->io();
+  ASSERT_NE(internal::ManifestIO(*table), table->io());
+  ASSERT_THAT(table->Refresh(), IsOk());
+  ASSERT_NE(table->io(), original_io);
+  ASSERT_EQ(internal::ManifestIO(*table), table->io());
+
+  std::vector<std::unique_ptr<TableUpdate>> updates;
+  updates.push_back(std::make_unique<table::SetProperties>(
+      std::unordered_map<std::string, std::string>{{"owner", "analytics"}}));
+  ICEBERG_UNWRAP_OR_FAIL(auto committed,
+                         table->catalog()->UpdateTable(identifier_, {}, updates));
+  EXPECT_EQ(committed->io(), table->io());
+  EXPECT_EQ(internal::ManifestIO(*committed), committed->io());
+}
+
 // --------------------------------------------------------------------------
 // "scan-planning-mode":"server" but PlanTableScan endpoint missing →
 // LoadTable returns NotSupported.
