@@ -29,22 +29,69 @@
 #include "iceberg/avro/avro_register.h"
 #include "iceberg/expression/expression.h"
 #include "iceberg/expression/expressions.h"
+#include "iceberg/expression/literal.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/manifest/manifest_reader.h"
 #include "iceberg/manifest/manifest_writer.h"
+#include "iceberg/partition_field.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/result.h"
 #include "iceberg/row/partition_values.h"
 #include "iceberg/schema.h"
+#include "iceberg/schema_field.h"
 #include "iceberg/table.h"
 #include "iceberg/table_metadata.h"
 #include "iceberg/test/matchers.h"
 #include "iceberg/test/update_test_base.h"
+#include "iceberg/transform.h"
+#include "iceberg/type.h"
 #include "iceberg/update/fast_append.h"
 #include "iceberg/util/data_file_set.h"
 #include "iceberg/util/macros.h"
 
 namespace iceberg {
+
+struct ManifestFilterManagerTestAccess {
+  static size_t MetricsEvaluatorCacheSize(const ManifestFilterManager& mgr) {
+    return mgr.metrics_evaluator_cache_.size();
+  }
+
+  static size_t StrictEvaluatorsCount(const ManifestFilterManager& mgr) {
+    size_t count = 0;
+    for (const auto& [_, entry] : mgr.metrics_evaluator_cache_) {
+      if (entry.strict_ != nullptr) {
+        ++count;
+      }
+    }
+    return count;
+  }
+
+  static size_t InclusiveEvaluatorsCount(const ManifestFilterManager& mgr) {
+    size_t count = 0;
+    for (const auto& [_, entry] : mgr.metrics_evaluator_cache_) {
+      if (entry.inclusive_ != nullptr) {
+        ++count;
+      }
+    }
+    return count;
+  }
+
+  static std::pair<const StrictMetricsEvaluator*, const InclusiveMetricsEvaluator*>
+  SingleCachedEvaluators(const ManifestFilterManager& mgr) {
+    if (mgr.metrics_evaluator_cache_.size() != 1U) {
+      return {nullptr, nullptr};
+    }
+    const auto& entry = mgr.metrics_evaluator_cache_.begin()->second;
+    return {entry.strict_.get(), entry.inclusive_.get()};
+  }
+
+  static Result<bool> ShouldDelete(ManifestFilterManager& mgr, const ManifestEntry& entry,
+                                   const std::shared_ptr<Schema>& schema,
+                                   const ManifestFilterManager::PartitionSpecsById& specs,
+                                   int32_t manifest_spec_id) {
+    return mgr.ShouldDelete(entry, schema, specs, manifest_spec_id);
+  }
+};
 
 class ManifestFilterManagerTest : public MinimalUpdateTestBase {
  protected:
@@ -1188,6 +1235,313 @@ TEST_F(ManifestFilterManagerTest, DuplicateDeletesCountDoesNotCrossManifestBound
   auto summary_map = summary.Build();
   EXPECT_EQ(summary_map.at(SnapshotSummaryFields::kRemovedDeleteFiles), "2");
   EXPECT_EQ(summary_map.count(SnapshotSummaryFields::kDeletedDuplicatedFiles), 0U);
+}
+
+TEST_F(ManifestFilterManagerTest, MetricsEvaluatorCacheReusesEvaluatorsPerPartition) {
+  auto make_file_with_y_bounds = [&](const std::string& path, int64_t partition_x,
+                                     int64_t y_min, int64_t y_max) {
+    auto f = MakeDataFile(path, partition_x);
+    f->lower_bounds[2] = Literal::Long(y_min).Serialize().value();
+    f->upper_bounds[2] = Literal::Long(y_max).Serialize().value();
+    return f;
+  };
+
+  auto p1_match_1 = make_file_with_y_bounds("/data/p1_m1.parquet", 1L, 1L, 10L);
+  auto p1_match_2 = make_file_with_y_bounds("/data/p1_m2.parquet", 1L, 20L, 40L);
+  auto p2_keep_1 = make_file_with_y_bounds("/data/p2_k1.parquet", 2L, 100L, 200L);
+  auto p2_keep_2 = make_file_with_y_bounds("/data/p2_k2.parquet", 2L, 250L, 300L);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto snap,
+                         CommitFiles({p1_match_1, p1_match_2, p2_keep_1, p2_keep_2}));
+  auto* metadata = table_->metadata().get();
+  auto factory = MakeWriterFactory(*metadata);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto mgr,
+                         ManifestFilterManager::Make(ManifestContent::kData, file_io_));
+  ASSERT_THAT(mgr->DeleteByRowFilter(Expressions::LessThan("y", Literal::Long(50L))),
+              IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto result, mgr->FilterManifests(*metadata, snap, factory));
+  ICEBERG_UNWRAP_OR_FAIL(auto entries, ReadAllEntries(result, *metadata));
+  ASSERT_EQ(entries.size(), 4U);
+  for (const auto& entry : entries) {
+    ASSERT_NE(entry.data_file, nullptr);
+    if (entry.data_file->file_path == p1_match_1->file_path ||
+        entry.data_file->file_path == p1_match_2->file_path) {
+      EXPECT_EQ(entry.status, ManifestStatus::kDeleted);
+    } else {
+      EXPECT_EQ(entry.status, ManifestStatus::kExisting);
+    }
+  }
+
+  EXPECT_EQ(ManifestFilterManagerTestAccess::MetricsEvaluatorCacheSize(*mgr), 2U);
+  EXPECT_EQ(ManifestFilterManagerTestAccess::StrictEvaluatorsCount(*mgr), 2U);
+  // Partition 1 only needed strict evaluation; inclusive was lazily built for
+  // partition 2.
+  EXPECT_EQ(ManifestFilterManagerTestAccess::InclusiveEvaluatorsCount(*mgr), 1U);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto direct_mgr,
+                         ManifestFilterManager::Make(ManifestContent::kData, file_io_));
+  ASSERT_THAT(
+      direct_mgr->DeleteByRowFilter(Expressions::LessThan("y", Literal::Long(50L))),
+      IsOk());
+  auto specs = SpecsById(*metadata);
+  ManifestEntry entry_1{.status = ManifestStatus::kAdded, .data_file = p2_keep_1};
+  ManifestEntry entry_2{.status = ManifestStatus::kAdded, .data_file = p2_keep_2};
+  ICEBERG_UNWRAP_OR_FAIL(bool del_1, ManifestFilterManagerTestAccess::ShouldDelete(
+                                         *direct_mgr, entry_1, schema_, specs, 0));
+  EXPECT_FALSE(del_1);
+  auto [strict_1, incl_1] =
+      ManifestFilterManagerTestAccess::SingleCachedEvaluators(*direct_mgr);
+  ASSERT_NE(strict_1, nullptr);
+  ASSERT_NE(incl_1, nullptr);
+
+  ICEBERG_UNWRAP_OR_FAIL(bool del_2, ManifestFilterManagerTestAccess::ShouldDelete(
+                                         *direct_mgr, entry_2, schema_, specs, 0));
+  EXPECT_FALSE(del_2);
+  auto [strict_2, incl_2] =
+      ManifestFilterManagerTestAccess::SingleCachedEvaluators(*direct_mgr);
+  EXPECT_EQ(strict_2, strict_1);
+  EXPECT_EQ(incl_2, incl_1);
+}
+
+TEST_F(ManifestFilterManagerTest,
+       MetricsEvaluatorCacheHandlesPartialMatchForDataAndDeleteManifests) {
+  auto make_file_with_y_bounds = [&](DataFile::Content content, const std::string& path,
+                                     int64_t y_min, int64_t y_max) {
+    auto f = MakeDataFile(path, /*partition_x=*/1L);
+    f->content = content;
+    f->lower_bounds[2] = Literal::Long(y_min).Serialize().value();
+    f->upper_bounds[2] = Literal::Long(y_max).Serialize().value();
+    return f;
+  };
+
+  auto data_strict =
+      make_file_with_y_bounds(DataFile::Content::kData, "/data/strict.parquet", 1L, 10L);
+  auto data_partial = make_file_with_y_bounds(DataFile::Content::kData,
+                                              "/data/partial.parquet", 10L, 100L);
+  ICEBERG_UNWRAP_OR_FAIL(auto snap, CommitFiles({data_strict, data_partial}));
+  auto* metadata = table_->metadata().get();
+  auto factory = MakeWriterFactory(*metadata);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto data_mgr,
+                         ManifestFilterManager::Make(ManifestContent::kData, file_io_));
+  ASSERT_THAT(data_mgr->DeleteByRowFilter(Expressions::LessThan("y", Literal::Long(50L))),
+              IsOk());
+  auto data_result = data_mgr->FilterManifests(*metadata, snap, factory);
+  EXPECT_THAT(data_result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(data_result,
+              HasErrorMessage("Cannot delete file where some, but not all, rows match"));
+  EXPECT_EQ(ManifestFilterManagerTestAccess::MetricsEvaluatorCacheSize(*data_mgr), 1U);
+  EXPECT_EQ(ManifestFilterManagerTestAccess::InclusiveEvaluatorsCount(*data_mgr), 1U);
+
+  auto del_strict = make_file_with_y_bounds(DataFile::Content::kEqualityDeletes,
+                                            "/delete/strict.parquet", 1L, 10L);
+  auto del_partial = make_file_with_y_bounds(DataFile::Content::kEqualityDeletes,
+                                             "/delete/partial.parquet", 10L, 100L);
+  auto del_manifest_path =
+      std::format("{}/metadata/del-cache-{}.avro", table_location_, manifest_counter_++);
+  ICEBERG_UNWRAP_OR_FAIL(auto del_manifest,
+                         WriteDeleteManifest({{del_strict, 5L}, {del_partial, 5L}},
+                                             file_io_, *metadata, del_manifest_path));
+
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto del_mgr, ManifestFilterManager::Make(ManifestContent::kDeletes, file_io_));
+  ASSERT_THAT(del_mgr->DeleteByRowFilter(Expressions::LessThan("y", Literal::Long(50L))),
+              IsOk());
+  std::vector<const ManifestFile*> del_manifests{&del_manifest};
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto del_result,
+      del_mgr->FilterManifests(schema_, SpecsById(*metadata), del_manifests, factory));
+  ICEBERG_UNWRAP_OR_FAIL(auto del_entries, ReadAllEntries(del_result, *metadata));
+  ASSERT_EQ(del_entries.size(), 2U);
+  for (const auto& entry : del_entries) {
+    ASSERT_NE(entry.data_file, nullptr);
+    if (entry.data_file->file_path == del_strict->file_path) {
+      EXPECT_EQ(entry.status, ManifestStatus::kDeleted);
+    } else {
+      EXPECT_EQ(entry.data_file->file_path, del_partial->file_path);
+      EXPECT_EQ(entry.status, ManifestStatus::kExisting);
+    }
+  }
+  EXPECT_EQ(ManifestFilterManagerTestAccess::MetricsEvaluatorCacheSize(*del_mgr), 1U);
+  EXPECT_EQ(ManifestFilterManagerTestAccess::StrictEvaluatorsCount(*del_mgr), 1U);
+  EXPECT_EQ(ManifestFilterManagerTestAccess::InclusiveEvaluatorsCount(*del_mgr), 1U);
+}
+
+TEST_F(ManifestFilterManagerTest,
+       MetricsEvaluatorCacheHandlesNullPartitionsUnpartitionedAndDistinctSpecs) {
+  auto optional_schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{
+          SchemaField::MakeOptional(1, "x", int64()),
+          SchemaField::MakeRequired(2, "y", int64()),
+      },
+      /*schema_id=*/0);
+  ICEBERG_UNWRAP_OR_FAIL(
+      std::shared_ptr<PartitionSpec> spec_x,
+      PartitionSpec::Make(*optional_schema, /*spec_id=*/0,
+                          {PartitionField(1, 1000, "x", Transform::Identity())}, false));
+  ICEBERG_UNWRAP_OR_FAIL(
+      std::shared_ptr<PartitionSpec> spec_y,
+      PartitionSpec::Make(*optional_schema, /*spec_id=*/1,
+                          {PartitionField(2, 1001, "y", Transform::Identity())}, false));
+  ICEBERG_UNWRAP_OR_FAIL(std::shared_ptr<PartitionSpec> spec_unpart,
+                         PartitionSpec::Make(/*spec_id=*/2, {}));
+
+  ManifestFilterManager::PartitionSpecsById specs_by_id{
+      {0, spec_x},
+      {1, spec_y},
+      {2, spec_unpart},
+  };
+
+  auto make_entry = [&](const std::string& path, int32_t spec_id,
+                        PartitionValues partition, int64_t x_min, int64_t x_max,
+                        int64_t y_min, int64_t y_max) {
+    auto f = std::make_shared<DataFile>();
+    f->content = DataFile::Content::kData;
+    f->file_path = table_location_ + path;
+    f->file_format = FileFormatType::kParquet;
+    f->partition = std::move(partition);
+    f->file_size_in_bytes = 1024;
+    f->record_count = 100;
+    f->partition_spec_id = spec_id;
+    f->lower_bounds[1] = Literal::Long(x_min).Serialize().value();
+    f->upper_bounds[1] = Literal::Long(x_max).Serialize().value();
+    f->lower_bounds[2] = Literal::Long(y_min).Serialize().value();
+    f->upper_bounds[2] = Literal::Long(y_max).Serialize().value();
+    return ManifestEntry{.status = ManifestStatus::kAdded, .data_file = std::move(f)};
+  };
+
+  ICEBERG_UNWRAP_OR_FAIL(auto null_mgr,
+                         ManifestFilterManager::Make(ManifestContent::kData, file_io_));
+  ASSERT_THAT(null_mgr->DeleteByRowFilter(Expressions::LessThan("y", Literal::Long(50L))),
+              IsOk());
+  auto null_match =
+      make_entry("/data/null1.parquet", 0, PartitionValues({Literal::Null(int64())}), 1L,
+                 1L, 1L, 10L);
+  auto null_keep =
+      make_entry("/data/null2.parquet", 0, PartitionValues({Literal::Null(int64())}), 1L,
+                 1L, 100L, 200L);
+  ICEBERG_UNWRAP_OR_FAIL(bool del_null_1,
+                         ManifestFilterManagerTestAccess::ShouldDelete(
+                             *null_mgr, null_match, optional_schema, specs_by_id, 0));
+  ICEBERG_UNWRAP_OR_FAIL(bool del_null_2,
+                         ManifestFilterManagerTestAccess::ShouldDelete(
+                             *null_mgr, null_keep, optional_schema, specs_by_id, 0));
+  EXPECT_TRUE(del_null_1);
+  EXPECT_FALSE(del_null_2);
+  EXPECT_EQ(ManifestFilterManagerTestAccess::MetricsEvaluatorCacheSize(*null_mgr), 1U);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto drop_null_mgr,
+                         ManifestFilterManager::Make(ManifestContent::kData, file_io_));
+  ASSERT_THAT(drop_null_mgr->DropPartition(0, PartitionValues({Literal::Null(int64())})),
+              IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(bool drop_null,
+                         ManifestFilterManagerTestAccess::ShouldDelete(
+                             *drop_null_mgr, null_keep, optional_schema, specs_by_id, 0));
+  EXPECT_TRUE(drop_null);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto unpart_mgr,
+                         ManifestFilterManager::Make(ManifestContent::kData, file_io_));
+  ASSERT_THAT(
+      unpart_mgr->DeleteByRowFilter(Expressions::LessThan("y", Literal::Long(50L))),
+      IsOk());
+  auto unpart_match =
+      make_entry("/data/u1.parquet", 2, PartitionValues{}, 1L, 10L, 1L, 10L);
+  auto unpart_keep =
+      make_entry("/data/u2.parquet", 2, PartitionValues{}, 1L, 10L, 100L, 200L);
+  ICEBERG_UNWRAP_OR_FAIL(bool del_u1,
+                         ManifestFilterManagerTestAccess::ShouldDelete(
+                             *unpart_mgr, unpart_match, optional_schema, specs_by_id, 2));
+  ICEBERG_UNWRAP_OR_FAIL(bool del_u2,
+                         ManifestFilterManagerTestAccess::ShouldDelete(
+                             *unpart_mgr, unpart_keep, optional_schema, specs_by_id, 2));
+  EXPECT_TRUE(del_u1);
+  EXPECT_FALSE(del_u2);
+  EXPECT_EQ(ManifestFilterManagerTestAccess::MetricsEvaluatorCacheSize(*unpart_mgr), 1U);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto spec_mgr,
+                         ManifestFilterManager::Make(ManifestContent::kData, file_io_));
+  ASSERT_THAT(spec_mgr->DeleteByRowFilter(Expressions::Equal("x", Literal::Long(1L))),
+              IsOk());
+  auto spec0_file = make_entry("/data/s0.parquet", 0,
+                               PartitionValues({Literal::Long(1L)}), 1L, 1L, 100L, 200L);
+  auto spec1_file = make_entry("/data/s1.parquet", 1,
+                               PartitionValues({Literal::Long(1L)}), 100L, 200L, 1L, 1L);
+  ICEBERG_UNWRAP_OR_FAIL(bool del_s0,
+                         ManifestFilterManagerTestAccess::ShouldDelete(
+                             *spec_mgr, spec0_file, optional_schema, specs_by_id, 0));
+  ICEBERG_UNWRAP_OR_FAIL(bool del_s1,
+                         ManifestFilterManagerTestAccess::ShouldDelete(
+                             *spec_mgr, spec1_file, optional_schema, specs_by_id, 1));
+  EXPECT_TRUE(del_s0);
+  EXPECT_FALSE(del_s1);
+  EXPECT_EQ(ManifestFilterManagerTestAccess::MetricsEvaluatorCacheSize(*spec_mgr), 2U);
+}
+
+TEST_F(ManifestFilterManagerTest,
+       MetricsEvaluatorCacheInvalidatesOnFilterCaseSensitivityAndSchemaChange) {
+  auto file = MakeDataFile("/data/invalidation.parquet", /*partition_x=*/1L);
+  file->lower_bounds[2] = Literal::Long(100L).Serialize().value();
+  file->upper_bounds[2] = Literal::Long(200L).Serialize().value();
+  file->lower_bounds[3] = Literal::Long(1L).Serialize().value();
+  file->upper_bounds[3] = Literal::Long(10L).Serialize().value();
+  ICEBERG_UNWRAP_OR_FAIL(auto snap, CommitFiles({file}));
+  auto* metadata = table_->metadata().get();
+  auto factory = MakeWriterFactory(*metadata);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto list_reader,
+                         ManifestListReader::Make(snap->manifest_list, file_io_));
+  ICEBERG_UNWRAP_OR_FAIL(auto manifest_files, list_reader->Files());
+  std::vector<const ManifestFile*> manifests{&manifest_files[0]};
+  auto specs = SpecsById(*metadata);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto mgr,
+                         ManifestFilterManager::Make(ManifestContent::kData, file_io_));
+  mgr->CaseSensitive(false);
+  ASSERT_THAT(mgr->DeleteByRowFilter(Expressions::LessThan("Y", Literal::Long(50L))),
+              IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto first,
+                         mgr->FilterManifests(schema_, specs, manifests, factory));
+  ASSERT_EQ(first.size(), 1U);
+  EXPECT_EQ(first[0].manifest_path, manifest_files[0].manifest_path);
+  EXPECT_EQ(ManifestFilterManagerTestAccess::MetricsEvaluatorCacheSize(*mgr), 1U);
+
+  mgr->CaseSensitive(true);
+  EXPECT_EQ(ManifestFilterManagerTestAccess::MetricsEvaluatorCacheSize(*mgr), 0U);
+  ASSERT_THAT(mgr->CleanUncommitted({}), IsOk());
+  EXPECT_THAT(mgr->FilterManifests(schema_, specs, manifests, factory),
+              IsError(ErrorKind::kInvalidExpression));
+
+  mgr->CaseSensitive(false);
+  ASSERT_THAT(mgr->FilterManifests(schema_, specs, manifests, factory), IsOk());
+  EXPECT_EQ(ManifestFilterManagerTestAccess::MetricsEvaluatorCacheSize(*mgr), 1U);
+  ASSERT_THAT(mgr->CleanUncommitted({}), IsOk());
+  // Field 3 has bounds [1, 10], so rebinding "y" to field 3 deletes the file.
+  auto renamed_schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{
+          SchemaField::MakeRequired(1, "x", int64()),
+          SchemaField::MakeRequired(2, "old_y", int64()),
+          SchemaField::MakeRequired(3, "y", int64()),
+      },
+      /*schema_id=*/1);
+  ICEBERG_UNWRAP_OR_FAIL(auto second,
+                         mgr->FilterManifests(renamed_schema, specs, manifests, factory));
+  ASSERT_EQ(second.size(), 1U);
+  EXPECT_NE(second[0].manifest_path, manifest_files[0].manifest_path);
+  EXPECT_EQ(ManifestFilterManagerTestAccess::MetricsEvaluatorCacheSize(*mgr), 1U);
+
+  ASSERT_THAT(mgr->DeleteByRowFilter(Expressions::Equal("x", Literal::Long(2L))), IsOk());
+  EXPECT_EQ(ManifestFilterManagerTestAccess::MetricsEvaluatorCacheSize(*mgr), 0U);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto third,
+                         mgr->FilterManifests(schema_, specs, manifests, factory));
+  EXPECT_EQ(third.size(), 1U);
+  EXPECT_EQ(ManifestFilterManagerTestAccess::MetricsEvaluatorCacheSize(*mgr), 1U);
+  ICEBERG_UNWRAP_OR_FAIL(auto empty, mgr->FilterManifests(schema_, specs, {}, factory));
+  EXPECT_TRUE(empty.empty());
+  EXPECT_EQ(ManifestFilterManagerTestAccess::MetricsEvaluatorCacheSize(*mgr), 0U);
 }
 
 }  // namespace iceberg

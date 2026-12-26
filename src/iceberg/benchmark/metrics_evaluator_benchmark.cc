@@ -180,11 +180,44 @@ void RunEvaluate(benchmark::State& state) {
   state.SetItemsProcessed(state.iterations());
 }
 
+/// Build-per-file: constructs a fresh evaluator for every data file before evaluating it.
+template <typename EvaluatorT>
+void RunBuildAndEvaluate(benchmark::State& state) {
+  const auto schema = MakeSchema();
+  const auto file = MakeDataFile(state.range(1));
+  const auto filter = MakeFilter(state.range(0));
+  // Check once outside the timed loop, so that an error path is never measured.
+  auto check = EvaluatorT::Make(filter, schema);
+  if (!check.has_value()) {
+    state.SkipWithError(check.error().message.c_str());
+    return;
+  }
+  if (auto result = (*check)->Evaluate(file); !result.has_value()) {
+    state.SkipWithError(result.error().message.c_str());
+    return;
+  }
+
+  for (auto _ : state) {
+    auto evaluator = EvaluatorT::Make(filter, schema);
+    auto result = (*evaluator)->Evaluate(file);
+    benchmark::DoNotOptimize(result);
+  }
+  state.SetItemsProcessed(state.iterations());
+}
+
 void BM_InclusiveMetricsEvaluate(benchmark::State& state) {
   RunEvaluate<Inclusive>(state);
 }
 
 void BM_StrictMetricsEvaluate(benchmark::State& state) { RunEvaluate<Strict>(state); }
+
+void BM_InclusiveMetricsBuildAndEvaluate(benchmark::State& state) {
+  RunBuildAndEvaluate<Inclusive>(state);
+}
+
+void BM_StrictMetricsBuildAndEvaluate(benchmark::State& state) {
+  RunBuildAndEvaluate<Strict>(state);
+}
 
 // With nulls, several predicates return before reading the bounds.
 void PredicatesAndNulls(benchmark::internal::Benchmark* bench) {
@@ -193,6 +226,8 @@ void PredicatesAndNulls(benchmark::internal::Benchmark* bench) {
 
 BENCHMARK(BM_InclusiveMetricsEvaluate)->Apply(PredicatesAndNulls);
 BENCHMARK(BM_StrictMetricsEvaluate)->Apply(PredicatesAndNulls);
+BENCHMARK(BM_InclusiveMetricsBuildAndEvaluate)->Apply(PredicatesAndNulls);
+BENCHMARK(BM_StrictMetricsBuildAndEvaluate)->Apply(PredicatesAndNulls);
 
 }  // namespace
 }  // namespace iceberg
