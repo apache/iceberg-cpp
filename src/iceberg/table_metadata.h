@@ -90,8 +90,9 @@ struct ICEBERG_EXPORT TableMetadata {
   int8_t format_version;
   /// A UUID that identifies the table
   std::string table_uuid;
-  /// The table's base location. An absolute URI is required in format version 4
-  /// and later.
+  /// The table's base location. In format version 4 and later, a provided location
+  /// must be an absolute URI, and empty represents an omitted location. A catalog
+  /// must provide the location before resolving relative paths.
   std::string location;
   /// The table's highest assigned sequence number
   int64_t last_sequence_number;
@@ -172,6 +173,9 @@ struct ICEBERG_EXPORT TableMetadata {
   Result<std::shared_ptr<iceberg::Snapshot>> SnapshotById(int64_t snapshot_id) const;
   /// \brief Get the next sequence number
   int64_t NextSequenceNumber() const;
+
+  /// \brief Whether a table in format version 4 or later has a location.
+  bool HasV4Location() const;
 
   /// \brief Validate the consistency of the table metadata.
   Status Validate() const;

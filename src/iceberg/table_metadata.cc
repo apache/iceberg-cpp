@@ -67,18 +67,6 @@ const TimePointMs kInvalidLastUpdatedMs = TimePointMs::min();
 constexpr int32_t kLastAdded = -1;
 constexpr std::string_view kMetadataFolderName = "metadata";
 
-Status ValidateTableLocation(std::string_view location, int8_t format_version) {
-  if (format_version >= kMinFormatVersionOptionalLocation) {
-    if (location.empty()) {
-      return NotSupported("V{} tables without a location are not supported yet",
-                          format_version);
-    }
-    ICEBERG_PRECHECK(LocationUtil::HasScheme(location),
-                     "V{} table location must be absolute: {}", format_version, location);
-  }
-  return {};
-}
-
 Status ValidateIdentifierFields(const std::vector<std::shared_ptr<Schema>>& schemas,
                                 int8_t format_version) {
   if (format_version >= kMinFormatVersionConstraints) {
@@ -361,12 +349,19 @@ Result<std::shared_ptr<Snapshot>> TableMetadata::SnapshotById(int64_t snapshot_i
   return *iter;
 }
 
+bool TableMetadata::HasV4Location() const {
+  return format_version >= kMinFormatVersionOptionalLocation && !location.empty();
+}
+
 Status TableMetadata::Validate() const {
   ICEBERG_CHECK(format_version == 1 || !table_uuid.empty(),
                 "table-uuid is required in format version {}", format_version);
   ICEBERG_CHECK(format_version > 1 || last_sequence_number == kInitialSequenceNumber,
                 "last-sequence-number must be 0 in v1: {}", last_sequence_number);
-  ICEBERG_RETURN_UNEXPECTED(ValidateTableLocation(location, format_version));
+  if (HasV4Location()) {
+    ICEBERG_PRECHECK(LocationUtil::HasScheme(location),
+                     "V{} table location must be absolute: {}", format_version, location);
+  }
   ICEBERG_RETURN_UNEXPECTED(ValidateIdentifierFields(schemas, format_version));
   bool has_current_snapshot = false;
   for (const auto& snapshot : snapshots) {
@@ -675,6 +670,11 @@ Result<std::string> TableMetadataUtil::NewTableMetadataFilePath(const TableMetad
     return std::format("{}/{}", LocationUtil::StripTrailingSlash(metadata_location),
                        filename);
   } else {
+    ICEBERG_PRECHECK(
+        meta.format_version < kMinFormatVersionOptionalLocation || meta.HasV4Location(),
+        "Cannot generate a metadata file location without a table location; "
+        "provide a table location or set '{}'",
+        TableProperties::kWriteMetadataLocation.key());
     return std::format("{}/{}/{}", meta.location, kMetadataFolderName, filename);
   }
 }

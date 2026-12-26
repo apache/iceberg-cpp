@@ -23,6 +23,7 @@
 #include <gtest/gtest.h>
 
 #include "iceberg/labels.h"
+#include "iceberg/location_provider.h"
 #include "iceberg/schema.h"
 #include "iceberg/schema_field.h"
 #include "iceberg/table_metadata.h"
@@ -241,6 +242,23 @@ TEST(StaticTableTest, NewMutatingOperationsAreNotSupported) {
   EXPECT_THAT(table->NewRewriteFiles(), IsError(ErrorKind::kNotSupported));
   EXPECT_THAT(table->NewReplacePartitions(), IsError(ErrorKind::kNotSupported));
   EXPECT_THAT(table->NewSnapshotManager(), IsError(ErrorKind::kNotSupported));
+}
+
+using TableTest = TypedTableTest<Table>;
+
+TEST_F(TableTest, LocationProviderWithEmptyTableLocation) {
+  metadata_->location.clear();
+  for (int version : {1, 2, 3}) {
+    SCOPED_TRACE(version);
+    metadata_->format_version = version;
+    ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable("unlocated"));
+    ICEBERG_UNWRAP_OR_FAIL(auto provider, table->location_provider());
+    EXPECT_EQ(provider->NewDataLocation("f.parquet"), "/data/f.parquet");
+  }
+
+  metadata_->format_version = 4;
+  ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable("unlocated"));
+  EXPECT_THAT(table->location_provider(), IsError(ErrorKind::kInvalidArgument));
 }
 
 }  // namespace iceberg

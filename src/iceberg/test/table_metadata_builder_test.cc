@@ -42,6 +42,7 @@
 #include "iceberg/table_properties.h"
 #include "iceberg/table_update.h"
 #include "iceberg/test/matchers.h"
+#include "iceberg/test/mock_io.h"
 #include "iceberg/transform.h"
 #include "iceberg/type.h"
 #include "iceberg/util/timepoint.h"
@@ -112,6 +113,33 @@ std::shared_ptr<Snapshot> CreateRootManifestSnapshot() {
 }
 
 }  // namespace
+
+TEST(TableMetadataTest, MetadataWritePathWithEmptyTableLocation) {
+  auto metadata = CreateBaseMetadata();
+  metadata->location.clear();
+  testing::StrictMock<MockFileIO> io;
+
+  EXPECT_CALL(io, WriteFile(testing::StartsWith("/metadata/"), testing::_))
+      .Times(3)
+      .WillRepeatedly(testing::Return(Status{}));
+  for (int version : {1, 2, 3}) {
+    SCOPED_TRACE(version);
+    metadata->format_version = version;
+    EXPECT_THAT(TableMetadataUtil::Write(io, nullptr, "", *metadata), IsOk());
+  }
+
+  metadata->format_version = 4;
+  auto missing = TableMetadataUtil::Write(io, nullptr, "", *metadata);
+  EXPECT_THAT(missing, IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(missing, HasErrorMessage(TableProperties::kWriteMetadataLocation.key()));
+
+  const std::string metadata_path = "/custom/metadata";
+  metadata->properties.Set(TableProperties::kWriteMetadataLocation, metadata_path);
+  EXPECT_CALL(io, WriteFile(testing::StartsWith(metadata_path + "/"), testing::_))
+      .WillOnce(testing::Return(Status{}));
+  ICEBERG_UNWRAP_OR_FAIL(auto path, TableMetadataUtil::Write(io, nullptr, "", *metadata));
+  EXPECT_THAT(path, testing::StartsWith(metadata_path + "/"));
+}
 
 // test for TableMetadata
 TEST(TableMetadataTest, Make) {
@@ -793,11 +821,16 @@ TEST(TableMetadataBuilderTest, V4RejectsRelativeLocation) {
               HasErrorMessage("location must be absolute"));
 }
 
-TEST(TableMetadataBuilderTest, V4RequiresLocationUntilSupported) {
+TEST(TableMetadataBuilderTest, V4OptionalLocation) {
   auto metadata = CreateBaseMetadata();
   metadata->format_version = 4;
   metadata->location.clear();
-  EXPECT_THAT(metadata->Validate(), IsError(ErrorKind::kNotSupported));
+  auto builder = TableMetadataBuilder::BuildFrom(metadata.get());
+  EXPECT_TRUE(builder->current().location.empty());
+  EXPECT_THAT(builder->current().Validate(), IsOk());
+  builder->SetLocation("s3://catalog/table");
+  EXPECT_EQ(builder->current().location, "s3://catalog/table");
+  EXPECT_THAT(builder->current().Validate(), IsOk());
 }
 
 // Test AddSortOrder

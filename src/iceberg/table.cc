@@ -179,7 +179,7 @@ const Labels& Table::labels() const {
 }
 
 Result<std::unique_ptr<LocationProvider>> Table::location_provider() const {
-  return LocationProvider::Make(metadata_->location, metadata_->properties);
+  return LocationProvider::MakeForTable(*metadata_);
 }
 
 Result<std::unique_ptr<DataTableScanBuilder>> Table::NewScan() const {

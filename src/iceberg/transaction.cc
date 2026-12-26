@@ -225,7 +225,7 @@ const TableMetadata& TransactionContext::current() const {
 
 Result<std::unique_ptr<LocationProvider>> TransactionContext::NewLocationProvider()
     const {
-  return iceberg::LocationProvider::Make(current().location, current().properties);
+  return LocationProvider::MakeForTable(current());
 }
 
 std::string TransactionContext::MetadataFileLocation(std::string_view filename) const {
