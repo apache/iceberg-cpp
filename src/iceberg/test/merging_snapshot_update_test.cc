@@ -778,6 +778,55 @@ TEST_F(MergingSnapshotUpdateTest, V3RetryRowIds) {
             std::make_optional(file_b_->record_count));
 }
 
+TEST_F(MergingSnapshotUpdateTest, V3RetryAfterConcurrentStageOnly) {
+  UpgradeTableToV3();
+  ASSERT_TRUE(table_->metadata()->snapshots.empty());
+  ASSERT_TRUE(table_->metadata()->refs.empty());
+  const int64_t initial_seq = table_->metadata()->last_sequence_number;
+
+  test::FakeRetryEnvironment fake_retry;
+  ScopedRetryTestHooks retry_hooks(fake_retry.hooks());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto txn, table_->NewTransaction());
+  ICEBERG_UNWRAP_OR_FAIL(auto append, txn->NewMergeAppend());
+  append->AppendFile(file_a_);
+  EXPECT_THAT(append->Commit(), IsOk());
+
+  // Stage file_b_ first so main stays unset while last_sequence_number and next_row_id
+  // advance.
+  ICEBERG_UNWRAP_OR_FAIL(auto concurrent, table_->NewMergeAppend());
+  concurrent->StageOnly();
+  concurrent->AppendFile(file_b_);
+  EXPECT_THAT(concurrent->Commit(), IsOk());
+  auto after_concurrent = ReloadMetadata();
+  EXPECT_EQ(after_concurrent->last_sequence_number, initial_seq + 1);
+  EXPECT_EQ(after_concurrent->next_row_id, file_b_->record_count);
+  EXPECT_TRUE(after_concurrent->refs.empty());
+
+  // AssertRefSnapshotID("main", nullopt) still passes, so UpdateTable hits the stale
+  // sequence check in AddSnapshot and must stop before SetSnapshotRef so commit retries.
+  ICEBERG_UNWRAP_OR_FAIL(auto committed_table, txn->Commit());
+  EXPECT_FALSE(fake_retry.sleep_durations().empty());
+  EXPECT_EQ(committed_table->metadata()->last_sequence_number, initial_seq + 2);
+  EXPECT_EQ(committed_table->metadata()->next_row_id,
+            file_b_->record_count + file_a_->record_count);
+  EXPECT_EQ(committed_table->metadata()->snapshots.size(), 2);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, committed_table->current_snapshot());
+  EXPECT_EQ(snapshot->sequence_number, initial_seq + 2);
+  EXPECT_EQ(snapshot->parent_snapshot_id, std::nullopt);
+  ICEBERG_UNWRAP_OR_FAIL(auto first_row_id, snapshot->FirstRowId());
+  ICEBERG_UNWRAP_OR_FAIL(auto added_rows, snapshot->AddedRows());
+  EXPECT_EQ(first_row_id, std::make_optional(file_b_->record_count));
+  EXPECT_EQ(added_rows, std::make_optional(file_a_->record_count));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto first_row_ids,
+                         DataFileFirstRowIds(snapshot, *committed_table->metadata()));
+  EXPECT_EQ(first_row_ids.size(), 1);
+  EXPECT_EQ(first_row_ids.at(file_a_->file_path),
+            std::make_optional(file_b_->record_count));
+}
+
 TEST_F(MergingSnapshotUpdateTest, V3UpgradeLeavesExistingRowsUnassigned) {
   CommitV2FilesBeforeUpgrade();
 

@@ -1228,8 +1228,7 @@ Status TableMetadataBuilder::Impl::AddSnapshot(std::shared_ptr<Snapshot> snapsho
   }
   ICEBERG_RETURN_UNEXPECTED(ValidateSnapshot(*snapshot, metadata_.format_version));
   if (metadata_.format_version != 1 &&
-      snapshot->sequence_number <= metadata_.last_sequence_number &&
-      (snapshot->parent_snapshot_id.has_value() || snapshot->root_manifest.has_value())) {
+      snapshot->sequence_number <= metadata_.last_sequence_number) {
     return RetryableValidationFailed(
         "Cannot add snapshot with sequence number {} older than last sequence number {}",
         snapshot->sequence_number, metadata_.last_sequence_number);

@@ -485,6 +485,7 @@ Result<std::shared_ptr<Table>> InMemoryCatalog::UpdateTable(
 
   for (const auto& update : updates) {
     update->ApplyTo(*builder);
+    ICEBERG_RETURN_UNEXPECTED(builder->CheckErrors());
   }
   ICEBERG_ASSIGN_OR_RAISE(auto updated, builder->Build());
   ICEBERG_ASSIGN_OR_RAISE(
