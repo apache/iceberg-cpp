@@ -30,12 +30,16 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
+#include <cpr/error.h>
+#include <cpr/response.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -48,12 +52,15 @@
 #  include <netinet/in.h>
 #  include <sys/socket.h>
 #  include <sys/time.h>
+
+#  include "iceberg/catalog/rest/auth/auth_session_internal.h"
+#  include "iceberg/test/executor.h"
 #endif
 
 #include "iceberg/catalog/rest/auth/auth_session.h"
-#include "iceberg/catalog/rest/auth/auth_session_internal.h"
+#include "iceberg/catalog/rest/catalog_properties.h"
 #include "iceberg/catalog/rest/error_handlers.h"
-#include "iceberg/test/executor.h"
+#include "iceberg/catalog/rest/http_client_internal.h"
 #include "iceberg/test/matchers.h"
 #include "iceberg/util/url_encoder.h"
 
@@ -64,16 +71,24 @@ namespace iceberg::rest {
 namespace {
 
 /// \brief Minimal HTTP/1.1 server on 127.0.0.1 that answers every request with
-/// a response from the handler and closes the connection.
+/// a handler or a sequence of responses, optionally keeping the connection open.
 class LoopbackHttpServer {
  public:
   using Handler = std::function<std::string(const std::string&)>;
 
   explicit LoopbackHttpServer(Handler handler) : handler_(std::move(handler)) {}
 
-  explicit LoopbackHttpServer(std::string response)
-      : LoopbackHttpServer(
-            [response = std::move(response)](const std::string&) { return response; }) {}
+  explicit LoopbackHttpServer(std::string response,
+                              std::chrono::milliseconds body_byte_interval = {})
+      : body_byte_interval_(body_byte_interval), responses_{std::move(response)} {}
+
+  explicit LoopbackHttpServer(std::vector<std::string> responses,
+                              bool wait_for_client_close = false, bool keep_alive = false,
+                              bool reset_first_connection = false)
+      : responses_(std::move(responses)),
+        wait_for_client_close_(wait_for_client_close),
+        keep_alive_(keep_alive),
+        reset_first_connection_(reset_first_connection) {}
 
   ~LoopbackHttpServer() {
     stop_ = true;
@@ -116,6 +131,11 @@ class LoopbackHttpServer {
 
   int port() const { return port_; }
   int request_count() const { return request_count_.load(); }
+  int connection_count() const { return connection_count_.load(); }
+  std::vector<std::string> requests() const {
+    std::lock_guard lock(requests_mutex_);
+    return requests_;
+  }
   std::string url(std::string_view path) const {
     return std::format("http://127.0.0.1:{}{}", port_, path);
   }
@@ -131,9 +151,42 @@ class LoopbackHttpServer {
       if (conn < 0) {
         continue;
       }
-      auto request = ReadRequest(conn);
-      ++request_count_;
-      SendAll(conn, handler_(request));
+      ++connection_count_;
+      do {
+        auto request = ReadRequest(conn);
+        if (request.empty()) break;
+        const auto handled_response = handler_ ? handler_(request) : std::string{};
+        {
+          std::lock_guard lock(requests_mutex_);
+          requests_.push_back(std::move(request));
+        }
+        const auto index = static_cast<size_t>(request_count_.fetch_add(1));
+        const auto& response =
+            responses_.empty()
+                ? handled_response
+                : responses_[std::min<size_t>(index, responses_.size() - 1)];
+        if (body_byte_interval_ == std::chrono::milliseconds::zero()) {
+          SendAll(conn, response);
+        } else {
+          const auto body_start = response.find("\r\n\r\n") + 4;
+          SendAll(conn, response.substr(0, body_start));
+          for (size_t i = body_start; i < response.size() && !stop_; ++i) {
+            std::this_thread::sleep_for(body_byte_interval_);
+            SendAll(conn, response.substr(i, 1));
+          }
+        }
+        if (wait_for_client_close_) {
+          std::array<char, 1024> buffer{};
+          while (recv(conn, buffer.data(), buffer.size(), 0) > 0) {
+          }
+        }
+        if (reset_first_connection_ && index == 0) {
+          // Let the client receive the partial response before resetting TCP.
+          std::this_thread::sleep_for(std::chrono::milliseconds(50));
+          linger reset{.l_onoff = 1, .l_linger = 0};
+          setsockopt(conn, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset));
+        }
+      } while (keep_alive_ && !stop_);
       close(conn);
     }
   }
@@ -199,11 +252,37 @@ class LoopbackHttpServer {
   }
 
   Handler handler_;
+  std::chrono::milliseconds body_byte_interval_{};
+  std::vector<std::string> responses_;
+  bool wait_for_client_close_ = false;
+  bool keep_alive_ = false;
+  bool reset_first_connection_ = false;
   int listen_fd_ = -1;
   int port_ = 0;
   std::atomic<bool> stop_{false};
   std::atomic<int> request_count_{0};
+  std::atomic<int> connection_count_{0};
+  mutable std::mutex requests_mutex_;
+  std::vector<std::string> requests_;
   std::thread thread_;
+};
+
+std::string ResponseBytes(int code, std::string_view body = "{}",
+                          std::string_view extra_headers = "") {
+  return std::format(
+      "HTTP/1.1 {} Response\r\nContent-Length: {}\r\n{}"
+      "Connection: close\r\n\r\n{}",
+      code, body.size(), extra_headers, body);
+}
+
+class CountingAuthSession final : public auth::AuthSession {
+ public:
+  Result<HttpRequest> Authenticate(HttpRequest request) override {
+    request.headers["Authorization"] = std::format("Bearer attempt-{}", ++calls);
+    return request;
+  }
+
+  int calls = 0;
 };
 
 // A loopback socket listening on an ephemeral port.
@@ -235,10 +314,11 @@ void Listen(Listener& listener) {
 
 // Accepts one connection, reads the request head and sends `response`. Then
 // ends the connection if `end`, or else waits for the client to close it.
-void ServeOnce(int listener, std::string_view response, bool end) {
+void ServeOnce(int listener, std::string_view response, bool end,
+               int timeout_seconds = 10) {
   // Bound every wait, so the test cannot hang.
   timeval wait{};
-  wait.tv_sec = 10;
+  wait.tv_sec = timeout_seconds;
   ::setsockopt(listener, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
   const int connection = ::accept(listener, nullptr, nullptr);
   if (connection < 0) {
@@ -529,11 +609,7 @@ TEST(HttpClientTest, GetFailsWhenItsTransferFails) {
         Case{.name = "body stalls",
              .response = kTruncated,
              .end = false,
-             .error = "timed out"},
-        Case{.name = "body ends early",
-             .response = kTruncated,
-             .end = true,
-             .error = "failed after status 200"}}) {
+             .error = "timed out"}}) {
     SCOPED_TRACE(test_case.name);
     Listener listener;
     ASSERT_NO_FATAL_FAILURE(Listen(listener));
@@ -549,6 +625,295 @@ TEST(HttpClientTest, GetFailsWhenItsTransferFails) {
     EXPECT_THAT(response, IsError(ErrorKind::kIOError));
     EXPECT_THAT(response, HasErrorMessage(test_case.error));
   }
+}
+
+TEST(HttpClientTest, RequestTimeoutAppliesAfterEarlyPostRejection) {
+  Listener listener;
+  ASSERT_NO_FATAL_FAILURE(Listen(listener));
+  const auto url = std::format("http://127.0.0.1:{}/v1/commit", listener.port);
+  auto client =
+      HttpClient::Make({}, HttpClientOptions{.socket_timeout_ms = 250, .max_retries = 1});
+  CountingAuthSession session;
+  // The server replies as soon as it reads the request headers and leaves
+  // the response body incomplete while the client uploads a large request.
+  std::thread server([&] {
+    ServeOnce(listener.fd, "HTTP/1.1 403 Forbidden\r\nContent-Length: 100\r\n\r\n{",
+              /*end=*/false, /*timeout_seconds=*/2);
+  });
+  auto response = client->Post(url, std::string(2 * 1024 * 1024, 'x'), {},
+                               *DefaultErrorHandler::Instance(), session);
+  server.join();
+  EXPECT_THAT(response, IsError(ErrorKind::kIOError));
+  EXPECT_THAT(response, HasErrorMessage("timed out"));
+}
+
+TEST(HttpClientTest, SocketTimeoutLimitsTheWholeAttemptDespiteProgress) {
+  // Each byte arrives within the timeout, but the whole body takes longer.
+  LoopbackHttpServer server(ResponseBytes(200, "0123456789"),
+                            /*body_byte_interval=*/std::chrono::milliseconds(100));
+  ASSERT_TRUE(server.Start());
+  ICEBERG_UNWRAP_OR_FAIL(auto options, HttpClientOptions::FromProperties(
+                                           {{"rest.client.socket-timeout-ms", "500"}}));
+  auto client = HttpClient::Make({}, options);
+  CountingAuthSession session;
+  auto response = client->Get(server.url("/v1/config"), {}, {},
+                              *DefaultErrorHandler::Instance(), session);
+  EXPECT_THAT(response, IsError(ErrorKind::kIOError));
+  EXPECT_THAT(response, HasErrorMessage("timed out"));
+  EXPECT_EQ(server.request_count(), 1);
+}
+
+TEST(HttpClientTest, DoesNotRetryTruncatedGetResponse) {
+  LoopbackHttpServer server(
+      "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+      "Content-Length: 100\r\nConnection: close\r\n\r\n{");
+  ASSERT_TRUE(server.Start());
+  auto client = HttpClient::Make({}, HttpClientOptions{.max_retries = 1});
+  auto session = auth::AuthSession::MakeDefault({});
+  auto response = client->Get(server.url("/v1/config"), {}, {},
+                              *DefaultErrorHandler::Instance(), *session);
+  EXPECT_THAT(response, IsError(ErrorKind::kIOError));
+  EXPECT_THAT(response, HasErrorMessage("failed after status 200"));
+  EXPECT_EQ(server.request_count(), 1);
+}
+
+TEST(HttpClientTest, RetriesPartialHeaderResetOnlyForSafeRequests) {
+  for (const auto method : {HttpMethod::kGet, HttpMethod::kPost}) {
+    SCOPED_TRACE(ToString(method));
+    LoopbackHttpServer server(
+        std::vector<std::string>{"HTTP/1.1 200 OK\r\nX-Partial: value",
+                                 ResponseBytes(200)},
+        /*wait_for_client_close=*/false, /*keep_alive=*/false,
+        /*reset_first_connection=*/true);
+    ASSERT_TRUE(server.Start());
+    auto client = HttpClient::Make({}, {.max_retries = 1});
+    CountingAuthSession session;
+    if (method == HttpMethod::kGet) {
+      EXPECT_THAT(client->Get(server.url("/v1/config"), {}, {},
+                              *DefaultErrorHandler::Instance(), session),
+                  IsOk());
+      EXPECT_EQ(server.request_count(), 2);
+    } else {
+      EXPECT_THAT(client->Post(server.url("/v1/commit"), "{}", {},
+                               *DefaultErrorHandler::Instance(), session),
+                  IsError(ErrorKind::kIOError));
+      EXPECT_EQ(server.request_count(), 1);
+    }
+    EXPECT_EQ(session.calls, 1);
+  }
+}
+
+TEST(HttpClientTest, DoesNotRetryBodyResetAfterFinalHeaders) {
+  LoopbackHttpServer server(
+      std::vector<std::string>{"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{",
+                               ResponseBytes(200)},
+      /*wait_for_client_close=*/false, /*keep_alive=*/false,
+      /*reset_first_connection=*/true);
+  ASSERT_TRUE(server.Start());
+  auto client = HttpClient::Make({}, {.max_retries = 1});
+  auto session = auth::AuthSession::MakeDefault({});
+  EXPECT_THAT(client->Get(server.url("/v1/config"), {}, {},
+                          *DefaultErrorHandler::Instance(), *session),
+              IsError(ErrorKind::kIOError));
+  EXPECT_EQ(server.request_count(), 1);
+}
+
+TEST(HttpClientTest, PreservesFinalHeadersAndTrailers) {
+  LoopbackHttpServer server(
+      "HTTP/1.1 103 Early Hints\r\nX-Hint: early\r\n\r\n"
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
+      "X-Test: final\r\nTrailer: X-Checksum\r\nConnection: close\r\n\r\n"
+      "2\r\n{}\r\n0\r\nX-Checksum: abc\r\n\r\n");
+  ASSERT_TRUE(server.Start());
+  HttpClient client;
+  CountingAuthSession session;
+  ICEBERG_UNWRAP_OR_FAIL(auto response,
+                         client.Get(server.url("/v1/config"), {}, {},
+                                    *DefaultErrorHandler::Instance(), session));
+  const auto headers = response.headers();
+  EXPECT_FALSE(headers.contains("X-Hint"));
+  EXPECT_THAT(headers, testing::Contains(testing::Pair("X-Test", "final")));
+  EXPECT_THAT(headers, testing::Contains(testing::Pair("X-Checksum", "abc")));
+}
+
+TEST(HttpClientTest, ReusesConnectionsAcrossRequests) {
+  for (const int32_t socket_timeout : {-1, 0, 2000}) {
+    SCOPED_TRACE(socket_timeout);
+    const std::string response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
+    LoopbackHttpServer server(std::vector<std::string>{response, response},
+                              /*wait_for_client_close=*/false, /*keep_alive=*/true);
+    ASSERT_TRUE(server.Start());
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto options,
+        HttpClientOptions::FromProperties(
+            {{"rest.client.connection-timeout-ms", "5000"},
+             {"rest.client.socket-timeout-ms", std::to_string(socket_timeout)}}));
+    auto client = HttpClient::Make({}, options);
+    auto session = auth::AuthSession::MakeDefault({});
+    for (int request = 0; request < 2; ++request) {
+      ICEBERG_UNWRAP_OR_FAIL(auto result,
+                             client->Get(server.url("/v1/config"), {}, {},
+                                         *DefaultErrorHandler::Instance(), *session));
+      EXPECT_EQ(result.body(), "{}");
+    }
+    EXPECT_EQ(server.request_count(), 2);
+    EXPECT_EQ(server.connection_count(), 1);
+  }
+}
+
+TEST(HttpClientTest, SharesClientAcrossConcurrentRequests) {
+  LoopbackHttpServer first(ResponseBytes(200));
+  LoopbackHttpServer second(ResponseBytes(200));
+  ASSERT_TRUE(first.Start());
+  ASSERT_TRUE(second.Start());
+  auto client = HttpClient::Make({}, {.max_retries = 0});
+  std::vector<std::thread> workers;
+  for (int worker = 0; worker < 8; ++worker) {
+    workers.emplace_back([&, worker] {
+      auto session = auth::AuthSession::MakeDefault({});
+      for (int request = 0; request < 2; ++request) {
+        const auto url = (worker % 2 == 0 ? first : second).url("/v1/config");
+        auto response =
+            client->Get(url, {}, {}, *DefaultErrorHandler::Instance(), *session);
+        ASSERT_THAT(response, IsOk());
+        EXPECT_EQ(response->body(), "{}");
+      }
+    });
+  }
+  for (auto& worker : workers) worker.join();
+  EXPECT_EQ(first.request_count(), 8);
+  EXPECT_EQ(second.request_count(), 8);
+}
+
+TEST(HttpClientTest, RetriesGetOn503BeforeReadingTheBody) {
+  LoopbackHttpServer server(
+      std::vector<std::string>{"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\n"
+                               "Content-Length: 100\r\n\r\n{",
+                               ResponseBytes(200)},
+      /*wait_for_client_close=*/true);
+  ASSERT_TRUE(server.Start());
+  auto client =
+      HttpClient::Make({}, HttpClientOptions{.socket_timeout_ms = 500, .max_retries = 1});
+  CountingAuthSession session;
+  ICEBERG_UNWRAP_OR_FAIL(auto response,
+                         client->Get(server.url("/v1/config"), {}, {},
+                                     *DefaultErrorHandler::Instance(), session));
+  EXPECT_EQ(response.body(), "{}");
+  EXPECT_EQ(server.request_count(), 2);
+  EXPECT_EQ(session.calls, 1);
+}
+
+TEST(HttpClientTest, RetriesPostOn429WithTheSameAuthenticationAndBody) {
+  LoopbackHttpServer server(std::vector<std::string>{
+      ResponseBytes(429, "{}", "Retry-After: 1\r\n"), ResponseBytes(200)});
+  ASSERT_TRUE(server.Start());
+  auto client = HttpClient::Make({}, {.max_retries = 1});
+  CountingAuthSession session;
+  EXPECT_THAT(client->Post(server.url("/v1/commit"), R"({"updates":[]})", {},
+                           *DefaultErrorHandler::Instance(), session),
+              IsOk());
+  EXPECT_EQ(session.calls, 1);
+  const auto requests = server.requests();
+  ASSERT_EQ(requests.size(), 2);
+  EXPECT_EQ(requests[0], requests[1]);
+  EXPECT_THAT(requests[0], testing::HasSubstr("Bearer attempt-1"));
+  EXPECT_THAT(requests[0], testing::EndsWith(R"({"updates":[]})"));
+}
+
+TEST(HttpClientTest, CommitPreservesUnknownStateOn503WithRetryAfter) {
+  // A replay could return a conflict even though the first commit took effect.
+  constexpr std::string_view kError =
+      R"({"error":{"code":503,"type":"ServiceUnavailable","message":"commit pending"}})";
+  LoopbackHttpServer server(std::vector<std::string>{
+      ResponseBytes(503, kError, "Retry-After: 1\r\n"), ResponseBytes(409)});
+  ASSERT_TRUE(server.Start());
+  HttpClient client;
+  CountingAuthSession session;
+  auto response = client.Post(server.url("/v1/commit"), "{}", {},
+                              *TableCommitErrorHandler::Instance(), session);
+  EXPECT_THAT(response, IsError(ErrorKind::kCommitStateUnknown));
+  EXPECT_THAT(response, HasErrorMessage("commit pending"));
+  EXPECT_EQ(server.request_count(), 1);
+}
+
+TEST(HttpClientTest, PostFormLeavesRateLimitRetriesToOAuth) {
+  LoopbackHttpServer server(std::vector<std::string>{
+      ResponseBytes(429, R"({"error":"temporarily_unavailable"})", "Retry-After: 1\r\n"),
+      ResponseBytes(200)});
+  ASSERT_TRUE(server.Start());
+  HttpClient client;
+  CountingAuthSession session;
+  auto response =
+      client.PostForm(server.url("/token"), {{"grant_type", "client_credentials"}}, {},
+                      *OAuthErrorHandler::Instance(), session);
+  EXPECT_THAT(response, IsError(ErrorKind::kRestError));
+  EXPECT_THAT(response, HasErrorMessage("temporarily_unavailable"));
+  EXPECT_EQ(server.request_count(), 1);
+}
+
+TEST(HttpClientTest, PostIsNotRetriedOn500) {
+  LoopbackHttpServer server(ResponseBytes(500));
+  ASSERT_TRUE(server.Start());
+  auto client = HttpClient::Make({}, HttpClientOptions{.max_retries = 1});
+  CountingAuthSession session;
+  EXPECT_THAT(client->Post(server.url("/v1/commit"), "{}", {},
+                           *DefaultErrorHandler::Instance(), session),
+              IsError(ErrorKind::kInternalServerError));
+  EXPECT_EQ(server.request_count(), 1);
+  EXPECT_EQ(session.calls, 1);
+}
+
+TEST(HttpClientTest, RetriesAnEmptyReplyWithoutReauthenticating) {
+  for (const auto method : {HttpMethod::kGet, HttpMethod::kHead, HttpMethod::kDelete}) {
+    SCOPED_TRACE(ToString(method));
+    LoopbackHttpServer server(std::vector<std::string>{"", ResponseBytes(200, "")});
+    ASSERT_TRUE(server.Start());
+    auto client = HttpClient::Make({}, {.max_retries = 1});
+    CountingAuthSession session;
+    const auto url = server.url("/v1/resource");
+    const auto& handler = *DefaultErrorHandler::Instance();
+    auto send = [&] {
+      if (method == HttpMethod::kHead) return client->Head(url, {}, handler, session);
+      if (method == HttpMethod::kDelete) {
+        return client->Delete(url, {}, {}, handler, session);
+      }
+      return client->Get(url, {}, {}, handler, session);
+    };
+    ICEBERG_UNWRAP_OR_FAIL(auto response, send());
+    EXPECT_EQ(response.status_code(), 200);
+    EXPECT_EQ(session.calls, 1);
+    const auto requests = server.requests();
+    ASSERT_EQ(requests.size(), 2);
+    EXPECT_THAT(requests[0], testing::StartsWith(std::format("{} ", ToString(method))));
+    EXPECT_EQ(requests[0], requests[1]);
+  }
+}
+
+TEST(HttpClientTest, StopsAfterConfiguredNumberOfRetries) {
+  LoopbackHttpServer server(std::vector<std::string>{"", "", "", ResponseBytes(200)});
+  ASSERT_TRUE(server.Start());
+  auto client = HttpClient::Make({}, {.max_retries = 2});
+  CountingAuthSession session;
+  EXPECT_THAT(client->Get(server.url("/v1/config"), {}, {},
+                          *DefaultErrorHandler::Instance(), session),
+              IsError(ErrorKind::kIOError));
+  EXPECT_EQ(server.request_count(), 3);
+  EXPECT_EQ(session.calls, 1);
+}
+
+TEST(HttpClientTest, ExplicitUserAgentHeaderWinsOverTheProperty) {
+  LoopbackHttpServer server(ResponseBytes(200));
+  ASSERT_TRUE(server.Start());
+  auto client = HttpClient::Make({{"user-agent", "explicit/2.0"}},
+                                 HttpClientOptions{.user_agent = "property/1.0"});
+  CountingAuthSession session;
+  ICEBERG_UNWRAP_OR_FAIL(auto response,
+                         client->Get(server.url("/v1/config"), {}, {},
+                                     *DefaultErrorHandler::Instance(), session));
+  const auto requests = server.requests();
+  ASSERT_EQ(requests.size(), 1);
+  EXPECT_THAT(requests[0], testing::HasSubstr("explicit/2.0"));
+  EXPECT_THAT(requests[0], testing::Not(testing::HasSubstr("property/1.0")));
 }
 
 TEST(HttpClientTest, PostReportsTransferFailureAfterSuccessfulStatus) {
@@ -632,34 +997,33 @@ TEST(HttpClientTest, PostFormEncodesFieldNamesAndValuesBeforeAuthentication) {
 }
 
 TEST(HttpClientTest, BuildsRequestUriLikeJavaHttpRequest) {
-  HttpClient client({}, {}, {}, std::string("https://catalog.example/api/"));
-  CapturingAuthSession session;
+  const std::string base_uri = "https://catalog.example/api/";
+  for (const auto& client :
+       {std::make_shared<HttpClient>(std::unordered_map<std::string, std::string>{},
+                                     std::chrono::milliseconds{},
+                                     std::chrono::milliseconds{}, base_uri),
+        HttpClient::Make({}, {}, base_uri)}) {
+    CapturingAuthSession session;
+    const auto& handler = *DefaultErrorHandler::Instance();
+    const auto expect_url = [&](const Result<HttpResponse>& response,
+                                std::string_view expected_url) {
+      EXPECT_THAT(response, IsError(ErrorKind::kInvalidArgument));
+      EXPECT_THAT(response, HasErrorMessage("captured"));
+      EXPECT_EQ(session.request().url, expected_url);
+    };
 
-  auto relative = client.PostForm("v1/oauth/tokens///", {}, {},
-                                  *DefaultErrorHandler::Instance(), session);
-  EXPECT_THAT(relative, IsError(ErrorKind::kInvalidArgument));
-  EXPECT_EQ(session.request().url, "https://catalog.example/api/v1/oauth/tokens");
+    const std::string path = "v1/oauth/tokens///";
+    const std::string url = "https://catalog.example/api/v1/oauth/tokens";
+    expect_url(client->Get(path, {{"page", "2"}}, {}, handler, session), url + "?page=2");
+    expect_url(client->Post(path, "{}", {}, handler, session), url);
+    expect_url(client->PostForm(path, {}, {}, handler, session), url);
+    expect_url(client->Head(path, {}, handler, session), url);
+    expect_url(client->Delete(path, {{"page", "2"}}, {}, handler, session),
+               url + "?page=2");
 
-  auto absolute = client.PostForm("https://auth.example/token/", {}, {},
-                                  *DefaultErrorHandler::Instance(), session);
-  EXPECT_THAT(absolute, IsError(ErrorKind::kInvalidArgument));
-  EXPECT_EQ(session.request().url, "https://auth.example/token/");
-
-  // A different path per method, so a call that fails before authenticating can't
-  // pass by matching the URL left over from the previous call.
-  const auto& handler = *DefaultErrorHandler::Instance();
-  EXPECT_THAT(client.Get("v1/get", {}, {}, handler, session),
-              IsError(ErrorKind::kInvalidArgument));
-  EXPECT_EQ(session.request().url, "https://catalog.example/api/v1/get");
-  EXPECT_THAT(client.Post("v1/post", "{}", {}, handler, session),
-              IsError(ErrorKind::kInvalidArgument));
-  EXPECT_EQ(session.request().url, "https://catalog.example/api/v1/post");
-  EXPECT_THAT(client.Head("v1/head", {}, handler, session),
-              IsError(ErrorKind::kInvalidArgument));
-  EXPECT_EQ(session.request().url, "https://catalog.example/api/v1/head");
-  EXPECT_THAT(client.Delete("v1/delete", {}, {}, handler, session),
-              IsError(ErrorKind::kInvalidArgument));
-  EXPECT_EQ(session.request().url, "https://catalog.example/api/v1/delete");
+    expect_url(client->PostForm("https://auth.example/token/", {}, {}, handler, session),
+               "https://auth.example/token/");
+  }
 }
 
 // Redirect responses must be reported without replaying the request at the target.
@@ -707,6 +1071,187 @@ TEST(HttpClientTest, DoesNotFollowRedirects) {
     EXPECT_EQ(redirector.request_count(), 5);
   }
 #endif
+}
+
+TEST(HttpClientRetryTest, RetriesRecoverableTransferErrorsOnlyBeforeFinalHeaders) {
+  cpr::Response response;
+  for (const auto code : {cpr::ErrorCode::GOT_NOTHING, cpr::ErrorCode::SEND_ERROR,
+                          cpr::ErrorCode::RECV_ERROR, cpr::ErrorCode::HTTP2,
+                          cpr::ErrorCode::HTTP2_STREAM}) {
+    SCOPED_TRACE(static_cast<int>(code));
+    response.error.code = code;
+    for (const auto method : {HttpMethod::kGet, HttpMethod::kHead, HttpMethod::kDelete}) {
+      EXPECT_TRUE(detail::ShouldRetry(response, method, 1, 1));
+      EXPECT_FALSE(detail::ShouldRetry(response, method, 2, 1));
+    }
+    EXPECT_FALSE(detail::ShouldRetry(response, HttpMethod::kPost, 1, 1));
+    EXPECT_EQ(detail::RetryInterval(response, 1), std::chrono::milliseconds::zero());
+  }
+
+  response.error.code = cpr::ErrorCode::RECV_ERROR;
+  response.status_code = 200;
+  EXPECT_TRUE(detail::ShouldRetry(response, HttpMethod::kGet, 1, 1,
+                                  /*final_headers_complete=*/false));
+  EXPECT_FALSE(detail::ShouldRetry(response, HttpMethod::kGet, 1, 1));
+}
+
+TEST(HttpClientRetryTest, DoesNotRetryOtherTransferFailures) {
+  cpr::Response response;
+  for (const auto code :
+       {cpr::ErrorCode::OPERATION_TIMEDOUT, cpr::ErrorCode::SSL_CONNECT_ERROR,
+        cpr::ErrorCode::COULDNT_CONNECT, cpr::ErrorCode::COULDNT_RESOLVE_HOST,
+        cpr::ErrorCode::PARTIAL_FILE, cpr::ErrorCode::WEIRD_SERVER_REPLY,
+        cpr::ErrorCode::ABORTED_BY_CALLBACK}) {
+    SCOPED_TRACE(static_cast<int>(code));
+    response.error.code = code;
+    EXPECT_FALSE(detail::ShouldRetry(response, HttpMethod::kGet, 1, 1));
+  }
+}
+
+TEST(HttpClientRetryTest, StatusRetriesRespectMethodAndRetryLimit) {
+  for (const int code : {200, 400, 408, 429, 500, 501, 502, 503, 504}) {
+    SCOPED_TRACE(code);
+    cpr::Response response;
+    response.status_code = code;
+    const bool retry = code == 408 || code == 429 || code == 500 || code == 502 ||
+                       code == 503 || code == 504;
+    for (const auto method : {HttpMethod::kGet, HttpMethod::kHead, HttpMethod::kDelete}) {
+      EXPECT_EQ(detail::ShouldRetry(response, method, 1, 1), retry);
+      EXPECT_FALSE(detail::ShouldRetry(response, method, 2, 1));
+    }
+    EXPECT_EQ(detail::ShouldRetry(response, HttpMethod::kPost, 1, 1), code == 429);
+    response.header["retry-after"] = "1";
+    EXPECT_EQ(detail::ShouldRetry(response, HttpMethod::kPost, 1, 1), code == 429);
+    EXPECT_FALSE(detail::ShouldRetry(response, HttpMethod::kPost, 2, 1));
+  }
+}
+
+TEST(HttpClientRetryTest, RetryAfterSupportsSecondsAndMillisecondDateDifferences) {
+  cpr::Response response;
+  response.header["Retry-After"] = "+2";
+  EXPECT_EQ(detail::RetryInterval(response, 1), std::chrono::seconds(2));
+  response.header["Retry-After"] = "Thu, 01 Jan 1970 00:00:02 GMT";
+  EXPECT_EQ(detail::RetryInterval(response, 1,
+                                  std::chrono::system_clock::time_point{} +
+                                      std::chrono::milliseconds(1750)),
+            std::chrono::milliseconds(250));
+}
+
+TEST(HttpClientRetryTest, RetryAfterAcceptsAllHttpDateFormats) {
+  for (const auto* value :
+       {"Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT",
+        "Sun Nov  6 08:49:37 1994"}) {
+    SCOPED_TRACE(value);
+    cpr::Response response;
+    response.header["Retry-After"] = value;
+    const auto date = std::chrono::system_clock::from_time_t(784111777);
+    EXPECT_EQ(detail::RetryInterval(response, 1, date - std::chrono::milliseconds(250)),
+              std::chrono::milliseconds(250));
+  }
+}
+
+TEST(HttpClientRetryTest, LargeRetryAfterValuesSaturateWithoutOverflow) {
+  for (const auto& value :
+       {"9223372036854776", "18446744073709552", "9223372036854775807"}) {
+    cpr::Response response;
+    response.header["Retry-After"] = value;
+    EXPECT_EQ(detail::RetryInterval(response, 1), std::chrono::milliseconds{INT64_MAX});
+  }
+}
+
+TEST(HttpClientRetryTest, InvalidRetryAfterFallsBackWithoutOverflow) {
+  for (const auto& value :
+       {"9223372036854775808", "-9223372036854775808", "0", "-1", "invalid",
+        "Thu, 01 Jan 1970 00:00:00 GMT", "01 Jan 2035", "Mon, 01 Jan 2035 00:00:00 UTC",
+        "Mon, 01 Jan 2035 00:00:00 GMT extra", "Sun, 31 Feb 2030 13:00:00 GMT"}) {
+    SCOPED_TRACE(value);
+    cpr::Response response;
+    response.header["Retry-After"] = value;
+    const auto delay = detail::RetryInterval(
+        response, 1,
+        std::chrono::system_clock::time_point{} + std::chrono::milliseconds(1));
+    EXPECT_GE(delay, std::chrono::seconds(1));
+    EXPECT_LT(delay, std::chrono::milliseconds(1100));
+  }
+}
+
+TEST(HttpClientRetryTest, ExponentialBackoffIsCapped) {
+  cpr::Response response;
+  EXPECT_EQ(detail::RetryInterval(response, 0), std::chrono::milliseconds::zero());
+  for (int64_t attempt : {1, 2, 3, 4, 5, 6}) {
+    const auto base = std::chrono::milliseconds(1000 << (attempt - 1));
+    const auto delay = detail::RetryInterval(response, attempt);
+    EXPECT_GE(delay, base);
+    EXPECT_LT(delay, base + base / 10);
+  }
+  for (int64_t attempt : {int64_t{7}, int64_t{8}, INT64_MAX}) {
+    const auto delay = detail::RetryInterval(response, attempt);
+    EXPECT_GE(delay, std::chrono::seconds(64));
+    EXPECT_LT(delay, std::chrono::milliseconds(70400));
+  }
+}
+
+TEST(HttpClientOptionsTest, PreservesLegacyBraceInitializedConstructors) {
+  HttpClient default_client;
+  HttpClient headers_client({});
+  HttpClient connection_timeout_client({}, {});
+  HttpClient total_timeout_client({}, {}, {});
+  HttpClient base_uri_client({}, {}, {}, {});
+}
+
+TEST(HttpClientOptionsTest, DefaultsMatchCatalogProperties) {
+  ICEBERG_UNWRAP_OR_FAIL(auto options, HttpClientOptions::FromProperties({}));
+  EXPECT_EQ(options.connection_timeout_ms, 0);
+  EXPECT_EQ(options.socket_timeout_ms, 0);
+  EXPECT_EQ(options.max_retries, 5);
+  EXPECT_FALSE(options.user_agent.has_value());
+  const RestCatalogProperties properties;
+  EXPECT_EQ(options.connection_timeout_ms,
+            properties.Get(RestCatalogProperties::kClientConnectionTimeoutMs));
+  EXPECT_EQ(options.socket_timeout_ms,
+            properties.Get(RestCatalogProperties::kClientSocketTimeoutMs));
+}
+
+TEST(HttpClientOptionsTest, AppliesTransportProperties) {
+  ICEBERG_UNWRAP_OR_FAIL(auto options, HttpClientOptions::FromProperties(
+                                           {{"rest.client.connection-timeout-ms", "17"},
+                                            {"rest.client.socket-timeout-ms", "29"},
+                                            {"rest.client.max-retries", "2"},
+                                            {"rest.client.user-agent", "custom/1.0"}}));
+  EXPECT_EQ(options.connection_timeout_ms, 17);
+  EXPECT_EQ(options.socket_timeout_ms, 29);
+  EXPECT_EQ(options.max_retries, 2);
+  EXPECT_EQ(options.user_agent, "custom/1.0");
+}
+
+TEST(HttpClientOptionsTest, TimeoutsAcceptZeroAndExplicitPlusSigns) {
+  ICEBERG_UNWRAP_OR_FAIL(auto zero, HttpClientOptions::FromProperties(
+                                        {{"rest.client.connection-timeout-ms", "0"},
+                                         {"rest.client.socket-timeout-ms", "0"}}));
+  EXPECT_EQ(zero.connection_timeout_ms, 0);
+  EXPECT_EQ(zero.socket_timeout_ms, 0);
+  ICEBERG_UNWRAP_OR_FAIL(auto positive, HttpClientOptions::FromProperties(
+                                            {{"rest.client.connection-timeout-ms", "+17"},
+                                             {"rest.client.socket-timeout-ms", "+29"},
+                                             {"rest.client.max-retries", "+2"}}));
+  EXPECT_EQ(positive.connection_timeout_ms, 17);
+  EXPECT_EQ(positive.socket_timeout_ms, 29);
+  EXPECT_EQ(positive.max_retries, 2);
+}
+
+TEST(HttpClientOptionsTest, RejectsInvalidSettingsWithoutEchoingValues) {
+  for (auto key : {"rest.client.connection-timeout-ms", "rest.client.socket-timeout-ms",
+                   "rest.client.max-retries"}) {
+    for (auto value :
+         {"9999999999999999999999", "secret-response", "1.5", "", "+", "+-0"}) {
+      auto result = HttpClientOptions::FromProperties({{key, value}});
+      ASSERT_FALSE(result) << key << "=" << value;
+      EXPECT_NE(result.error().message.find(key), std::string::npos);
+      EXPECT_EQ(result.error().message.find("secret-response"), std::string::npos);
+    }
+  }
+  EXPECT_FALSE(HttpClientOptions::FromProperties({{"rest.client.max-retries", "0"}}));
+  EXPECT_FALSE(HttpClientOptions::FromProperties({{"rest.client.max-retries", "-1"}}));
 }
 
 }  // namespace iceberg::rest
