@@ -273,6 +273,10 @@ class TestOverwriteUpdate : public MergingSnapshotUpdate {
   Status RemoveDataFile(std::shared_ptr<DataFile> file) {
     return DeleteDataFile(std::move(file));
   }
+  Status RemoveDeleteFile(std::shared_ptr<DataFile> file) {
+    return DeleteDeleteFile(std::move(file));
+  }
+  void SetFailAnyDelete() { FailAnyDelete(); }
 
  private:
   TestOverwriteUpdate(std::string table_name, std::shared_ptr<TransactionContext> ctx)
@@ -633,6 +637,39 @@ TEST_F(MergingSnapshotUpdateTest, CommitNewDataFile) {
   ICEBERG_UNWRAP_OR_FAIL(auto snapshot, table_->current_snapshot());
   EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kAddedDataFiles), "1");
   EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kAddedRecords), "100");
+}
+
+TEST_F(MergingSnapshotUpdateTest, FailAnyDeleteRechecksCachedFilterResults) {
+  CommitFileA();
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, table_->current_snapshot());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto op, NewOverwriteUpdate());
+  EXPECT_THAT(op->RemoveDataFile(file_a_), IsOk());
+  EXPECT_THAT(op->ApplyForTest(*table_->metadata(), snapshot), IsOk());
+
+  op->SetFailAnyDelete();
+  auto result = op->ApplyForTest(*table_->metadata(), snapshot);
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("Operation would delete existing data: [" +
+                                      file_a_->file_path + "]"));
+}
+
+TEST_F(MergingSnapshotUpdateTest, FailAnyDeleteRejectsDeleteFileRemoval) {
+  CommitFileA();
+  auto del_file = MakeEqualityDeleteFile("/delete/del_a.parquet", 1L);
+  ICEBERG_UNWRAP_OR_FAIL(auto add, NewOverwriteUpdate());
+  EXPECT_THAT(add->AddDelete(del_file), IsOk());
+  ASSERT_THAT(add->Commit(), IsOk());
+  ASSERT_THAT(table_->Refresh(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, table_->current_snapshot());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto op, NewOverwriteUpdate());
+  EXPECT_THAT(op->RemoveDeleteFile(del_file), IsOk());
+  op->SetFailAnyDelete();
+  auto result = op->ApplyForTest(*table_->metadata(), snapshot);
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("Operation would delete existing delete files: [" +
+                                      del_file->file_path + "]"));
 }
 
 TEST_F(MergingSnapshotUpdateTest, CommitReportsCreatedSnapshot) {
