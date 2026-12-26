@@ -276,17 +276,17 @@ class ICEBERG_EXPORT MergingSnapshotUpdate : public SnapshotUpdate {
                                          std::shared_ptr<FileIO> io);
 
   /// \brief Return an error if any snapshot after starting_snapshot_id, or from
-  /// the beginning if unset, added a deletion vector that conflicts with DVs being
+  /// the beginning if unset, added a position delete that conflicts with DVs being
   /// written.
   static Status ValidateAddedDVs(
       const TableMetadata& metadata, std::optional<int64_t> starting_snapshot_id,
       std::shared_ptr<Expression> conflict_filter,
-      const std::unordered_set<std::string>& referenced_data_files,
+      const std::unordered_map<std::string, const DataFile*>& referenced_data_files,
       const std::shared_ptr<Snapshot>& parent, std::shared_ptr<FileIO> io,
       bool case_sensitive = true);
 
   /// \brief Return an error if a staged deletion vector conflicts with a deletion
-  /// vector added since starting_snapshot_id.
+  /// vector or position delete file added since starting_snapshot_id.
   Status ValidateAddedDVs(const TableMetadata& metadata,
                           std::optional<int64_t> starting_snapshot_id,
                           std::shared_ptr<Expression> conflict_filter,
