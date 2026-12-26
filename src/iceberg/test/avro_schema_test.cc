@@ -1817,17 +1817,86 @@ TEST_F(NameMappingAvroSchemaTest, ApplyNameMappingToMap) {
   ASSERT_NO_FATAL_FAILURE(CheckFieldIdAt(new_node, /*index=*/0, /*field_id=*/1));
   ASSERT_NO_FATAL_FAILURE(CheckFieldIdAt(new_node, /*index=*/1, /*field_id=*/2));
 
-  // Check map field structure and key-value field IDs
+  // Check map field structure and key-value field IDs. Like maps written by Iceberg,
+  // both IDs are in the map's single set of custom attributes.
   const auto& map_node = new_node->leafAt(1);
   EXPECT_EQ(map_node->type(), ::avro::AVRO_MAP);
-  ASSERT_GE(map_node->leaves(), 2);
+  ASSERT_EQ(map_node->leaves(), 2);
   EXPECT_EQ(map_node->leafAt(0)->type(), ::avro::AVRO_STRING);
   EXPECT_EQ(map_node->leafAt(1)->type(), ::avro::AVRO_STRING);
-  ASSERT_EQ(map_node->customAttributes(), 2);
+  ASSERT_EQ(map_node->customAttributes(), 1);
   ASSERT_NO_FATAL_FAILURE(CheckFieldIdAt(map_node, /*index=*/0, /*field_id=*/30,
                                          /*key=*/"key-id"));
-  ASSERT_NO_FATAL_FAILURE(CheckFieldIdAt(map_node, /*index=*/1, /*field_id=*/31,
+  ASSERT_NO_FATAL_FAILURE(CheckFieldIdAt(map_node, /*index=*/0, /*field_id=*/31,
                                          /*key=*/"value-id"));
+
+  // The mapped schema can be projected.
+  Schema expected_schema({
+      SchemaField::MakeRequired(/*field_id=*/1, "id", int32()),
+      SchemaField::MakeRequired(
+          /*field_id=*/2, "properties",
+          std::make_shared<MapType>(
+              SchemaField::MakeRequired(/*field_id=*/30, "key", string()),
+              SchemaField::MakeRequired(/*field_id=*/31, "value", string()))),
+  });
+  auto projection_result = Project(expected_schema, new_node, /*prune_source=*/false);
+  ASSERT_THAT(projection_result, IsOk());
+  ASSERT_EQ(projection_result->fields.size(), 2);
+  ASSERT_EQ(projection_result->fields[1].kind, FieldProjection::Kind::kProjected);
+  ASSERT_EQ(std::get<1>(projection_result->fields[1].from), 1);
+  ASSERT_EQ(projection_result->fields[1].children.size(), 2);
+}
+
+TEST_F(NameMappingAvroSchemaTest, ApplyNameMappingToArrayBackedMap) {
+  ::iceberg::avro::RegisterLogicalTypes();
+  std::string avro_schema_json = R"({
+    "type": "record",
+    "name": "test_record",
+    "fields": [
+      {"name": "id", "type": "int"},
+      {"name": "counts", "type": {
+        "type": "array",
+        "items": {
+          "type": "record",
+          "name": "key_value",
+          "fields": [
+            {"name": "key", "type": "int"},
+            {"name": "value", "type": "long"}
+          ]
+        },
+        "logicalType": "map"
+      }}
+    ]
+  })";
+  auto avro_schema = ::avro::compileJsonSchemaFromString(avro_schema_json);
+  auto name_mapping = NameMapping::Make({
+      MappedField{.names = {"id"}, .field_id = 1},
+      MappedField{.names = {"counts"},
+                  .field_id = 2,
+                  .nested_mapping = MappedFields::Make({
+                      MappedField{.names = {"key"}, .field_id = 20},
+                      MappedField{.names = {"value"}, .field_id = 21},
+                  })},
+  });
+
+  ICEBERG_UNWRAP_OR_FAIL(auto new_node,
+                         MakeAvroNodeWithFieldIds(avro_schema.root(), *name_mapping));
+  const auto& array_node = new_node->leafAt(1);
+  EXPECT_TRUE(HasMapLogicalType(array_node));
+  ASSERT_NO_FATAL_FAILURE(CheckFieldIdAt(array_node->leafAt(0), /*index=*/0, 20));
+  ASSERT_NO_FATAL_FAILURE(CheckFieldIdAt(array_node->leafAt(0), /*index=*/1, 21));
+
+  Schema expected_schema({
+      SchemaField::MakeRequired(
+          /*field_id=*/2, "counts",
+          std::make_shared<MapType>(
+              SchemaField::MakeRequired(/*field_id=*/20, "key", int32()),
+              SchemaField::MakeRequired(/*field_id=*/21, "value", int64()))),
+  });
+  auto projection_result = Project(expected_schema, new_node, /*prune_source=*/false);
+  ASSERT_THAT(projection_result, IsOk());
+  ASSERT_EQ(projection_result->fields[0].kind, FieldProjection::Kind::kProjected);
+  ASSERT_EQ(std::get<1>(projection_result->fields[0].from), 1);
 }
 
 TEST_F(NameMappingAvroSchemaTest, ApplyNameMappingToComplexMap) {

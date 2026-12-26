@@ -1022,8 +1022,9 @@ Result<::avro::NodePtr> MakeArrayNodeWithFieldIds(const ::avro::NodePtr& origina
 
   auto new_array_node = std::make_shared<::avro::NodeArray>();
 
-  // Check if this is a map represented as array
+  // Preserve the map annotation on arrays of key-value records.
   if (HasMapLogicalType(original_node)) {
+    new_array_node->setLogicalType(original_node->logicalType());
     ICEBERG_ASSIGN_OR_RAISE(
         auto new_element_node,
         MakeAvroNodeWithFieldIds(original_node->leafAt(0), mapping, names));
@@ -1032,12 +1033,10 @@ Result<::avro::NodePtr> MakeArrayNodeWithFieldIds(const ::avro::NodePtr& origina
     if (original_node->customAttributes() > 0) {
       new_array_node->addCustomAttributesForField(original_node->customAttributesAt(0));
     }
-
-    return new_array_node;
+  } else {
+    ICEBERG_RETURN_UNEXPECTED(ProcessChildNode(
+        original_node, 0, "element", kElementIdProp, mapping, names, new_array_node));
   }
-
-  ICEBERG_RETURN_UNEXPECTED(ProcessChildNode(original_node, 0, "element", kElementIdProp,
-                                             mapping, names, new_array_node));
 
   return new_array_node;
 }
@@ -1049,11 +1048,33 @@ Result<::avro::NodePtr> MakeMapNodeWithFieldIds(const ::avro::NodePtr& original_
     return InvalidSchema("Map type must have exactly two leaves");
   }
 
+  // Like ToAvroNodeVisitor, keep the implicit string key that NodeMap creates and put
+  // both IDs in the map's single set of custom attributes.
+  ::avro::CustomAttributes attributes;
+  if (original_node->customAttributes() > 0) {
+    CopyCustomAttributes(original_node->customAttributesAt(0), attributes);
+  }
+  auto add_id = [&](std::string_view property) {
+    if (auto field = mapping.Find(names); field && field->get().field_id) {
+      attributes.addAttribute(std::string(property),
+                              std::to_string(*field->get().field_id),
+                              /*addQuote=*/false);
+    }
+  };
+  {
+    NamesGuard guard(names, std::string(MapType::kKeyName));
+    add_id(kKeyIdProp);
+  }
+
+  NamesGuard guard(names, std::string(MapType::kValueName));
+  add_id(kValueIdProp);
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto new_value_node,
+      MakeAvroNodeWithFieldIds(original_node->leafAt(1), mapping, names));
+
   auto new_map_node = std::make_shared<::avro::NodeMap>();
-  ICEBERG_RETURN_UNEXPECTED(ProcessChildNode(original_node, 0, "key", kKeyIdProp, mapping,
-                                             names, new_map_node));
-  ICEBERG_RETURN_UNEXPECTED(ProcessChildNode(original_node, 1, "value", kValueIdProp,
-                                             mapping, names, new_map_node));
+  new_map_node->addLeaf(new_value_node);
+  new_map_node->addCustomAttributesForField(attributes);
   return new_map_node;
 }
 
