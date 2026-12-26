@@ -25,6 +25,7 @@
 #include <optional>
 #include <ranges>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <variant>
@@ -387,6 +388,55 @@ class MergingSnapshotUpdateTest : public MinimalUpdateTestBase {
     fa->AppendFile(file_a_);
     EXPECT_THAT(fa->Commit(), IsOk());
     EXPECT_THAT(table_->Refresh(), IsOk());
+  }
+
+  void ExpectSummary(
+      const Snapshot& snapshot,
+      std::initializer_list<std::pair<std::string, std::string>> expected) {
+    for (const auto& [key, value] : expected) {
+      auto it = snapshot.summary.find(key);
+      EXPECT_NE(it, snapshot.summary.end()) << key;
+      if (it != snapshot.summary.end()) {
+        EXPECT_EQ(it->second, value) << key;
+      }
+    }
+  }
+
+  void ExpectSummaryAbsent(const Snapshot& snapshot,
+                           std::initializer_list<std::string> keys,
+                           std::initializer_list<std::string_view> prefixes = {}) {
+    for (const auto& key : keys) {
+      EXPECT_EQ(snapshot.summary.count(key), 0U) << key;
+    }
+    for (const auto& [key, value] : snapshot.summary) {
+      for (const auto& prefix : prefixes) {
+        EXPECT_FALSE(key.starts_with(prefix)) << key << "=" << value;
+      }
+    }
+  }
+
+  void ExpectManifestCounts(const Snapshot& snapshot, int created, int replaced,
+                            int kept) {
+    ExpectSummary(
+        snapshot,
+        {
+            {SnapshotSummaryFields::kManifestsCreated, std::to_string(created)},
+            {SnapshotSummaryFields::kManifestsReplaced, std::to_string(replaced)},
+            {SnapshotSummaryFields::kManifestsKept, std::to_string(kept)},
+        });
+  }
+
+  void ExpectAddedManifestSummary(const Snapshot& snapshot,
+                                  const ManifestFile& manifest) {
+    ExpectSummary(snapshot, {{SnapshotSummaryFields::kAddedDataFiles,
+                              std::to_string(manifest.added_files_count.value_or(0))},
+                             {SnapshotSummaryFields::kAddedRecords,
+                              std::to_string(manifest.added_rows_count.value_or(0))}});
+    ExpectSummaryAbsent(snapshot,
+                        {SnapshotSummaryFields::kAddedFileSize,
+                         SnapshotSummaryFields::kChangedPartitionCountProp,
+                         SnapshotSummaryFields::kPartitionSummaryProp},
+                        {SnapshotSummaryFields::kChangedPartitionPrefix});
   }
 
   void CommitV2FilesBeforeUpgrade() {
@@ -1438,6 +1488,7 @@ TEST_F(MergingSnapshotUpdateTest, AddManifestCopiesManifestWithAssignedSnapshotI
   ICEBERG_UNWRAP_OR_FAIL(auto data_manifests, snapshot_reader.DataManifests(file_io_));
   ASSERT_EQ(data_manifests.size(), 1U);
   EXPECT_NE(data_manifests[0].manifest_path, path);
+  ExpectAddedManifestSummary(*snapshot, manifest);
 }
 
 TEST_F(MergingSnapshotUpdateTest, ReplayRejectsRemovedPartitionSpec) {
@@ -1679,6 +1730,7 @@ TEST_F(MergingSnapshotUpdateTest, AppendManifestEmptyTable) {
 
   EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kAddedDataFiles), "2");
   EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kTotalDataFiles), "2");
+  ExpectAddedManifestSummary(*snapshot, manifest);
 }
 
 TEST_F(MergingSnapshotUpdateTest, AppendManifestWithDataFiles) {
@@ -1830,9 +1882,7 @@ TEST_F(MergingSnapshotUpdateTest, SummaryManifestCountsOnFirstCommit) {
 
   EXPECT_THAT(table_->Refresh(), IsOk());
   ICEBERG_UNWRAP_OR_FAIL(auto snapshot, table_->current_snapshot());
-  EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kManifestsCreated), "1");
-  EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kManifestsReplaced), "0");
-  EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kManifestsKept), "0");
+  ExpectManifestCounts(*snapshot, /*created=*/1, /*replaced=*/0, /*kept=*/0);
 }
 
 TEST_F(MergingSnapshotUpdateTest, SummaryManifestCountsOnSecondCommitNoMerge) {
@@ -1845,9 +1895,7 @@ TEST_F(MergingSnapshotUpdateTest, SummaryManifestCountsOnSecondCommitNoMerge) {
   EXPECT_THAT(table_->Refresh(), IsOk());
   ICEBERG_UNWRAP_OR_FAIL(auto snapshot, table_->current_snapshot());
   // 1 new manifest created, 1 existing manifest kept, 0 replaced.
-  EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kManifestsCreated), "1");
-  EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kManifestsReplaced), "0");
-  EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kManifestsKept), "1");
+  ExpectManifestCounts(*snapshot, /*created=*/1, /*replaced=*/0, /*kept=*/1);
 }
 
 TEST_F(MergingSnapshotUpdateTest, SummaryManifestCountsAfterMerge) {
@@ -1865,9 +1913,7 @@ TEST_F(MergingSnapshotUpdateTest, SummaryManifestCountsAfterMerge) {
   EXPECT_THAT(table_->Refresh(), IsOk());
   ICEBERG_UNWRAP_OR_FAIL(auto snapshot, table_->current_snapshot());
   // 1 merged output created, 1 existing manifest replaced, 0 kept.
-  EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kManifestsCreated), "1");
-  EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kManifestsReplaced), "1");
-  EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kManifestsKept), "0");
+  ExpectManifestCounts(*snapshot, /*created=*/1, /*replaced=*/1, /*kept=*/0);
 }
 
 TEST_F(MergingSnapshotUpdateTest, SummaryManifestCountsAfterDelete) {
@@ -1885,9 +1931,7 @@ TEST_F(MergingSnapshotUpdateTest, SummaryManifestCountsAfterDelete) {
   EXPECT_THAT(table_->Refresh(), IsOk());
   ICEBERG_UNWRAP_OR_FAIL(auto snapshot, table_->current_snapshot());
   // Filter rewrites 1 manifest (replaced), merge produces 1 output (created).
-  EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kManifestsReplaced), "1");
-  EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kManifestsCreated), "1");
-  EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kManifestsKept), "0");
+  ExpectManifestCounts(*snapshot, /*created=*/1, /*replaced=*/1, /*kept=*/0);
 }
 
 TEST_F(MergingSnapshotUpdateTest, MissingRequestedDeleteDoesNotAffectSummary) {
@@ -1902,9 +1946,9 @@ TEST_F(MergingSnapshotUpdateTest, MissingRequestedDeleteDoesNotAffectSummary) {
 
   EXPECT_THAT(table_->Refresh(), IsOk());
   ICEBERG_UNWRAP_OR_FAIL(auto snapshot, table_->current_snapshot());
-  EXPECT_EQ(snapshot->summary.count(SnapshotSummaryFields::kDeletedDataFiles), 0U);
-  EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kAddedDataFiles), "1");
-  EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kTotalDataFiles), "2");
+  ExpectSummaryAbsent(*snapshot, {SnapshotSummaryFields::kDeletedDataFiles});
+  ExpectSummary(*snapshot, {{SnapshotSummaryFields::kAddedDataFiles, "1"},
+                            {SnapshotSummaryFields::kTotalDataFiles, "2"}});
 }
 
 TEST_F(MergingSnapshotUpdateTest, ValidateAddedDataFilesFailsForTruncatedHistory) {

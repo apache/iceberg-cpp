@@ -727,13 +727,10 @@ Result<ManifestFile> MergingSnapshotUpdate::CopyManifest(const ManifestFile& man
   ICEBERG_ASSIGN_OR_RAISE(auto spec,
                           current.PartitionSpecById(manifest.partition_spec_id));
   std::string path = ManifestPath();
-  // A failed copy must not leave partial counts in the cached summary.
-  SnapshotSummaryBuilder summary;
   ICEBERG_ASSIGN_OR_RAISE(
       auto copied,
       CopyAppendManifest(manifest, ctx_->table->io(), schema, spec, SnapshotId(), path,
-                         current.format_version, &summary));
-  copied_manifests_summary_.Merge(summary);
+                         current.format_version, /*summary_builder=*/nullptr));
   return copied;
 }
 
@@ -974,6 +971,9 @@ Result<std::vector<ManifestFile>> MergingSnapshotUpdate::Apply(
   for (const auto& manifest : append_manifests_) {
     appended_manifests_summary_.AddedManifest(manifest);
   }
+  for (const auto& manifest : append_manifests_to_copy_) {
+    appended_manifests_summary_.AddedManifest(manifest);
+  }
 
   ICEBERG_RETURN_UNEXPECTED(ManagersReady());
 
@@ -1073,7 +1073,6 @@ Result<std::vector<ManifestFile>> MergingSnapshotUpdate::Apply(
   summary_builder().Merge(added_data_files_summary_);
   summary_builder().Merge(added_delete_files_summary_);
   summary_builder().Merge(appended_manifests_summary_);
-  summary_builder().Merge(copied_manifests_summary_);
   for (const auto& [property, value] : custom_summary_properties_) {
     summary_builder().Set(property, value);
   }
@@ -1128,7 +1127,6 @@ void MergingSnapshotUpdate::CleanUncommittedAppends(
   cached_new_data_manifests_.clear();
   cached_new_delete_manifests_.clear();
   rewritten_append_manifests_.clear();
-  copied_manifests_summary_.Clear();
 
   // External append manifests become table-owned only after a successful commit.
   if (!committed.empty()) {

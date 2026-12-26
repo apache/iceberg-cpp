@@ -353,8 +353,6 @@ class ICEBERG_EXPORT MergingSnapshotUpdate : public SnapshotUpdate {
   SnapshotSummaryBuilder added_data_files_summary_;
   SnapshotSummaryBuilder added_delete_files_summary_;
   SnapshotSummaryBuilder appended_manifests_summary_;
-  // Copies may be reused across attempts, so their summary must survive too.
-  SnapshotSummaryBuilder copied_manifests_summary_;
   std::unordered_map<std::string, std::string> custom_summary_properties_;
 
   std::unique_ptr<ManifestFilterManager> data_filter_manager_;
