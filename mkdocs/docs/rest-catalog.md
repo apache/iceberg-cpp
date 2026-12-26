@@ -17,7 +17,28 @@
   ~ under the License.
 -->
 
-# REST catalog HTTP retries and timeouts
+# REST Catalog
+
+With `ICEBERG_BUILD_REST=ON` (the default), use `RestCatalog` to connect to an
+Iceberg REST server. Call `AsCatalog()` to use the standard `Catalog` API for
+namespace and table operations, or `WithContext()` to use a specific session.
+
+This example loads `sales.orders` from a local server that requires no authentication.
+
+```cpp
+#include "iceberg/catalog/rest/rest_catalog.h"
+#include "iceberg/util/macros.h"
+
+iceberg::Result<std::shared_ptr<iceberg::Table>> LoadOrders() {
+  auto config = iceberg::rest::RestCatalogProperties::FromMap(
+      {{"uri", "http://localhost:8181"}, {"warehouse", "demo"}});
+  ICEBERG_ASSIGN_OR_RAISE(auto root, iceberg::rest::RestCatalog::Make(config));
+  ICEBERG_ASSIGN_OR_RAISE(auto catalog, root->AsCatalog());
+  return catalog->LoadTable({.ns = {{"sales"}}, .name = "orders"});
+}
+```
+
+## HTTP client settings
 
 The REST catalog uses client settings for configuration discovery. It then merges
 the server's defaults and overrides with the client settings for subsequent requests.
@@ -38,7 +59,9 @@ attempts is separate.
 
 The client authenticates once and reuses the same request for each retry.
 
-- GET, HEAD and DELETE retry HTTP 408, 429, 500, 502, 503 and 504.
+- GET and HEAD retry HTTP 408, 429, 500, 502, 503 and 504.
+- The client does not retry DELETE. A table or namespace may have been
+  recreated under the same name after the first request succeeded.
 - A POST retries only HTTP 429. A 503 with `Retry-After` can leave the outcome
   of a commit unknown, so the client passes that response to the error handler.
 - Form POSTs run once. OAuth token refresh handles its own retries.
@@ -48,9 +71,14 @@ It honors a positive `Retry-After` in seconds or a future HTTP date. Otherwise,
 the wait starts at one second and doubles up to 64 seconds, with up to 10%
 additional jitter. Waiting is synchronous and can exceed the per-attempt timeout.
 
-GET, HEAD and DELETE also retry recoverable connection resets, empty replies
+GET and HEAD also retry recoverable connection resets, empty replies
 and HTTP/2 stream failures before the final headers are complete. These retries
 have no delay. The client propagates DNS, connection setup, TLS and timeout
 errors, as well as failures while reading the final response body.
+
+By default, REST metrics reporting is synchronous. If the metrics endpoint
+returns HTTP 429, retries can delay the return of `Commit()` even after the
+commit succeeds. Pass an asynchronous `metrics_executor` to `RestCatalog::Make`
+to run the initial metrics POST, backoff waits and retries in one background task.
 
 For temporary storage credentials, see [FileIO](file-io.md#storage-credentials).

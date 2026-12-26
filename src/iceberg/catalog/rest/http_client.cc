@@ -48,6 +48,7 @@
 #include "iceberg/catalog/rest/rest_util.h"
 #include "iceberg/result.h"
 #include "iceberg/util/macros.h"
+#include "iceberg/util/property_util.h"
 #include "iceberg/util/url_encoder.h"
 
 namespace iceberg::rest {
@@ -58,44 +59,24 @@ namespace {
 constexpr std::string_view kRestMaxRetries = "rest.client.max-retries";
 constexpr std::string_view kRestUserAgent = "rest.client.user-agent";
 
-// Parse an integer property. Error messages name the property but never
-// echo its value, since server-provided configuration may reach these options.
-template <typename Int>
-Status ParseIntegerProperty(
-    const std::unordered_map<std::string, std::string>& properties, std::string_view name,
-    Int& target) {
-  auto it = properties.find(std::string(name));
-  if (it == properties.end()) return {};
-  std::string_view value = it->second;
-  // Integer.parseInt/parseLong accept an explicit leading plus sign.
-  if (value.starts_with('+')) {
-    value.remove_prefix(1);
-    if (value.starts_with('-')) {
-      return InvalidArgument("Invalid integer HTTP client property '{}'", name);
-    }
-  }
-  Int parsed{};
-  auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), parsed);
-  if (ec != std::errc{} || end != value.data() + value.size()) {
-    return InvalidArgument("Invalid integer HTTP client property '{}'", name);
-  }
-  target = parsed;
-  return {};
-}
-
 }  // namespace
 
 Result<HttpClientOptions> HttpClientOptions::FromProperties(
     const std::unordered_map<std::string, std::string>& properties) {
   HttpClientOptions options;
-  ICEBERG_RETURN_UNEXPECTED(ParseIntegerProperty(
-      properties, RestCatalogProperties::kClientConnectionTimeoutMs.key(),
-      options.connection_timeout_ms));
-  ICEBERG_RETURN_UNEXPECTED(ParseIntegerProperty(
-      properties, RestCatalogProperties::kClientSocketTimeoutMs.key(),
-      options.socket_timeout_ms));
-  ICEBERG_RETURN_UNEXPECTED(
-      ParseIntegerProperty(properties, kRestMaxRetries, options.max_retries));
+  ICEBERG_ASSIGN_OR_RAISE(
+      options.connection_timeout_ms,
+      PropertyUtil::PropertyAsInt64(
+          properties, RestCatalogProperties::kClientConnectionTimeoutMs.key(),
+          options.connection_timeout_ms));
+  ICEBERG_ASSIGN_OR_RAISE(
+      options.socket_timeout_ms,
+      PropertyUtil::PropertyAsInt64(properties,
+                                    RestCatalogProperties::kClientSocketTimeoutMs.key(),
+                                    options.socket_timeout_ms));
+  ICEBERG_ASSIGN_OR_RAISE(
+      options.max_retries,
+      PropertyUtil::PropertyAsInt32(properties, kRestMaxRetries, options.max_retries));
   if (options.max_retries <= 0) {
     return InvalidArgument("HTTP client property '{}' must be positive", kRestMaxRetries);
   }
@@ -210,12 +191,19 @@ std::optional<std::chrono::sys_seconds> ParseHttpDate(
   std::istringstream input(text);
   input.imbue(std::locale::classic());
   if (!(input >> std::get_time(&tm, format)) || tm.tm_sec > 59) return std::nullopt;
+  const auto time_of_day =
+      chrono::hours{tm.tm_hour} + chrono::minutes{tm.tm_min} + chrono::seconds{tm.tm_sec};
   if (rfc850) {
     // RFC 9110 uses a rolling 50-year cutoff for two-digit years.
     const auto today = chrono::floor<chrono::days>(now);
-    const int cutoff = static_cast<int>(chrono::year_month_day{today}.year()) + 50;
+    const auto cutoff = chrono::year_month_day{today} + chrono::years{50};
     const int yy = tm.tm_year % 100;
-    tm.tm_year = (cutoff - yy) / 100 * 100 + yy - 1900;
+    const int year = (static_cast<int>(cutoff.year()) - yy) / 100 * 100 + yy;
+    const auto candidate = chrono::year{year} / (tm.tm_mon + 1) / tm.tm_mday;
+    tm.tm_year = year - 1900;
+    if (candidate > cutoff || (candidate == cutoff && time_of_day > now - today)) {
+      tm.tm_year -= 100;
+    }
   }
 
   if (tm.tm_year < 0 || tm.tm_year > 8099) return std::nullopt;
@@ -230,8 +218,7 @@ std::optional<std::chrono::sys_seconds> ParseHttpDate(
   canonical << std::put_time(&tm, format);
   if (canonical.str() != text) return std::nullopt;
 
-  return day + chrono::hours{tm.tm_hour} + chrono::minutes{tm.tm_min} +
-         chrono::seconds{tm.tm_sec};
+  return day + time_of_day;
 }
 
 std::optional<std::chrono::milliseconds> RetryAfter(
@@ -391,6 +378,15 @@ Result<Attempt> SendOnce(const cpr::ConnectionPool& pool, const HttpRequest& req
                                            &response.reason);
   if (!attempt.retry) response.error = std::move(completed.error);
   if (!final_headers_complete && response.error) {
+    // XXX: libcurl can report a proxy's CONNECT rejection (e.g. 403) as RECV_ERROR
+    // with origin status 0. Without the proxy status, a GET would attempt CONNECT
+    // six times by default.
+    long proxy_status = 0;  // NOLINT(google-runtime-int)
+    curl_easy_getinfo(session.GetCurlHolder()->handle, CURLINFO_HTTP_CONNECTCODE,
+                      &proxy_status);
+    if (proxy_status != 0 && proxy_status / 100 != 2) {
+      return attempt;
+    }
     attempt.retry = detail::ShouldRetry(response, request.method, exec_count, max_retries,
                                         /*final_headers_complete=*/false);
   }
@@ -653,8 +649,9 @@ Result<HttpResponse> HttpClient::Delete(
     const ErrorHandler& error_handler, auth::AuthSession& session) {
   ICEBERG_ASSIGN_OR_RAISE(auto request_uri, RequestUri(path));
   ICEBERG_ASSIGN_OR_RAISE(auto url, AppendQueryString(request_uri, params));
+  // Retrying a successful drop could delete a new table or namespace with the same name.
   return Execute(HttpMethod::kDelete, url, MergeHeaders(default_headers_, headers), "",
-                 error_handler, session, options_.max_retries);
+                 error_handler, session, /*max_retries=*/0);
 }
 
 }  // namespace iceberg::rest
