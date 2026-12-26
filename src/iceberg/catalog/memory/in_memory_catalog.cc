@@ -303,7 +303,7 @@ Status InMemoryNamespace::RegisterTable(const TableIdentifier& table_ident,
           ->table_metadata_locations_.try_emplace(table_ident.name, metadata_location)
           .second;
   if (!inserted) {
-    return AlreadyExists("{} already exists", table_ident.name);
+    return AlreadyExists("Table already exists: {}", table_ident);
   }
   return {};
 }
@@ -621,9 +621,8 @@ Result<std::shared_ptr<Table>> InMemoryCatalog::RegisterTable(
   if (!namespace_exists) {
     return NoSuchNamespace("Table namespace does not exist: {}", identifier.ns);
   }
-  if (!root_namespace_->RegisterTable(identifier, metadata_file_location)) {
-    return UnknownError("The registry failed.");
-  }
+  ICEBERG_RETURN_UNEXPECTED(
+      root_namespace_->RegisterTable(identifier, metadata_file_location));
   return Table::Make(identifier, std::move(metadata), metadata_file_location, file_io_,
                      shared_from_this(), CatalogUtil::FullTableName(name(), identifier),
                      reporter_);
