@@ -163,6 +163,7 @@ Result<std::unordered_set<std::string>> ReachableFileUtil::LiveFileLocations(
       ManifestReader::Make(manifest, io, std::move(schema), std::move(spec)));
   // Only the file paths are needed, so partition values and metrics are not decoded.
   reader->Select({"file_path"});
+  // TODO(WZhuo): Use LiveEntriesStream() to avoid materializing all live entries.
   ICEBERG_ASSIGN_OR_RAISE(auto entries, reader->LiveEntries());
 
   std::unordered_set<std::string> file_paths;
