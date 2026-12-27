@@ -27,9 +27,11 @@
 #include <string_view>
 #include <vector>
 
+#include "iceberg/expression/file_bound_internal.h"
 #include "iceberg/expression/literal.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/row/struct_like.h"
+#include "iceberg/transform.h"
 #include "iceberg/type.h"
 #include "iceberg/util/checked_cast.h"
 #include "iceberg/util/macros.h"
@@ -43,30 +45,44 @@ std::shared_ptr<PrimitiveType> GetPrimitiveType(const BoundTerm& term) {
   return internal::checked_pointer_cast<PrimitiveType>(term.type());
 }
 
-/// \brief A single-field StructLike that wraps a Literal
-class SingleValueStructLike : public StructLike {
- public:
-  explicit SingleValueStructLike(Literal literal) : literal_(std::move(literal)) {}
-
-  Result<Scalar> GetField(size_t) const override { return LiteralToScalar(literal_); }
-
-  size_t num_fields() const override { return 1; }
-
- private:
-  Literal literal_;
-};
-
-Result<Literal> EvaluateBoundTerm(const BoundTerm& term,
-                                  const std::optional<std::vector<uint8_t>>& bound) {
-  auto ptype = GetPrimitiveType(term);
-  if (!bound.has_value()) {
-    SingleValueStructLike data(Literal::Null(ptype));
-    return term.Evaluate(data);
+// A missing result means the file metrics cannot determine the extremum.
+// A null literal means the result is known to be null.
+Result<std::optional<Literal>> EvaluateFileExtremum(const BoundAggregate& aggregate,
+                                                    const DataFile& file) {
+  const auto& term = *aggregate.term();
+  if (const auto* transform = dynamic_cast<const BoundTransform*>(&term);
+      transform && transform->transform()->transform_type() == TransformType::kVoid) {
+    return Literal::Null(GetPrimitiveType(term));
   }
 
-  ICEBERG_ASSIGN_OR_RAISE(auto literal, Literal::Deserialize(*bound, ptype));
-  SingleValueStructLike data(std::move(literal));
-  return term.Evaluate(data);
+  const bool lower = aggregate.op() == Expression::Operation::kMin;
+  ICEBERG_ASSIGN_OR_RAISE(auto bound, internal::EvaluateFileBound(file, term, lower));
+  if (bound) {
+    return bound;
+  }
+
+  const auto id = term.reference()->field_id();
+  const auto values = file.value_counts.find(id);
+  const auto nulls = file.null_value_counts.find(id);
+  if (values != file.value_counts.end() && values->second > 0 &&
+      nulls != file.null_value_counts.end() && values->second == nulls->second) {
+    return Literal::Null(GetPrimitiveType(term));
+  }
+  return std::nullopt;
+}
+
+Result<Literal> FileExtremumOrNull(const BoundAggregate& aggregate,
+                                   const DataFile& file) {
+  ICEBERG_ASSIGN_OR_RAISE(auto value, EvaluateFileExtremum(aggregate, file));
+  if (!value) {
+    return Literal::Null(GetPrimitiveType(*aggregate.term()));
+  }
+  return std::move(*value);
+}
+
+bool HasFileExtremum(const BoundAggregate& aggregate, const DataFile& file) {
+  auto value = EvaluateFileExtremum(aggregate, file);
+  return value && value->has_value();
 }
 
 class CountAggregator : public BoundAggregate::Aggregator {
@@ -139,12 +155,13 @@ class MaxAggregator : public BoundAggregate::Aggregator {
     if (!valid_) {
       return {};
     }
-    if (!aggregate_.HasValue(file)) {
+    ICEBERG_ASSIGN_OR_RAISE(auto extremum, EvaluateFileExtremum(aggregate_, file));
+    if (!extremum) {
       valid_ = false;
       return {};
     }
 
-    ICEBERG_ASSIGN_OR_RAISE(auto value, aggregate_.Evaluate(file));
+    auto& value = *extremum;
     if (value.IsNull()) {
       return {};
     }
@@ -210,12 +227,13 @@ class MinAggregator : public BoundAggregate::Aggregator {
     if (!valid_) {
       return {};
     }
-    if (!aggregate_.HasValue(file)) {
+    ICEBERG_ASSIGN_OR_RAISE(auto extremum, EvaluateFileExtremum(aggregate_, file));
+    if (!extremum) {
       valid_ = false;
       return {};
     }
 
-    ICEBERG_ASSIGN_OR_RAISE(auto value, aggregate_.Evaluate(file));
+    auto& value = *extremum;
     if (value.IsNull()) {
       return {};
     }
@@ -406,9 +424,7 @@ Result<Literal> MaxAggregate::Evaluate(const StructLike& data) const {
 }
 
 Result<Literal> MaxAggregate::Evaluate(const DataFile& file) const {
-  auto field_id = GetFieldId(term());
-  auto upper = GetMapValue(file.upper_bounds, field_id);
-  return EvaluateBoundTerm(*term(), upper);
+  return FileExtremumOrNull(*this, file);
 }
 
 std::unique_ptr<BoundAggregate::Aggregator> MaxAggregate::NewAggregator() const {
@@ -416,13 +432,7 @@ std::unique_ptr<BoundAggregate::Aggregator> MaxAggregate::NewAggregator() const 
 }
 
 bool MaxAggregate::HasValue(const DataFile& file) const {
-  auto field_id = GetFieldId(term());
-  bool has_bound = file.upper_bounds.contains(field_id);
-  auto value_count = GetMapValue(file.value_counts, field_id);
-  auto null_count = GetMapValue(file.null_value_counts, field_id);
-  bool all_null = value_count.has_value() && *value_count > 0 && null_count.has_value() &&
-                  null_count.value() == value_count.value();
-  return has_bound || all_null;
+  return HasFileExtremum(*this, file);
 }
 
 MinAggregate::MinAggregate(std::shared_ptr<BoundTerm> term)
@@ -444,9 +454,7 @@ Result<Literal> MinAggregate::Evaluate(const StructLike& data) const {
 }
 
 Result<Literal> MinAggregate::Evaluate(const DataFile& file) const {
-  auto field_id = GetFieldId(term());
-  auto lower = GetMapValue(file.lower_bounds, field_id);
-  return EvaluateBoundTerm(*term(), lower);
+  return FileExtremumOrNull(*this, file);
 }
 
 std::unique_ptr<BoundAggregate::Aggregator> MinAggregate::NewAggregator() const {
@@ -454,13 +462,7 @@ std::unique_ptr<BoundAggregate::Aggregator> MinAggregate::NewAggregator() const 
 }
 
 bool MinAggregate::HasValue(const DataFile& file) const {
-  auto field_id = GetFieldId(term());
-  bool has_bound = file.lower_bounds.contains(field_id);
-  auto value_count = GetMapValue(file.value_counts, field_id);
-  auto null_count = GetMapValue(file.null_value_counts, field_id);
-  bool all_null = value_count.has_value() && *value_count > 0 && null_count.has_value() &&
-                  null_count.value() == value_count.value();
-  return has_bound || all_null;
+  return HasFileExtremum(*this, file);
 }
 
 // -------------------- Unbound binding --------------------

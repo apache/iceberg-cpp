@@ -26,13 +26,12 @@
 
 #include "iceberg/expression/binder.h"
 #include "iceberg/expression/expression_visitor.h"
+#include "iceberg/expression/file_bound_internal.h"
 #include "iceberg/expression/rewrite_not.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/schema.h"
 #include "iceberg/transform.h"
 #include "iceberg/util/macros.h"
-#include "iceberg/util/math_util_internal.h"
-#include "iceberg/util/temporal_util.h"
 
 namespace iceberg {
 
@@ -40,12 +39,6 @@ namespace {
 constexpr bool kRowsMightMatch = true;
 constexpr bool kRowCannotMatch = false;
 constexpr int32_t kInPredicateLimit = 200;
-
-bool HourFitsInInt32(const Literal& timestamp) {
-  constexpr auto kMicrosPerHour = internal::kMicrosPerSecond * internal::kSecondsPerHour;
-  return std::in_range<int32_t>(
-      FloorDiv(std::get<int64_t>(timestamp.value()), kMicrosPerHour));
-}
 }  // namespace
 
 class InclusiveMetricsVisitor : public BoundVisitor<bool> {
@@ -264,7 +257,8 @@ class InclusiveMetricsVisitor : public BoundVisitor<bool> {
       if (ref == nullptr) {
         return kRowsMightMatch;
       }
-      ICEBERG_ASSIGN_OR_RAISE(auto upper, ParseUpperBound(*ref));
+      ICEBERG_ASSIGN_OR_RAISE(
+          auto upper, internal::ReadColumnBound(data_file_, *ref, /*lower=*/false));
       if (!upper.has_value() || upper->IsNull() || upper->IsNaN()) {
         return kRowsMightMatch;
       }
@@ -425,29 +419,11 @@ class InclusiveMetricsVisitor : public BoundVisitor<bool> {
   }
 
   Result<std::optional<Literal>> LowerBound(const std::shared_ptr<Bound>& expr) {
-    if (auto reference = dynamic_cast<const BoundReference*>(expr.get());
-        reference != nullptr) {
-      return ParseLowerBound(*reference);
-    } else if (auto transform = dynamic_cast<BoundTransform*>(expr.get());
-               transform != nullptr) {
-      return TransformBound(*transform, /*lower=*/true);
-    } else {
-      return std::nullopt;
-    }
-    // TODO(xiao.dong) handle extract lower and upper bounds
+    return internal::EvaluateFileBound(data_file_, *expr, /*lower=*/true);
   }
 
   Result<std::optional<Literal>> UpperBound(const std::shared_ptr<Bound>& expr) {
-    if (auto reference = dynamic_cast<const BoundReference*>(expr.get());
-        reference != nullptr) {
-      return ParseUpperBound(*reference);
-    } else if (auto transform = dynamic_cast<BoundTransform*>(expr.get());
-               transform != nullptr) {
-      return TransformBound(*transform, /*lower=*/false);
-    } else {
-      return std::nullopt;
-    }
-    // TODO(xiao.dong) handle extract lower and upper bounds
+    return internal::EvaluateFileBound(data_file_, *expr, /*lower=*/false);
   }
 
   /// Returns the column's single value if all rows contain the same value. Defined as a
@@ -477,63 +453,6 @@ class InclusiveMetricsVisitor : public BoundVisitor<bool> {
     }
 
     return lower;
-  }
-
-  Result<std::optional<Literal>> ParseLowerBound(const BoundReference& ref) {
-    int32_t id = ref.field().field_id();
-    auto type = ref.type();
-    if (!type->is_primitive()) {
-      return NotSupported("Lower bound of non-primitive type is not supported.");
-    }
-    auto primitive_type = internal::checked_pointer_cast<PrimitiveType>(type);
-    if (data_file_.lower_bounds.contains(id)) {
-      return Literal::Deserialize(data_file_.lower_bounds.at(id), primitive_type);
-    }
-
-    return std::nullopt;
-  }
-
-  Result<std::optional<Literal>> ParseUpperBound(const BoundReference& ref) {
-    int32_t id = ref.field().field_id();
-    auto type = ref.type();
-    if (!type->is_primitive()) {
-      return NotSupported("Upper bound of non-primitive type is not supported.");
-    }
-    auto primitive_type = internal::checked_pointer_cast<PrimitiveType>(type);
-    if (data_file_.upper_bounds.contains(id)) {
-      return Literal::Deserialize(data_file_.upper_bounds.at(id), primitive_type);
-    }
-
-    return std::nullopt;
-  }
-
-  Result<std::optional<Literal>> TransformBound(const BoundTransform& term, bool lower) {
-    const auto& transform = term.transform();
-    if (!transform->PreservesOrder()) {
-      return std::nullopt;
-    }
-
-    const auto ref = term.reference();
-    ICEBERG_ASSIGN_OR_RAISE(auto bound,
-                            lower ? ParseLowerBound(*ref) : ParseUpperBound(*ref));
-    if (!bound) {
-      return std::nullopt;
-    }
-
-    const auto type_id = ref->type()->type_id();
-    if (transform->transform_type() == TransformType::kHour &&
-        (type_id == TypeId::kTimestamp || type_id == TypeId::kTimestampTz)) {
-      // Microsecond timestamps can span more hours than fit in int32. Either end
-      // of the file's range could wrap, invalidating both transformed bounds.
-      ICEBERG_ASSIGN_OR_RAISE(auto other,
-                              lower ? ParseUpperBound(*ref) : ParseLowerBound(*ref));
-      if (!other || !HourFitsInInt32(*bound) || !HourFitsInInt32(*other)) {
-        return std::nullopt;
-      }
-    }
-
-    ICEBERG_ASSIGN_OR_RAISE(auto transform_func, transform->Bind(ref->type()));
-    return transform_func->Transform(*bound);
   }
 
   /** Returns true if the expression term produces a non-null value for non-null input. */

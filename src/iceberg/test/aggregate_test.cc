@@ -19,6 +19,8 @@
 
 #include "iceberg/expression/aggregate.h"
 
+#include <limits>
+
 #include <gtest/gtest.h>
 
 #include "iceberg/expression/binder.h"
@@ -27,7 +29,9 @@
 #include "iceberg/row/struct_like.h"
 #include "iceberg/schema.h"
 #include "iceberg/test/matchers.h"
+#include "iceberg/transform.h"
 #include "iceberg/type.h"
+#include "iceberg/util/temporal_util.h"
 
 namespace iceberg {
 
@@ -325,6 +329,139 @@ TEST(AggregateTest, AggregatesFromDataFileWithTransform) {
   EXPECT_EQ(std::get<int32_t>(results[0].value()), 20);
   EXPECT_EQ(std::get<int32_t>(results[1].value()), 0);
   EXPECT_TRUE(evaluator->AllAggregatorsValid());
+}
+
+TEST(AggregateTest, BucketDoesNotUseFileBounds) {
+  auto check = [](const Literal& lower, const Literal& upper, int32_t num_buckets) {
+    Schema schema({SchemaField::MakeOptional(1, "value", lower.type())});
+    auto bucket = Expressions::Bucket("value", num_buckets);
+    ICEBERG_UNWRAP_OR_FAIL(auto lower_bytes, lower.Serialize());
+    ICEBERG_UNWRAP_OR_FAIL(auto upper_bytes, upper.Serialize());
+    DataFile file{.record_count = 2,
+                  .value_counts = {{1, 2}},
+                  .null_value_counts = {{1, 0}},
+                  .lower_bounds = {{1, lower_bytes}},
+                  .upper_bounds = {{1, upper_bytes}}};
+    DataFile all_nulls{
+        .record_count = 2, .value_counts = {{1, 2}}, .null_value_counts = {{1, 2}}};
+    for (const auto& expr : {Expressions::Min(bucket), Expressions::Max(bucket)}) {
+      auto agg = BindAggregate(schema, expr);
+      SCOPED_TRACE(agg->ToString());
+      EXPECT_FALSE(agg->HasValue(file));
+      ICEBERG_UNWRAP_OR_FAIL(auto from_bounds, agg->Evaluate(file));
+      EXPECT_TRUE(from_bounds.IsNull()) << from_bounds.ToString();
+      auto accumulator = agg->NewAggregator();
+      ASSERT_THAT(accumulator->Update(file), IsOk());
+      EXPECT_FALSE(accumulator->IsValid());
+
+      EXPECT_TRUE(agg->HasValue(all_nulls));
+      ICEBERG_UNWRAP_OR_FAIL(auto value, agg->Evaluate(all_nulls));
+      EXPECT_TRUE(value.IsNull());
+      EXPECT_EQ(value.type()->type_id(), TypeId::kInt);
+    }
+  };
+
+  // The Appendix B timestamps fall in buckets 1 and 0, respectively.
+  ICEBERG_UNWRAP_OR_FAIL(auto micros,
+                         TemporalUtils::ParseTimestamp("2017-11-16T22:31:08"));
+  check(Literal::Timestamp(micros), Literal::Timestamp(micros + 1), 2);
+  check(Literal::Int(3), Literal::Int(4), 4);  // buckets 3 and 2
+}
+
+TEST(AggregateTest, VoidExtremaAreKnownNullWithOrWithoutBounds) {
+  Schema schema({SchemaField::MakeRequired(1, "id", int32())});
+  auto term = Expressions::Transform("id", Transform::Void());
+  ICEBERG_UNWRAP_OR_FAIL(auto bound, Literal::Int(42).Serialize());
+  DataFile with_bounds{
+      .record_count = 1, .lower_bounds = {{1, bound}}, .upper_bounds = {{1, bound}}};
+  DataFile without_bounds{.record_count = 1};
+  for (const auto& expr : {Expressions::Min(term), Expressions::Max(term)}) {
+    auto agg = BindAggregate(schema, expr);
+    SCOPED_TRACE(agg->ToString());
+    auto accumulator = agg->NewAggregator();
+    for (const auto* file : {&with_bounds, &without_bounds}) {
+      EXPECT_TRUE(agg->HasValue(*file));
+      ASSERT_THAT(accumulator->Update(*file), IsOk());
+      EXPECT_TRUE(accumulator->IsValid());
+    }
+    auto value = accumulator->GetResult();
+    EXPECT_TRUE(value.IsNull());
+    EXPECT_EQ(value.type()->type_id(), TypeId::kInt);
+  }
+}
+
+TEST(AggregateTest, DayUsesTimestampBounds) {
+  Schema schema({SchemaField::MakeRequired(1, "ts", timestamp())});
+  auto day = Expressions::Day("ts");
+  ICEBERG_UNWRAP_OR_FAIL(auto lower, Literal::Timestamp(-1).Serialize());
+  ICEBERG_UNWRAP_OR_FAIL(auto upper,
+                         Literal::Timestamp(2 * internal::kMicrosPerDay + 1).Serialize());
+  DataFile file{
+      .record_count = 2, .lower_bounds = {{1, lower}}, .upper_bounds = {{1, upper}}};
+  auto min_day = BindAggregate(schema, Expressions::Min(day));
+  auto max_day = BindAggregate(schema, Expressions::Max(day));
+  EXPECT_TRUE(min_day->HasValue(file));
+  EXPECT_TRUE(max_day->HasValue(file));
+  ICEBERG_UNWRAP_OR_FAIL(auto min, min_day->Evaluate(file));
+  ICEBERG_UNWRAP_OR_FAIL(auto max, max_day->Evaluate(file));
+  EXPECT_EQ(std::get<int32_t>(min.value()), -1);
+  EXPECT_EQ(std::get<int32_t>(max.value()), 2);
+}
+
+TEST(AggregateTest, MalformedTimestampBoundPropagatesError) {
+  Schema schema({SchemaField::MakeRequired(1, "ts", timestamp())});
+  auto day = Expressions::Day("ts");
+  DataFile file{.record_count = 1,
+                .lower_bounds = {{1, {0, 1, 2}}},
+                .upper_bounds = {{1, {0, 1, 2}}}};
+  for (const auto& expr : {Expressions::Min(day), Expressions::Max(day)}) {
+    auto agg = BindAggregate(schema, expr);
+    EXPECT_FALSE(agg->HasValue(file));
+    EXPECT_THAT(agg->Evaluate(file), IsError(ErrorKind::kInvalidArgument));
+    EXPECT_THAT(agg->NewAggregator()->Update(file), IsError(ErrorKind::kInvalidArgument));
+  }
+}
+
+TEST(AggregateTest, HourRequiresBothBoundsInRange) {
+  constexpr int64_t kMicrosPerHour =
+      internal::kMicrosPerSecond * internal::kSecondsPerHour;
+  constexpr int64_t kFirstMicros = std::numeric_limits<int32_t>::min() * kMicrosPerHour;
+  constexpr int64_t kPastLastMicros = -kFirstMicros;
+  for (const auto& type :
+       std::vector<std::shared_ptr<PrimitiveType>>{timestamp(), timestamp_tz()}) {
+    Schema schema({SchemaField::MakeRequired(1, "ts", type)});
+    auto hour = Expressions::Hour("ts");
+    for (const auto& expr : {Expressions::Min(hour), Expressions::Max(hour)}) {
+      auto agg = BindAggregate(schema, expr);
+      SCOPED_TRACE(agg->ToString());
+      DataFile file{.record_count = 2};
+      ICEBERG_UNWRAP_OR_FAIL(file.lower_bounds[1], Literal::Timestamp(-1).Serialize());
+      ICEBERG_UNWRAP_OR_FAIL(file.upper_bounds[1],
+                             Literal::Timestamp(kMicrosPerHour).Serialize());
+      EXPECT_TRUE(agg->HasValue(file));
+      ICEBERG_UNWRAP_OR_FAIL(auto value, agg->Evaluate(file));
+      EXPECT_EQ(std::get<int32_t>(value.value()),
+                agg->op() == Expression::Operation::kMin ? -1 : 1);
+
+      auto check_unknown = [&]() {
+        EXPECT_FALSE(agg->HasValue(file));
+        ICEBERG_UNWRAP_OR_FAIL(auto result, agg->Evaluate(file));
+        EXPECT_TRUE(result.IsNull());
+        auto accumulator = agg->NewAggregator();
+        ASSERT_THAT(accumulator->Update(file), IsOk());
+        EXPECT_FALSE(accumulator->IsValid());
+      };
+      ICEBERG_UNWRAP_OR_FAIL(file.upper_bounds[1],
+                             Literal::Timestamp(kPastLastMicros).Serialize());
+      check_unknown();
+      ICEBERG_UNWRAP_OR_FAIL(file.upper_bounds[1], Literal::Timestamp(0).Serialize());
+      ICEBERG_UNWRAP_OR_FAIL(file.lower_bounds[1],
+                             Literal::Timestamp(kFirstMicros - 1).Serialize());
+      check_unknown();
+      file.lower_bounds.clear();
+      check_unknown();
+    }
+  }
 }
 
 TEST(AggregateTest, DataFileAggregatorParity) {
