@@ -1059,6 +1059,36 @@ TEST_F(ExpireSnapshotsCleanupTest, ReachableCleanupReadsExpiredSpecWithMissingSo
                                                            expired_manifest_list_path));
 }
 
+TEST_F(ExpireSnapshotsCleanupTest, IncrementalSkipsCleanupOnRetainedManifestListError) {
+  auto shared_manifest = WriteDataManifest(
+      table_location_ + "/metadata/shared.avro", kExpiredSnapshotId,
+      {MakeEntry(ManifestStatus::kAdded, kExpiredSnapshotId, kExpiredSequenceNumber,
+                 MakeDataFile(table_location_ + "/data/shared.parquet"))});
+  shared_manifest =
+      AssignManifestSequenceNumber(std::move(shared_manifest), kExpiredSequenceNumber);
+  const auto expired_list = WriteManifestList(
+      table_location_ + "/metadata/expired-list.avro", kExpiredSnapshotId,
+      /*parent_snapshot_id=*/0, kExpiredSequenceNumber, {shared_manifest});
+  const auto current_list = WriteManifestList(
+      table_location_ + "/metadata/current-list.avro", kCurrentSnapshotId,
+      kExpiredSnapshotId, kCurrentSequenceNumber, {shared_manifest});
+  RewriteTableWithManifestLists(expired_list, current_list);
+  ASSERT_THAT(file_io_->DeleteFile(current_list), IsOk());
+
+  std::vector<std::string> deleted_files;
+  ICEBERG_UNWRAP_OR_FAIL(auto current, table_->current_snapshot());
+  ICEBERG_UNWRAP_OR_FAIL(auto update, table_->NewExpireSnapshots());
+  update->ExpireOlderThan(UnixMsFromTimePointMs(current->timestamp_ms));
+  update->DeleteWith(
+      [&deleted_files](const std::string& path) { deleted_files.push_back(path); });
+
+  ASSERT_THAT(update->Commit(), IsOk());
+  auto metadata = ReloadMetadata();
+  ASSERT_EQ(metadata->snapshots.size(), 1);
+  EXPECT_EQ(metadata->snapshots.at(0)->snapshot_id, kCurrentSnapshotId);
+  EXPECT_THAT(deleted_files, testing::IsEmpty());
+}
+
 TEST_F(ExpireSnapshotsCleanupTest, CommitIgnoresMalformedSourceSnapshotIdCleanup) {
   const auto expired_manifest_list_path =
       table_location_ + "/metadata/expired-malformed-ml.avro";

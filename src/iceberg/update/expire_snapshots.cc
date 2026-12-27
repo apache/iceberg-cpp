@@ -430,12 +430,8 @@ class IncrementalFileCleanup : public FileCleanupStrategy {
                 return {};
               }
               SnapshotReader snapshot_reader(snapshot.get());
-              auto manifests_result = snapshot_reader.Manifests(file_io_);
-              if (!manifests_result.has_value()) {
-                // best-effort
-                return {};
-              }
-              auto manifests = std::move(manifests_result).value();
+              ICEBERG_ASSIGN_OR_RAISE(auto manifests,
+                                      snapshot_reader.Manifests(file_io_));
               std::unordered_set<std::string> valid_manifest_result;
               std::unordered_set<ManifestFile> scan_manifest_result;
               for (auto& manifest : manifests) {
