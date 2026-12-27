@@ -33,11 +33,13 @@
 #include <utility>
 
 #include <arrow/buffer.h>
+#include <arrow/io/file.h>
 #include <arrow/io/interfaces.h>
 #include <gtest/gtest.h>
 
 #include "iceberg/arrow/arrow_io_internal.h"
 #include "iceberg/arrow/arrow_io_util.h"
+#include "iceberg/encryption/aes_gcm_stream.h"
 #include "iceberg/encryption/encrypted_file.h"
 #include "iceberg/encryption/encrypted_files.h"
 #include "iceberg/encryption/encrypting_file_io.h"
@@ -494,11 +496,12 @@ TEST(StandardEncryptionManagerTest, RegistersOpaqueNativeMetadataWithoutFileLeng
 }
 
 TEST_F(StandardEncryptionManagerFileTest, EncryptingFileIOWritesAndReadsAesGcmStreams) {
-  std::shared_ptr<FileIO> local_io(arrow::MakeLocalFileIO());
-  auto io = std::make_shared<EncryptingFileIO>(local_io, manager_);
+  ICEBERG_UNWRAP_OR_FAIL(auto io, EncryptingFileIO::Combine(std::move(io_), manager_));
 
   auto path = CreateNewTempFilePath();
-  std::string content(3 * 1024 * 1024 / 2, 'x');
+  constexpr size_t kBlock = AesGcmStream::kPlainBlockSize;
+  std::string content(kBlock + 2, 'x');
+  content.replace(kBlock - 2, 4, "abcd");
   ICEBERG_UNWRAP_OR_FAIL(auto encrypted, io->NewEncryptingOutputFile(path));
   ICEBERG_UNWRAP_OR_FAIL(auto stream, encrypted->encrypting_output_file().Create());
   ASSERT_THAT(stream->Write(std::as_bytes(std::span(content))), IsOk());
@@ -520,14 +523,18 @@ TEST_F(StandardEncryptionManagerFileTest, EncryptingFileIOWritesAndReadsAesGcmSt
   ICEBERG_UNWRAP_OR_FAIL(auto arrow_file,
                          arrow::OpenArrowInputStream(read_view, path, stored));
   EXPECT_EQ(arrow_file->GetSize().ValueOrDie(), static_cast<int64_t>(content.size()));
-  auto buffer = arrow_file->ReadAt(1024 * 1024 - 2, 4).ValueOrDie();
-  EXPECT_EQ(buffer->ToString(), "xxxx");
+  auto buffer = arrow_file->ReadAt(kBlock - 2, 4).ValueOrDie();
+  EXPECT_EQ(buffer->ToString(), "abcd");
 
   // Plain files of an encrypted table go straight to the Arrow file system
   auto plain_path = CreateNewTempFilePath();
-  ASSERT_THAT(io->WriteFile(plain_path, "plain"), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto output, arrow::OpenArrowOutputStream(io, plain_path));
+  EXPECT_NE(std::dynamic_pointer_cast<::arrow::io::FileOutputStream>(output), nullptr);
+  ASSERT_TRUE(output->Write("plain", 5).ok());
+  ASSERT_TRUE(output->Close().ok());
   ICEBERG_UNWRAP_OR_FAIL(auto plain_file,
                          arrow::OpenArrowInputStream(io, plain_path, std::nullopt));
+  EXPECT_NE(std::dynamic_pointer_cast<::arrow::io::ReadableFile>(plain_file), nullptr);
   EXPECT_EQ(plain_file->GetSize().ValueOrDie(), 5);
 }
 
@@ -536,9 +543,11 @@ TEST_F(StandardEncryptionManagerFileTest, EncryptingFileIOWritesAndReadsAesGcmSt
 class SizeHintFileIO : public test::StdFileIO {
  public:
   using test::StdFileIO::NewInputFile;
+  std::optional<size_t> hint;
 
   Result<std::unique_ptr<InputFile>> NewInputFile(std::string file_location,
                                                   size_t length) override {
+    hint = length;
     ICEBERG_ASSIGN_OR_RAISE(auto content, ReadFile(file_location, std::nullopt));
     content.resize(std::min(content.size(), length));
     return std::make_unique<BytesInputFile>(std::move(file_location), std::move(content));
@@ -595,8 +604,8 @@ class SizeHintFileIO : public test::StdFileIO {
 };
 
 TEST_F(StandardEncryptionManagerFileTest, EncryptingFileIOReadsPrefixWithSizeHintIO) {
-  auto io =
-      std::make_shared<EncryptingFileIO>(std::make_shared<SizeHintFileIO>(), manager_);
+  auto raw = std::make_shared<SizeHintFileIO>();
+  ICEBERG_UNWRAP_OR_FAIL(auto io, EncryptingFileIO::Combine(raw, manager_));
   auto path = CreateNewTempFilePath();
   ICEBERG_UNWRAP_OR_FAIL(auto encrypted, io->NewEncryptingOutputFile(path));
   ICEBERG_UNWRAP_OR_FAIL(auto stream, encrypted->encrypting_output_file().Create());
@@ -613,6 +622,10 @@ TEST_F(StandardEncryptionManagerFileTest, EncryptingFileIOReadsPrefixWithSizeHin
   EXPECT_THAT(view->ReadFile(path, 1), HasValue(::testing::Eq("h")));
   EXPECT_THAT(view->ReadFile(path, 5), HasValue(::testing::Eq("hello")));
   EXPECT_THAT(view->ReadFile(path, 6), IsError(ErrorKind::kInvalidArgument));
+  EXPECT_FALSE(raw->hint.has_value());
+
+  ASSERT_THAT(arrow::OpenArrowInputStream(view, path, stored), IsOk());
+  EXPECT_EQ(raw->hint, static_cast<size_t>(stored));
 }
 
 class EncryptionUtilTest : public ::testing::Test {

@@ -116,24 +116,20 @@ Result<std::unique_ptr<InputFile>> Decrypt(EncryptionManager& em,
 
 EncryptingFileIO::EncryptingFileIO(std::shared_ptr<FileIO> io,
                                    std::shared_ptr<EncryptionManager> em)
-    : io_(std::move(io)), em_(std::move(em)) {
-  // Never nest: wrap the innermost plain FileIO.
-  if (auto* inner = From(io_)) {
-    io_ = inner->io_;
-  }
-}
+    : io_(std::move(io)), em_(std::move(em)) {}
 
-std::shared_ptr<EncryptingFileIO> EncryptingFileIO::Combine(
+Result<std::shared_ptr<EncryptingFileIO>> EncryptingFileIO::Combine(
     std::shared_ptr<FileIO> io, std::shared_ptr<EncryptionManager> em) {
-  if (auto encrypting_io = std::dynamic_pointer_cast<EncryptingFileIO>(io);
-      encrypting_io != nullptr && encrypting_io->em_ == em) {
-    return encrypting_io;
+  ICEBERG_PRECHECK(io != nullptr, "FileIO cannot be null");
+  ICEBERG_PRECHECK(em != nullptr, "Encryption manager cannot be null");
+  if (auto wrapped = std::dynamic_pointer_cast<EncryptingFileIO>(io)) {
+    if (wrapped->em_ == em) {
+      return wrapped;
+    }
+    io = wrapped->io_;
   }
-  return std::make_shared<EncryptingFileIO>(std::move(io), std::move(em));
-}
-
-EncryptingFileIO* EncryptingFileIO::From(const std::shared_ptr<FileIO>& io) {
-  return dynamic_cast<EncryptingFileIO*>(io.get());
+  return std::shared_ptr<EncryptingFileIO>(
+      new EncryptingFileIO(std::move(io), std::move(em)));
 }
 
 Result<std::unique_ptr<InputFile>> EncryptingFileIO::NewDecryptingInputFile(
@@ -143,8 +139,10 @@ Result<std::unique_ptr<InputFile>> EncryptingFileIO::NewDecryptingInputFile(
 }
 
 Result<std::unique_ptr<InputFile>> EncryptingFileIO::NewDecryptingInputFile(
-    std::string file_location, size_t length, std::span<const uint8_t> key_metadata) {
-  ICEBERG_ASSIGN_OR_RAISE(auto raw, io_->NewInputFile(std::move(file_location), length));
+    std::string file_location, size_t stored_length,
+    std::span<const uint8_t> key_metadata) {
+  ICEBERG_ASSIGN_OR_RAISE(auto raw,
+                          io_->NewInputFile(std::move(file_location), stored_length));
   return Decrypt(*em_, std::move(raw), key_metadata);
 }
 

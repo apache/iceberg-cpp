@@ -39,6 +39,7 @@ class RecordingEncryptionManager : public EncryptionManager {
 
   Result<std::unique_ptr<InputFile>> Decrypt(
       std::unique_ptr<EncryptedInputFile> encrypted) override {
+    EXPECT_TRUE(encrypted->key_metadata().has_value());
     decrypted_with = encrypted->key_metadata().buffer();
     return std::move(*encrypted).DetachInputFile();
   }
@@ -73,12 +74,12 @@ class EncryptingFileIOTest : public TempFileTestBase {
     TempFileTestBase::SetUp();
     plain_io_ = std::make_shared<test::StdFileIO>();
     em_ = std::make_shared<RecordingEncryptionManager>();
-    io_ = std::make_shared<EncryptingFileIO>(plain_io_, em_);
+    ICEBERG_UNWRAP_OR_FAIL(io_, EncryptingFileIO::Combine(plain_io_, em_));
   }
 
   std::shared_ptr<FileIO> plain_io_;
   std::shared_ptr<RecordingEncryptionManager> em_;
-  std::shared_ptr<FileIO> io_;
+  std::shared_ptr<EncryptingFileIO> io_;
 };
 
 TEST_F(EncryptingFileIOTest, PassesPlainCallsThrough) {
@@ -92,19 +93,14 @@ TEST_F(EncryptingFileIOTest, PassesPlainCallsThrough) {
 }
 
 TEST_F(EncryptingFileIOTest, NewDecryptingInputFile) {
-  auto* encrypting_io = EncryptingFileIO::From(io_);
-  ASSERT_NE(encrypting_io, nullptr);
-  EXPECT_EQ(EncryptingFileIO::From(plain_io_), nullptr);
-
   auto path = CreateNewTempFilePath();
   ASSERT_THAT(io_->WriteFile(path, "data"), IsOk());
   std::vector<uint8_t> key_metadata{1, 2, 3};
-  ICEBERG_UNWRAP_OR_FAIL(auto input,
-                         encrypting_io->NewDecryptingInputFile(path, key_metadata));
+  ICEBERG_UNWRAP_OR_FAIL(auto input, io_->NewDecryptingInputFile(path, key_metadata));
   EXPECT_EQ(input->location(), path);
   EXPECT_EQ(em_->decrypted_with, key_metadata);
 
-  ICEBERG_UNWRAP_OR_FAIL(input, encrypting_io->NewDecryptingInputFile(path, 4, {}));
+  ICEBERG_UNWRAP_OR_FAIL(input, io_->NewDecryptingInputFile(path, 4, {}));
   EXPECT_EQ(em_->decrypted_with, std::vector<uint8_t>{});
 }
 
@@ -146,7 +142,7 @@ TEST_F(EncryptingFileIOTest, FileIOForFile) {
 
 TEST_F(EncryptingFileIOTest, ForwardsProperties) {
   auto plain = std::make_shared<StdFileIOWithProperties>();
-  auto io = std::make_shared<EncryptingFileIO>(plain, em_);
+  ICEBERG_UNWRAP_OR_FAIL(auto io, EncryptingFileIO::Combine(plain, em_));
   EXPECT_EQ(io->properties(), plain->properties());
 
   auto path = CreateNewTempFilePath();
@@ -156,33 +152,31 @@ TEST_F(EncryptingFileIOTest, ForwardsProperties) {
 }
 
 TEST_F(EncryptingFileIOTest, NewEncryptingOutputFile) {
-  auto* encrypting_io = EncryptingFileIO::From(io_);
-  ASSERT_NE(encrypting_io, nullptr);
-
   auto path = CreateNewTempFilePath();
-  ICEBERG_UNWRAP_OR_FAIL(auto encrypted, encrypting_io->NewEncryptingOutputFile(path));
+  ICEBERG_UNWRAP_OR_FAIL(auto encrypted, io_->NewEncryptingOutputFile(path));
   EXPECT_EQ(em_->encrypt_calls, 1);
   EXPECT_EQ(encrypted->encrypting_output_file().location(), path);
   EXPECT_EQ(encrypted->key_metadata().buffer(), (std::vector<uint8_t>{9, 9}));
 }
 
-TEST_F(EncryptingFileIOTest, DoesNotNest) {
-  auto nested = std::make_shared<EncryptingFileIO>(io_, em_);
-  EXPECT_EQ(nested->io(), plain_io_);
+TEST_F(EncryptingFileIOTest, RejectsMissingFileIOOrManager) {
+  EXPECT_THAT(EncryptingFileIO::Combine(nullptr, em_),
+              IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(EncryptingFileIO::Combine(io_, nullptr),
+              IsError(ErrorKind::kInvalidArgument));
 }
 
 TEST_F(EncryptingFileIOTest, CombineReusesSameManager) {
-  auto same = EncryptingFileIO::Combine(io_, em_);
+  ICEBERG_UNWRAP_OR_FAIL(auto same, EncryptingFileIO::Combine(io_, em_));
   EXPECT_EQ(same, io_);
 
   auto other_em = std::make_shared<RecordingEncryptionManager>();
-  auto other = EncryptingFileIO::Combine(io_, other_em);
+  ICEBERG_UNWRAP_OR_FAIL(auto other, EncryptingFileIO::Combine(io_, other_em));
   EXPECT_NE(other, io_);
   EXPECT_EQ(other->io(), plain_io_);
-  EXPECT_EQ(other->encryption(), other_em);
-
-  auto from_plain = EncryptingFileIO::Combine(plain_io_, em_);
-  EXPECT_EQ(from_plain->io(), plain_io_);
+  EXPECT_EQ(other->encryption_manager(), other_em);
+  EXPECT_EQ(io_->io(), plain_io_);
+  EXPECT_EQ(io_->encryption_manager(), em_);
 }
 
 }  // namespace iceberg

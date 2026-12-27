@@ -483,7 +483,7 @@ class ArrowOutputFile : public OutputFile {
 };
 
 const std::shared_ptr<FileIO>& PlainFileIO(const std::shared_ptr<FileIO>& io) {
-  if (auto* encrypting_io = EncryptingFileIO::From(io)) {
+  if (auto* encrypting_io = dynamic_cast<EncryptingFileIO*>(io.get())) {
     return encrypting_io->io();
   }
   return io;

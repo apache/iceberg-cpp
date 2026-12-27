@@ -48,33 +48,30 @@ namespace iceberg {
 /// NewDecryptingInputFile() and written with NewEncryptingOutputFile(), which returns the
 /// key metadata to record for the file.
 ///
-/// Mirrors Java's org.apache.iceberg.encryption.EncryptingFileIO.
+/// Corresponds to the path-based methods of Java's EncryptingFileIO.
 class ICEBERG_EXPORT EncryptingFileIO final : public FileIO {
  public:
-  /// \brief Pair `io` with `em`. If `io` is itself an EncryptingFileIO, its plain FileIO
-  /// is wrapped instead, so that EncryptingFileIOs never nest.
-  EncryptingFileIO(std::shared_ptr<FileIO> io, std::shared_ptr<EncryptionManager> em);
-
-  /// \brief Pair `io` with `em`, reusing `io` when it is already an EncryptingFileIO
-  /// for the same EncryptionManager. Mirrors Java's EncryptingFileIO.combine.
-  static std::shared_ptr<EncryptingFileIO> Combine(std::shared_ptr<FileIO> io,
-                                                   std::shared_ptr<EncryptionManager> em);
-
-  /// \brief Return `io` itself when it is an EncryptingFileIO, or nullptr.
-  static EncryptingFileIO* From(const std::shared_ptr<FileIO>& io);
+  /// \brief Pair a non-null FileIO with a non-null EncryptionManager.
+  ///
+  /// If `io` is already an EncryptingFileIO, reuse it for the same manager or
+  /// pair its underlying FileIO with the new manager.
+  static Result<std::shared_ptr<EncryptingFileIO>> Combine(
+      std::shared_ptr<FileIO> io, std::shared_ptr<EncryptionManager> em);
 
   const std::shared_ptr<FileIO>& io() const { return io_; }
-  const std::shared_ptr<EncryptionManager>& encryption() const { return em_; }
+  const std::shared_ptr<EncryptionManager>& encryption_manager() const { return em_; }
 
   /// \brief Open an AES GCM Stream file for reading, decrypting it with the given
-  /// serialized key metadata.
+  /// serialized key metadata. An empty span is still passed to the manager.
+  /// Use NewInputFile() when key metadata is absent.
   Result<std::unique_ptr<InputFile>> NewDecryptingInputFile(
       std::string file_location, std::span<const uint8_t> key_metadata);
 
-  /// \brief Like NewDecryptingInputFile(file_location, key_metadata), passing the stored
-  /// (encrypted) file length to the plain FileIO as a hint.
+  /// \brief Like NewDecryptingInputFile(file_location, key_metadata), passing
+  /// `stored_length` (the encrypted file size) to the plain FileIO as a hint.
   Result<std::unique_ptr<InputFile>> NewDecryptingInputFile(
-      std::string file_location, size_t length, std::span<const uint8_t> key_metadata);
+      std::string file_location, size_t stored_length,
+      std::span<const uint8_t> key_metadata);
 
   /// \brief Wrap a new output file for encrypted writing.
   ///
@@ -100,6 +97,8 @@ class ICEBERG_EXPORT EncryptingFileIO final : public FileIO {
   const std::unordered_map<std::string, std::string>& properties() const override;
 
  private:
+  EncryptingFileIO(std::shared_ptr<FileIO> io, std::shared_ptr<EncryptionManager> em);
+
   std::shared_ptr<FileIO> io_;
   std::shared_ptr<EncryptionManager> em_;
 };
