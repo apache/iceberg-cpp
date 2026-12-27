@@ -244,20 +244,23 @@ TEST(StaticTableTest, NewMutatingOperationsAreNotSupported) {
   EXPECT_THAT(table->NewSnapshotManager(), IsError(ErrorKind::kNotSupported));
 }
 
-using TableTest = TypedTableTest<Table>;
+TEST(TableTest, LocationProviderWithEmptyTableLocation) {
+  auto make_table = [](int8_t version) {
+    auto metadata = std::make_shared<TableMetadata>();
+    metadata->format_version = version;
+    TableIdentifier ident{.ns = Namespace{{"db"}}, .name = "unlocated"};
+    return Table::Make(ident, std::move(metadata), "s3://bucket/meta.json",
+                       std::make_shared<MockFileIO>(), std::make_shared<MockCatalog>());
+  };
 
-TEST_F(TableTest, LocationProviderWithEmptyTableLocation) {
-  metadata_->location.clear();
   for (int version : {1, 2, 3}) {
     SCOPED_TRACE(version);
-    metadata_->format_version = version;
-    ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable("unlocated"));
+    ICEBERG_UNWRAP_OR_FAIL(auto table, make_table(version));
     ICEBERG_UNWRAP_OR_FAIL(auto provider, table->location_provider());
     EXPECT_EQ(provider->NewDataLocation("f.parquet"), "/data/f.parquet");
   }
 
-  metadata_->format_version = 4;
-  ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable("unlocated"));
+  ICEBERG_UNWRAP_OR_FAIL(auto table, make_table(4));
   EXPECT_THAT(table->location_provider(), IsError(ErrorKind::kInvalidArgument));
 }
 
