@@ -40,6 +40,10 @@ namespace iceberg {
 ///
 /// Collects manifest list and statistics file paths from table metadata and
 /// reads manifests to find live data and delete files.
+///
+/// \note ManifestListLocations and ReachableManifests only consider snapshots in
+/// the supplied metadata. With `snapshot-loading-mode=REFS`, this may exclude
+/// valid snapshots. Load all snapshots before using these results for file cleanup.
 class ICEBERG_EXPORT ReachableFileUtil {
  public:
   /// \brief Returns the manifest list locations of all snapshots.
