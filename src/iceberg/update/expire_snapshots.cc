@@ -416,16 +416,18 @@ class IncrementalFileCleanup : public FileCleanupStrategy {
       picked_ancestor_snapshot_ids.insert(source_id);
     }
 
-    // Find manifests still referenced by a valid snapshot but written by an
-    // expired snapshot. Their deleted entries point at data files now safe to
-    // remove and become candidates for manifests_to_scan below.
+    // Keep all retained delete manifests for DV checks, even when the same
+    // manifest must also be scanned for entries deleted by an expired snapshot.
+    const bool collect_delete_manifests =
+        level == CleanupLevel::kAll && metadata_after_expiration.format_version >= 3;
     ICEBERG_ASSIGN_OR_RAISE(
         auto valid_manifest_results,
         ParallelCollect(
             plan_executor_, metadata_after_expiration.snapshots,
             [&](const std::shared_ptr<Snapshot>& snapshot)
-                -> Result<std::pair<std::unordered_set<std::string>,
-                                    std::unordered_set<ManifestFile>>> {
+                -> Result<std::tuple<std::unordered_set<std::string>,
+                                     std::unordered_set<ManifestFile>,
+                                     std::unordered_set<ManifestFile>>> {
               if (!snapshot) {
                 return {};
               }
@@ -438,8 +440,13 @@ class IncrementalFileCleanup : public FileCleanupStrategy {
               auto manifests = std::move(manifests_result).value();
               std::unordered_set<std::string> valid_manifest_result;
               std::unordered_set<ManifestFile> scan_manifest_result;
+              std::unordered_set<ManifestFile> live_delete_manifests;
               for (auto& manifest : manifests) {
                 valid_manifest_result.insert(manifest.manifest_path);
+                if (collect_delete_manifests &&
+                    manifest.content == ManifestContent::kDeletes) {
+                  live_delete_manifests.insert(manifest);
+                }
 
                 ICEBERG_CHECK(manifest.added_snapshot_id.has_value(),
                               "Manifest {} has no snapshot ID", manifest.manifest_path);
@@ -452,10 +459,12 @@ class IncrementalFileCleanup : public FileCleanupStrategy {
                   scan_manifest_result.insert(std::move(manifest));
                 }
               }
-              return std::pair(std::move(valid_manifest_result),
-                               std::move(scan_manifest_result));
+              return std::tuple(std::move(valid_manifest_result),
+                                std::move(scan_manifest_result),
+                                std::move(live_delete_manifests));
             }));
-    auto [valid_manifests, manifests_to_scan] = std::move(valid_manifest_results);
+    auto [valid_manifests, manifests_to_scan, live_delete_manifests] =
+        std::move(valid_manifest_results);
 
     // Find manifests that were only referenced by snapshots that have expired,
     // and split them by what kind of cleanup they need:
@@ -550,8 +559,9 @@ class IncrementalFileCleanup : public FileCleanupStrategy {
       // Manifests may reference partition specs that were pruned during expiration
       // when CleanExpiredMetadata is enabled, so resolve schemas/specs against the
       // pre-expiration metadata.
-      auto files_to_delete = FindFilesToDelete(
-          metadata_before_expiration, manifests_to_scan, manifests_to_revert, valid_ids);
+      auto files_to_delete =
+          FindFilesToDelete(metadata_before_expiration, manifests_to_scan,
+                            manifests_to_revert, live_delete_manifests, valid_ids);
       DeleteFiles(files_to_delete);
     }
 
@@ -579,11 +589,18 @@ class IncrementalFileCleanup : public FileCleanupStrategy {
       const TableMetadata& metadata,
       const std::unordered_set<ManifestFile>& manifests_to_scan,
       const std::unordered_set<ManifestFile>& manifests_to_revert,
+      const std::unordered_set<ManifestFile>& live_delete_manifests,
       const std::unordered_set<int64_t>& valid_ids) {
-    auto files_to_delete = ParallelCollect(
+    using Candidates =
+        std::pair<std::unordered_set<std::string>, std::unordered_set<std::string>>;
+    auto add_candidate = [](Candidates& candidates, const DataFile& file) {
+      auto& [files, dv_candidates] = candidates;
+      auto& paths = file.IsDeletionVector() ? dv_candidates : files;
+      paths.insert(file.file_path);
+    };
+    auto results = ParallelCollect(
         plan_executor_, manifests_to_scan,
-        [this, &metadata, &valid_ids](
-            const ManifestFile& manifest) -> Result<std::unordered_set<std::string>> {
+        [&](const ManifestFile& manifest) -> Result<Candidates> {
           auto reader_result = MakeManifestReader(manifest, file_io_, metadata);
           if (!reader_result.has_value()) {
             return {};
@@ -592,19 +609,18 @@ class IncrementalFileCleanup : public FileCleanupStrategy {
           if (!entries_result.has_value()) {
             return {};
           }
-          std::unordered_set<std::string> result;
+          Candidates result;
           for (const auto& entry : entries_result.value()) {
             if (entry.status == ManifestStatus::kDeleted &&
                 entry.snapshot_id.has_value() &&
                 !valid_ids.contains(entry.snapshot_id.value()) && entry.data_file) {
-              result.insert(entry.data_file->file_path);
+              add_candidate(result, *entry.data_file);
             }
           }
           return result;
         },
         manifests_to_revert,
-        [this, &metadata](
-            const ManifestFile& manifest) -> Result<std::unordered_set<std::string>> {
+        [&](const ManifestFile& manifest) -> Result<Candidates> {
           auto reader_result = MakeManifestReader(manifest, file_io_, metadata);
           if (!reader_result.has_value()) {
             return {};
@@ -613,20 +629,38 @@ class IncrementalFileCleanup : public FileCleanupStrategy {
           if (!entries_result.has_value()) {
             return {};
           }
-          std::unordered_set<std::string> result;
+          Candidates result;
           for (const auto& entry : entries_result.value()) {
             if (entry.status == ManifestStatus::kAdded && entry.data_file) {
-              result.insert(entry.data_file->file_path);
+              add_candidate(result, *entry.data_file);
             }
           }
           return result;
         });
-    if (!files_to_delete.has_value()) {
+    if (!results.has_value()) {
       return {};
     }
-    auto [scan_results, revert_results] = std::move(files_to_delete).value();
-    scan_results.merge(revert_results);
-    return scan_results;
+    auto& [scan_results, revert_results] = results.value();
+    auto& [files, dv_candidates] = scan_results;
+    auto& [reverted_files, reverted_dvs] = revert_results;
+    files.merge(reverted_files);
+    dv_candidates.merge(reverted_dvs);
+
+    // A Puffin file is live as long as any of its deletion vectors is live.
+    if (!dv_candidates.empty()) {
+      auto live_paths = ReachableFileUtil::LiveFileLocationsForManifests(
+          live_delete_manifests, metadata, file_io_, plan_executor_);
+      if (live_paths.has_value()) {
+        std::erase_if(dv_candidates,
+                      [&](const auto& path) { return live_paths->contains(path); });
+        files.merge(dv_candidates);
+      } else {
+        ICEBERG_LOG_WARN(
+            "Failed to determine live deletion vectors, skipping DV cleanup: {}",
+            live_paths.error().message);
+      }
+    }
+    return std::move(files);
   }
 };
 
