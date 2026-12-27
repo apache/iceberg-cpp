@@ -96,6 +96,7 @@ std::vector<std::string> ManifestListLocationsIf(const TableMetadata& metadata,
 
 Result<std::unordered_set<ManifestFile>> ReadManifests(
     const Snapshot& snapshot, const std::shared_ptr<FileIO>& io) {
+  // TODO(WZhuo): Project only the manifest list fields needed for snapshot expiration.
   SnapshotReader snapshot_reader(&snapshot);
   ICEBERG_ASSIGN_OR_RAISE(auto snapshot_manifests, snapshot_reader.Manifests(io));
   return snapshot_manifests | std::views::as_rvalue |
