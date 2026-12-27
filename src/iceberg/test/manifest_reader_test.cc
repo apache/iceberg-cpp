@@ -44,6 +44,7 @@
 #include "iceberg/test/matchers.h"
 #include "iceberg/transform.h"
 #include "iceberg/type.h"
+#include "iceberg/util/uuid.h"
 
 namespace iceberg {
 
@@ -462,6 +463,42 @@ TEST_P(TestManifestReader, IntegerPartitionValuesRoundTrip) {
     ASSERT_EQ(partition.num_fields(), 1);
     EXPECT_EQ(*partition.values()[0].type(), *expected.type());
     EXPECT_EQ(partition.values()[0].value(), expected.value());
+  }
+}
+
+TEST_P(TestManifestReader, FixedSizeBinaryPartitionValuesRoundTrip) {
+  ICEBERG_UNWRAP_OR_FAIL(auto id,
+                         Uuid::FromString("f79c3e09-677c-4bbd-a479-3f349cb785e7"));
+  const std::vector<Literal> values{Literal::UUID(id),
+                                    Literal::Fixed(std::vector<uint8_t>(16, 0xff)),
+                                    Literal::Fixed({0x00, 0x80, 0xff})};
+  ICEBERG_UNWRAP_OR_FAIL(
+      spec_,
+      PartitionSpec::Make(0, {PartitionField(1, 1000, "value", Transform::Identity())}));
+  for (const auto& expected : values) {
+    SCOPED_TRACE(expected.type()->ToString());
+    schema_ = std::make_shared<Schema>(
+        std::vector<SchemaField>{SchemaField::MakeOptional(1, "value", expected.type())});
+    auto manifest = WriteManifest(
+        GetParam(), 1000,
+        {MakeEntry(ManifestStatus::kAdded, 1000,
+                   MakeDataFile("null.parquet",
+                                PartitionValues(Literal::Null(expected.type())))),
+         MakeEntry(ManifestStatus::kAdded, 1000,
+                   MakeDataFile("data.parquet", PartitionValues(expected)))});
+    ICEBERG_UNWRAP_OR_FAIL(auto reader,
+                           ManifestReader::Make(manifest, file_io_, schema_, spec_));
+    ICEBERG_UNWRAP_OR_FAIL(auto entries, reader->Entries());
+
+    ASSERT_EQ(entries.size(), 2);
+    const auto& first = entries[0].data_file->partition;
+    const auto& second = entries[1].data_file->partition;
+    ASSERT_EQ(first.num_fields(), 1);
+    ASSERT_EQ(second.num_fields(), 1);
+    EXPECT_TRUE(first.values()[0].IsNull());
+    EXPECT_EQ(*first.values()[0].type(), *expected.type());
+    EXPECT_EQ(*second.values()[0].type(), *expected.type());
+    EXPECT_EQ(second.values()[0].value(), expected.value());
   }
 }
 
