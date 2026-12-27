@@ -66,7 +66,6 @@
 #include "iceberg/update/update_statistics.h"
 #include "iceberg/util/checked_cast.h"
 #include "iceberg/util/error_util_internal.h"
-#include "iceberg/util/location_util.h"
 #include "iceberg/util/macros.h"
 #include "iceberg/util/retry_util.h"
 
@@ -228,14 +227,9 @@ Result<std::unique_ptr<LocationProvider>> TransactionContext::NewLocationProvide
   return LocationProvider::MakeForTable(current());
 }
 
-std::string TransactionContext::MetadataFileLocation(std::string_view filename) const {
-  const auto metadata_location =
-      current().properties.Get(TableProperties::kWriteMetadataLocation);
-  if (metadata_location.empty()) {
-    return std::format("{}/metadata/{}", current().location, filename);
-  }
-  return std::format("{}/{}", LocationUtil::StripTrailingSlash(metadata_location),
-                     filename);
+Result<std::string> TransactionContext::MetadataFileLocation(
+    std::string_view filename) const {
+  return current().MetadataFileLocation(filename);
 }
 
 // ---------------------------------------------------------------------------
@@ -268,7 +262,7 @@ const TableMetadata* Transaction::base() const { return ctx_->base(); }
 
 const TableMetadata& Transaction::current() const { return ctx_->current(); }
 
-std::string Transaction::MetadataFileLocation(std::string_view filename) const {
+Result<std::string> Transaction::MetadataFileLocation(std::string_view filename) const {
   return ctx_->MetadataFileLocation(filename);
 }
 

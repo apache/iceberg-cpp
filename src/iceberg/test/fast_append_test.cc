@@ -93,7 +93,7 @@ class TestSnapshotUpdate : public SnapshotUpdate {
                                           const std::shared_ptr<Snapshot>&) override {
     ++applies;
     if (write_partial) {
-      auto path = ManifestPath();
+      ICEBERG_ASSIGN_OR_RAISE(auto path, ManifestPath());
       partial_paths.push_back(path);
       ICEBERG_RETURN_UNEXPECTED(ctx_->table->io()->WriteFile(path, "partial manifest"));
     }
@@ -567,6 +567,37 @@ TEST_F(FastAppendTest, SetSnapshotProperty) {
   EXPECT_EQ(snapshot->summary.at("custom-property"), "custom-value");
 }
 
+TEST_F(FastAppendTest, ManifestPathsWithEmptyTableLocation) {
+  auto metadata = table_->metadata();
+  metadata->location.clear();
+  for (int version : {1, 2, 3}) {
+    SCOPED_TRACE(version);
+    metadata->format_version = version;
+    ICEBERG_UNWRAP_OR_FAIL(auto txn, table_->NewTransaction());
+    EXPECT_THAT(txn->MetadataFileLocation("m.avro"),
+                HasValue(::testing::Eq("/metadata/m.avro")));
+  }
+
+  metadata->format_version = 4;
+  // An empty append writes only a manifest list. A file needs a manifest first.
+  for (bool add_file : {false, true}) {
+    SCOPED_TRACE(add_file);
+    ICEBERG_UNWRAP_OR_FAIL(auto append, table_->NewFastAppend());
+    if (add_file) {
+      append->AppendFile(file_a_);
+    }
+    auto result = append->Commit();
+    EXPECT_THAT(result, IsError(ErrorKind::kInvalidArgument));
+    EXPECT_THAT(result, HasErrorMessage(TableProperties::kWriteMetadataLocation.key()));
+  }
+
+  metadata->properties.Set(TableProperties::kWriteMetadataLocation,
+                           std::string("s3://bucket/custom/"));
+  ICEBERG_UNWRAP_OR_FAIL(auto txn, table_->NewTransaction());
+  EXPECT_THAT(txn->MetadataFileLocation("m.avro"),
+              HasValue(::testing::Eq("s3://bucket/custom/m.avro")));
+}
+
 TEST_F(SnapshotUpdateTest, ConcurrentManifestPaths) {
   ICEBERG_UNWRAP_OR_FAIL(auto ctx,
                          TransactionContext::Make(table_, TransactionKind::kUpdate));
@@ -581,7 +612,8 @@ TEST_F(SnapshotUpdateTest, ConcurrentManifestPaths) {
   for (int thread_index = 0; thread_index < kThreadCount; ++thread_index) {
     threads.emplace_back([&, thread_index] {
       for (int path_index = 0; path_index < kPathsPerThread; ++path_index) {
-        paths[thread_index * kPathsPerThread + path_index] = update.ManifestPath();
+        ICEBERG_UNWRAP_OR_FAIL(paths[thread_index * kPathsPerThread + path_index],
+                               update.ManifestPath());
       }
     });
   }

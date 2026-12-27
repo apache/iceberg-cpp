@@ -353,6 +353,21 @@ bool TableMetadata::HasV4Location() const {
   return format_version >= kMinFormatVersionOptionalLocation && !location.empty();
 }
 
+Result<std::string> TableMetadata::MetadataFileLocation(std::string_view filename) const {
+  const auto metadata_location = properties.Get(TableProperties::kWriteMetadataLocation);
+  if (!metadata_location.empty()) {
+    return std::format("{}/{}", LocationUtil::StripTrailingSlash(metadata_location),
+                       filename);
+  } else {
+    ICEBERG_PRECHECK(
+        format_version < kMinFormatVersionOptionalLocation || HasV4Location(),
+        "Cannot generate a metadata file location without a table location; "
+        "provide a table location or set '{}'",
+        TableProperties::kWriteMetadataLocation.key());
+    return std::format("{}/{}/{}", location, kMetadataFolderName, filename);
+  }
+}
+
 Status TableMetadata::Validate() const {
   ICEBERG_CHECK(format_version > 1 || last_sequence_number == kInitialSequenceNumber,
                 "last-sequence-number must be 0 in v1: {}", last_sequence_number);
@@ -661,20 +676,7 @@ Result<std::string> TableMetadataUtil::NewTableMetadataFilePath(const TableMetad
 
   std::string uuid = Uuid::GenerateV7().ToString();
   std::string filename = std::format("{:05d}-{}{}", new_version, uuid, file_extension);
-
-  auto metadata_location =
-      meta.properties.Get<std::string>(TableProperties::kWriteMetadataLocation);
-  if (!metadata_location.empty()) {
-    return std::format("{}/{}", LocationUtil::StripTrailingSlash(metadata_location),
-                       filename);
-  } else {
-    ICEBERG_PRECHECK(
-        meta.format_version < kMinFormatVersionOptionalLocation || meta.HasV4Location(),
-        "Cannot generate a metadata file location without a table location; "
-        "provide a table location or set '{}'",
-        TableProperties::kWriteMetadataLocation.key());
-    return std::format("{}/{}/{}", meta.location, kMetadataFolderName, filename);
-  }
+  return meta.MetadataFileLocation(filename);
 }
 
 // TableMetadataBuilder implementation

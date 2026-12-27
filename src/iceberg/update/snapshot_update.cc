@@ -266,8 +266,9 @@ Result<std::vector<ManifestFile>> SnapshotUpdate::WriteDataManifests(
   ICEBERG_ASSIGN_OR_RAISE(auto current_schema, base().Schema());
   const int8_t format_version = base().format_version;
   const int64_t snapshot_id = SnapshotId();
-  auto make_writer = [&]() {
-    return ManifestWriter::MakeWriter(format_version, snapshot_id, ManifestPath(),
+  auto make_writer = [&]() -> Result<std::unique_ptr<ManifestWriter>> {
+    ICEBERG_ASSIGN_OR_RAISE(auto path, ManifestPath());
+    return ManifestWriter::MakeWriter(format_version, snapshot_id, path,
                                       ctx_->table->io(), spec, current_schema,
                                       ManifestContent::kData);
   };
@@ -296,8 +297,9 @@ Result<std::vector<ManifestFile>> SnapshotUpdate::WriteDeleteManifests(
   ICEBERG_ASSIGN_OR_RAISE(auto current_schema, base().Schema());
   const int8_t format_version = base().format_version;
   const int64_t snapshot_id = SnapshotId();
-  auto make_writer = [&]() {
-    return ManifestWriter::MakeWriter(format_version, snapshot_id, ManifestPath(),
+  auto make_writer = [&]() -> Result<std::unique_ptr<ManifestWriter>> {
+    ICEBERG_ASSIGN_OR_RAISE(auto path, ManifestPath());
+    return ManifestWriter::MakeWriter(format_version, snapshot_id, path,
                                       ctx_->table->io(), spec, current_schema,
                                       ManifestContent::kDeletes);
   };
@@ -350,7 +352,7 @@ Result<SnapshotUpdate::ApplyResult> SnapshotUpdate::Apply() {
   }
   ICEBERG_RETURN_UNEXPECTED(std::move(metadata_tasks).Run());
 
-  std::string manifest_list_path = ManifestListPath();
+  ICEBERG_ASSIGN_OR_RAISE(auto manifest_list_path, ManifestListPath());
   ICEBERG_ASSIGN_OR_RAISE(
       auto writer, ManifestListWriter::MakeWriter(base().format_version, SnapshotId(),
                                                   parent_snapshot_id, manifest_list_path,
@@ -531,14 +533,14 @@ Status SnapshotUpdate::DeleteStagedFile(const std::string& path) noexcept {
   return {};
 }
 
-std::string SnapshotUpdate::ManifestListPath() {
+Result<std::string> SnapshotUpdate::ManifestListPath() {
   // Generate manifest list path
   // Format: {metadata_location}/snap-{snapshot_id}-{attempt}-{uuid}.avro
   int64_t snapshot_id = SnapshotId();
   auto attempt = attempt_.fetch_add(1, std::memory_order_relaxed) + 1;
   std::string filename =
       std::format("snap-{}-{}-{}.avro", snapshot_id, attempt, commit_uuid_);
-  auto path = ctx_->MetadataFileLocation(filename);
+  ICEBERG_ASSIGN_OR_RAISE(auto path, ctx_->MetadataFileLocation(filename));
   RegisterStagedFile(path);
   return path;
 }
@@ -565,12 +567,12 @@ SnapshotSummaryBuilder SnapshotUpdate::BuildManifestCountSummary(
   return summary;
 }
 
-std::string SnapshotUpdate::ManifestPath() {
+Result<std::string> SnapshotUpdate::ManifestPath() {
   // Generate manifest path
   // Format: {metadata_location}/{uuid}-m{manifest_count}.avro
   auto manifest_count = manifest_count_.fetch_add(1, std::memory_order_relaxed);
   std::string filename = std::format("{}-m{}.avro", commit_uuid_, manifest_count);
-  auto path = ctx_->MetadataFileLocation(filename);
+  ICEBERG_ASSIGN_OR_RAISE(auto path, ctx_->MetadataFileLocation(filename));
   RegisterStagedFile(path);
   return path;
 }

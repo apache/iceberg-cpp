@@ -177,6 +177,9 @@ struct ICEBERG_EXPORT TableMetadata {
   /// \brief Whether a table in format version 4 or later has a location.
   bool HasV4Location() const;
 
+  /// \brief Resolve a metadata filename using write.metadata.path or the table location.
+  Result<std::string> MetadataFileLocation(std::string_view filename) const;
+
   /// \brief Validate the consistency of the table metadata.
   Status Validate() const;
 
