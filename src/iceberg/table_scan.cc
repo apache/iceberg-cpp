@@ -557,7 +557,7 @@ TableScanBuilder<ScanType>::ResolveSnapshotSchema() {
     if (context_.snapshot_id.has_value() && context_.use_snapshot_schema) {
       ICEBERG_ASSIGN_OR_RAISE(auto snapshot,
                               metadata_->SnapshotById(*context_.snapshot_id));
-      int32_t schema_id = snapshot->schema_id.value_or(Schema::kInitialSchemaId);
+      int32_t schema_id = snapshot->schema_id.value_or(metadata_->current_schema_id);
       ICEBERG_ASSIGN_OR_RAISE(snapshot_schema_, metadata_->SchemaById(schema_id));
     } else {
       ICEBERG_ASSIGN_OR_RAISE(snapshot_schema_, metadata_->Schema());

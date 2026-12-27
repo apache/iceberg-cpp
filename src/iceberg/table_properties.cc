@@ -38,6 +38,15 @@ const std::unordered_set<std::string>& TableProperties::commit_properties() {
   return kCommitProperties;
 }
 
+const std::vector<std::string_view>& TableProperties::column_property_prefixes() {
+  static const std::vector<std::string_view> kColumnPropertyPrefixes = {
+      kMetricModeColumnConfPrefix,          kParquetBloomFilterColumnEnabledPrefix,
+      kParquetBloomFilterColumnFppPrefix,   kParquetBloomFilterColumnNdvPrefix,
+      kParquetColumnStatsEnabledPrefix,     kParquetColumnCompressionCodecPrefix,
+      kParquetColumnCompressionLevelPrefix, kParquetDictEncodingEnabledColumnPrefix};
+  return kColumnPropertyPrefixes;
+}
+
 TableProperties TableProperties::FromMap(
     std::unordered_map<std::string, std::string> properties) {
   TableProperties table_properties;

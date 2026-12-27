@@ -41,6 +41,15 @@ class ManifestEvalVisitor : public BoundVisitor<bool> {
   explicit ManifestEvalVisitor(const ManifestFile& manifest)
       : stats_(manifest.partitions) {}
 
+  using BoundVisitor<bool>::Predicate;
+  Result<bool> Predicate(const std::shared_ptr<BoundPredicate>& pred) override {
+    // Manifest bounds describe the stored partition values before this transform.
+    if (pred->term()->kind() == Term::Kind::kTransform) {
+      return kRowsMightMatch;
+    }
+    return BoundVisitor<bool>::Predicate(pred);
+  }
+
   Result<bool> AlwaysTrue() override { return kRowsMightMatch; }
 
   Result<bool> AlwaysFalse() override { return kRowCannotMatch; }

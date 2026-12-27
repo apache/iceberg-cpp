@@ -19,7 +19,9 @@
 
 #include "iceberg/manifest/manifest_filter_manager.h"
 
+#include <array>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -324,12 +326,7 @@ TEST_F(ManifestFilterManagerTest, FilterManifestsCachesFilteredManifestAcrossRet
 
   ICEBERG_UNWRAP_OR_FAIL(auto list_reader,
                          ManifestListReader::Make(snap->manifest_list, file_io_));
-  ICEBERG_UNWRAP_OR_FAIL(auto manifest_files, list_reader->Files());
-  std::vector<const ManifestFile*> manifests;
-  manifests.reserve(manifest_files.size());
-  for (const auto& manifest : manifest_files) {
-    manifests.push_back(&manifest);
-  }
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests, list_reader->Files());
 
   ICEBERG_UNWRAP_OR_FAIL(auto mgr,
                          ManifestFilterManager::Make(ManifestContent::kData, file_io_));
@@ -340,7 +337,7 @@ TEST_F(ManifestFilterManagerTest, FilterManifestsCachesFilteredManifestAcrossRet
   ICEBERG_UNWRAP_OR_FAIL(auto first,
                          mgr->FilterManifests(schema, specs, manifests, factory));
   ASSERT_EQ(first.size(), 1U);
-  EXPECT_NE(first[0].manifest_path, manifest_files[0].manifest_path);
+  EXPECT_NE(first[0].manifest_path, manifests[0].manifest_path);
   EXPECT_EQ(mgr->ReplacedManifestsCount(), 1);
   int after_first = manifest_counter_;
 
@@ -359,12 +356,7 @@ TEST_F(ManifestFilterManagerTest, DeleteFileInvalidatesFilteredCache) {
 
   ICEBERG_UNWRAP_OR_FAIL(auto list_reader,
                          ManifestListReader::Make(snap->manifest_list, file_io_));
-  ICEBERG_UNWRAP_OR_FAIL(auto manifest_files, list_reader->Files());
-  std::vector<const ManifestFile*> manifests;
-  manifests.reserve(manifest_files.size());
-  for (const auto& manifest : manifest_files) {
-    manifests.push_back(&manifest);
-  }
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests, list_reader->Files());
 
   ICEBERG_UNWRAP_OR_FAIL(auto mgr,
                          ManifestFilterManager::Make(ManifestContent::kData, file_io_));
@@ -397,12 +389,7 @@ TEST_F(ManifestFilterManagerTest, CleanUncommittedDropsFilteredCacheAndRollsBack
 
   ICEBERG_UNWRAP_OR_FAIL(auto list_reader,
                          ManifestListReader::Make(snap->manifest_list, file_io_));
-  ICEBERG_UNWRAP_OR_FAIL(auto manifest_files, list_reader->Files());
-  std::vector<const ManifestFile*> manifests;
-  manifests.reserve(manifest_files.size());
-  for (const auto& manifest : manifest_files) {
-    manifests.push_back(&manifest);
-  }
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests, list_reader->Files());
 
   ICEBERG_UNWRAP_OR_FAIL(auto mgr,
                          ManifestFilterManager::Make(ManifestContent::kData, file_io_));
@@ -433,12 +420,7 @@ TEST_F(ManifestFilterManagerTest, CleanUncommittedIgnoresDeleteCallbackError) {
 
   ICEBERG_UNWRAP_OR_FAIL(auto list_reader,
                          ManifestListReader::Make(snap->manifest_list, file_io_));
-  ICEBERG_UNWRAP_OR_FAIL(auto manifest_files, list_reader->Files());
-  std::vector<const ManifestFile*> manifests;
-  manifests.reserve(manifest_files.size());
-  for (const auto& manifest : manifest_files) {
-    manifests.push_back(&manifest);
-  }
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests, list_reader->Files());
 
   ICEBERG_UNWRAP_OR_FAIL(
       auto mgr, ManifestFilterManager::Make(
@@ -464,12 +446,11 @@ TEST_F(ManifestFilterManagerTest, ExplicitContextFilterManifestsDeletesByPath) {
 
   ICEBERG_UNWRAP_OR_FAIL(auto list_reader,
                          ManifestListReader::Make(snap->manifest_list, file_io_));
-  ICEBERG_UNWRAP_OR_FAIL(auto manifest_files, list_reader->Files());
-  std::vector<const ManifestFile*> manifests;
-  manifests.reserve(manifest_files.size());
-  for (const auto& manifest : manifest_files) {
-    manifests.push_back(&manifest);
-  }
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests, list_reader->Files());
+  const auto data_manifest_count = manifests.size();
+  // A data filter must ignore this descriptor without attempting to open it.
+  manifests.push_back(ManifestFile{.manifest_path = "unused-delete-manifest.avro",
+                                   .content = ManifestContent::kDeletes});
 
   ICEBERG_UNWRAP_OR_FAIL(auto mgr,
                          ManifestFilterManager::Make(ManifestContent::kData, file_io_));
@@ -477,6 +458,7 @@ TEST_F(ManifestFilterManagerTest, ExplicitContextFilterManifestsDeletesByPath) {
 
   ICEBERG_UNWRAP_OR_FAIL(auto result, mgr->FilterManifests(schema_, SpecsById(*metadata),
                                                            manifests, factory));
+  ASSERT_EQ(result.size(), data_manifest_count);
 
   ICEBERG_UNWRAP_OR_FAIL(auto entries, ReadAllEntries(result, *metadata));
   int deleted_count = 0;
@@ -598,6 +580,19 @@ TEST_F(ManifestFilterManagerTest, FailMissingDeletePathsReturnsError) {
   EXPECT_THAT(result, HasErrorMessage("Missing required files to delete"));
 }
 
+TEST_F(ManifestFilterManagerTest, EmptyManifestSpanStillValidatesRequiredDeletes) {
+  auto* metadata = table_->metadata().get();
+  auto factory = MakeWriterFactory(*metadata);
+  ICEBERG_UNWRAP_OR_FAIL(auto mgr,
+                         ManifestFilterManager::Make(ManifestContent::kData, file_io_));
+  ASSERT_THAT(mgr->DeleteFile(file_a_->file_path), IsOk());
+  mgr->FailMissingDeletePaths();
+
+  auto result = mgr->FilterManifests(schema_, SpecsById(*metadata), {}, factory);
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("Missing required files to delete"));
+}
+
 TEST_F(ManifestFilterManagerTest, FailAnyDeleteReportsPartitionPath) {
   ICEBERG_UNWRAP_OR_FAIL(auto snap, CommitFiles({file_a_, file_b_}));
   auto* metadata = table_->metadata().get();
@@ -712,7 +707,7 @@ TEST_F(ManifestFilterManagerTest, DropDeleteFilesOlderThanDoesNotRewriteOnItsOwn
       auto mgr, ManifestFilterManager::Make(ManifestContent::kDeletes, file_io_));
   EXPECT_THAT(mgr->DropDeleteFilesOlderThan(5), IsOk());
 
-  std::vector<const ManifestFile*> manifests{&del_manifest};
+  auto manifests = std::span{&del_manifest, 1};
   auto specs = SpecsById(*metadata);
   ICEBERG_UNWRAP_OR_FAIL(auto schema, metadata->Schema());
 
@@ -760,7 +755,7 @@ TEST_F(ManifestFilterManagerTest, DropDeleteFilesOlderThanDuringDeleteManifestRe
   ASSERT_THAT(mgr->DeleteFile(targeted_file->file_path), IsOk());
   EXPECT_THAT(mgr->DropDeleteFilesOlderThan(5), IsOk());
 
-  std::vector<const ManifestFile*> manifests{&del_manifest};
+  auto manifests = std::span{&del_manifest, 1};
   auto specs = SpecsById(*metadata);
   ICEBERG_UNWRAP_OR_FAIL(auto schema, metadata->Schema());
 
@@ -825,7 +820,7 @@ TEST_F(ManifestFilterManagerTest, FailAnyDeleteFailsOnSequenceNumberPruning) {
   EXPECT_THAT(mgr->DropDeleteFilesOlderThan(5), IsOk());
   mgr->FailAnyDelete();
 
-  std::vector<const ManifestFile*> manifests{&del_manifest};
+  auto manifests = std::span{&del_manifest, 1};
   auto specs = SpecsById(*metadata);
   ICEBERG_UNWRAP_OR_FAIL(auto schema, metadata->Schema());
 
@@ -873,7 +868,7 @@ TEST_F(ManifestFilterManagerTest, FailAnyDeleteFailsOnDanglingDeletionVector) {
   mgr->RemoveDanglingDeletesFor(deleted_files);
   mgr->FailAnyDelete();
 
-  std::vector<const ManifestFile*> manifests{&dv_manifest};
+  auto manifests = std::span{&dv_manifest, 1};
   auto specs = SpecsById(*metadata);
   ICEBERG_UNWRAP_OR_FAIL(auto schema, metadata->Schema());
 
@@ -921,7 +916,7 @@ TEST_F(ManifestFilterManagerTest, RemoveDanglingDeletesForFiltersDanglingDV) {
       auto mgr, ManifestFilterManager::Make(ManifestContent::kDeletes, file_io_));
   mgr->RemoveDanglingDeletesFor(deleted_files);
 
-  std::vector<const ManifestFile*> manifests{&dv_manifest};
+  auto manifests = std::span{&dv_manifest, 1};
   auto specs = SpecsById(*metadata);
   ICEBERG_UNWRAP_OR_FAIL(auto schema, metadata->Schema());
 
@@ -985,7 +980,7 @@ TEST_F(ManifestFilterManagerTest, RemoveDanglingDeletesForKeepsNonDanglingDelete
       auto mgr, ManifestFilterManager::Make(ManifestContent::kDeletes, file_io_));
   mgr->RemoveDanglingDeletesFor(deleted_files);
 
-  std::vector<const ManifestFile*> manifests{&manifest};
+  auto manifests = std::span{&manifest, 1};
   ICEBERG_UNWRAP_OR_FAIL(auto schema, metadata->Schema());
   ICEBERG_UNWRAP_OR_FAIL(auto result, mgr->FilterManifests(schema, SpecsById(*metadata),
                                                            manifests, factory));
@@ -1048,7 +1043,7 @@ TEST_F(ManifestFilterManagerTest, RemoveDanglingDeletesForReplacesRemovedFileSet
   second_deleted.insert(make_deleted_data(second_data));
   mgr->RemoveDanglingDeletesFor(second_deleted);
 
-  std::vector<const ManifestFile*> manifests{&first_manifest, &second_manifest};
+  const std::array manifests{first_manifest, second_manifest};
   ICEBERG_UNWRAP_OR_FAIL(auto schema, metadata->Schema());
   ICEBERG_UNWRAP_OR_FAIL(
       auto second_result,
@@ -1107,7 +1102,7 @@ TEST_F(ManifestFilterManagerTest, DeleteFileObjectMatchesDeletionVectorByContent
       auto mgr, ManifestFilterManager::Make(ManifestContent::kDeletes, file_io_));
   EXPECT_THAT(mgr->DeleteFile(dv0), IsOk());
 
-  std::vector<const ManifestFile*> manifests{&manifest};
+  auto manifests = std::span{&manifest, 1};
   ICEBERG_UNWRAP_OR_FAIL(auto schema, metadata.Schema());
   ICEBERG_UNWRAP_OR_FAIL(
       auto result, mgr->FilterManifests(schema, SpecsById(metadata), manifests, factory));
@@ -1157,7 +1152,7 @@ TEST_F(ManifestFilterManagerTest, FailMissingDeleteFileObjectUsesDeleteFileIdent
   EXPECT_THAT(mgr->DeleteFile(missing_dv), IsOk());
   mgr->FailMissingDeletePaths();
 
-  std::vector<const ManifestFile*> manifests{&manifest};
+  auto manifests = std::span{&manifest, 1};
   ICEBERG_UNWRAP_OR_FAIL(auto schema, metadata.Schema());
   EXPECT_THAT(mgr->FilterManifests(schema, SpecsById(metadata), manifests, factory),
               IsError(ErrorKind::kValidationFailed));
@@ -1186,7 +1181,7 @@ TEST_F(ManifestFilterManagerTest, DuplicateDeletesCountRepeatedDeletedFiles) {
       auto mgr, ManifestFilterManager::Make(ManifestContent::kDeletes, file_io_));
   EXPECT_THAT(mgr->DeleteFile(del_file), IsOk());
 
-  std::vector<const ManifestFile*> manifests{&manifest};
+  auto manifests = std::span{&manifest, 1};
   ICEBERG_UNWRAP_OR_FAIL(auto schema, metadata->Schema());
   ICEBERG_UNWRAP_OR_FAIL(auto result, mgr->FilterManifests(schema, SpecsById(*metadata),
                                                            manifests, factory));
@@ -1223,7 +1218,7 @@ TEST_F(ManifestFilterManagerTest, DuplicateDeletesCountDoesNotCrossManifestBound
       auto mgr, ManifestFilterManager::Make(ManifestContent::kDeletes, file_io_));
   EXPECT_THAT(mgr->DeleteFile(del_file), IsOk());
 
-  std::vector<const ManifestFile*> manifests{&first_manifest, &second_manifest};
+  const std::array manifests{first_manifest, second_manifest};
   ICEBERG_UNWRAP_OR_FAIL(auto schema, metadata->Schema());
   auto specs = SpecsById(*metadata);
   ICEBERG_UNWRAP_OR_FAIL(auto result,
@@ -1349,7 +1344,7 @@ TEST_F(ManifestFilterManagerTest,
       auto del_mgr, ManifestFilterManager::Make(ManifestContent::kDeletes, file_io_));
   ASSERT_THAT(del_mgr->DeleteByRowFilter(Expressions::LessThan("y", Literal::Long(50L))),
               IsOk());
-  std::vector<const ManifestFile*> del_manifests{&del_manifest};
+  auto del_manifests = std::span{&del_manifest, 1};
   ICEBERG_UNWRAP_OR_FAIL(
       auto del_result,
       del_mgr->FilterManifests(schema_, SpecsById(*metadata), del_manifests, factory));
@@ -1492,8 +1487,7 @@ TEST_F(ManifestFilterManagerTest,
 
   ICEBERG_UNWRAP_OR_FAIL(auto list_reader,
                          ManifestListReader::Make(snap->manifest_list, file_io_));
-  ICEBERG_UNWRAP_OR_FAIL(auto manifest_files, list_reader->Files());
-  std::vector<const ManifestFile*> manifests{&manifest_files[0]};
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests, list_reader->Files());
   auto specs = SpecsById(*metadata);
 
   ICEBERG_UNWRAP_OR_FAIL(auto mgr,
@@ -1505,7 +1499,7 @@ TEST_F(ManifestFilterManagerTest,
   ICEBERG_UNWRAP_OR_FAIL(auto first,
                          mgr->FilterManifests(schema_, specs, manifests, factory));
   ASSERT_EQ(first.size(), 1U);
-  EXPECT_EQ(first[0].manifest_path, manifest_files[0].manifest_path);
+  EXPECT_EQ(first[0].manifest_path, manifests[0].manifest_path);
   EXPECT_EQ(ManifestFilterManagerTestAccess::MetricsEvaluatorCacheSize(*mgr), 1U);
 
   mgr->CaseSensitive(true);
@@ -1529,7 +1523,7 @@ TEST_F(ManifestFilterManagerTest,
   ICEBERG_UNWRAP_OR_FAIL(auto second,
                          mgr->FilterManifests(renamed_schema, specs, manifests, factory));
   ASSERT_EQ(second.size(), 1U);
-  EXPECT_NE(second[0].manifest_path, manifest_files[0].manifest_path);
+  EXPECT_NE(second[0].manifest_path, manifests[0].manifest_path);
   EXPECT_EQ(ManifestFilterManagerTestAccess::MetricsEvaluatorCacheSize(*mgr), 1U);
 
   ASSERT_THAT(mgr->DeleteByRowFilter(Expressions::Equal("x", Literal::Long(2L))), IsOk());

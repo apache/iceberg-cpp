@@ -139,6 +139,25 @@ TYPED_TEST(TypedTableTest, Refresh) {
   }
 }
 
+TEST(TableTest, RefreshRejectsRecreatedTable) {
+  auto catalog = std::make_shared<MockCatalog>();
+  auto io = std::make_shared<MockFileIO>();
+  TableIdentifier ident{.ns = Namespace{{"db"}}, .name = "t"};
+  auto metadata = std::make_shared<TableMetadata>();
+  metadata->table_uuid = "original";
+  ICEBERG_UNWRAP_OR_FAIL(auto table,
+                         Table::Make(ident, metadata, "v1.json", io, catalog));
+  auto replacement = std::make_shared<TableMetadata>();
+  replacement->table_uuid = "replacement";
+  ICEBERG_UNWRAP_OR_FAIL(auto refreshed,
+                         Table::Make(ident, replacement, "v2.json", io, catalog));
+  EXPECT_CALL(*catalog, LoadTable(ident)).WillOnce(::testing::Return(refreshed));
+
+  EXPECT_THAT(table->Refresh(), IsError(ErrorKind::kValidationFailed));
+  EXPECT_EQ(table->metadata(), metadata);
+  EXPECT_EQ(table->metadata_file_location(), "v1.json");
+}
+
 TYPED_TEST(TypedTableTest, NewTransaction) {
   using Traits = typename TestFixture::Traits;
   ICEBERG_UNWRAP_OR_FAIL(auto table, this->MakeTable("test_table"));

@@ -159,6 +159,15 @@ class ManifestEvaluatorTest : public ::testing::Test {
   ManifestFile no_stats_;
 };
 
+TEST_F(ManifestEvaluatorTest, TransformOnIdentityPartition) {
+  // The raw id bounds are [30, 79], but every id in that range truncates to 0.
+  auto filter = Expressions::Equal<BoundTransform>(Expressions::Truncate("id", 100),
+                                                   Literal::Int(0));
+  ExpectEval(filter, true);
+  ExpectEval(Expressions::And(filter, Expressions::LessThan("id", Literal::Int(30))),
+             false);
+}
+
 TEST_F(ManifestEvaluatorTest, AllNulls) {
   ExpectEval(Expressions::NotNull("all_nulls_missing_nan"), false);
   ExpectEval(Expressions::NotNull("all_nulls_missing_nan_float"), true);

@@ -83,6 +83,51 @@ void AssertProjectionValue(const std::shared_ptr<Expression>& projection,
   EXPECT_EQ(projection->op(), expected_op);
 }
 
+TEST_F(ProjectionsTest, IdentityProjectionPreservesTransformTerm) {
+  PartitionField pt_field(16, 1000, "id_part", Transform::Identity());
+  ICEBERG_UNWRAP_OR_FAIL(auto spec, PartitionSpec::Make(0, {pt_field}));
+
+  auto filter = Expressions::Equal<BoundTransform>(Expressions::Truncate("id", 10),
+                                                   Literal::Long(10));
+  auto expected = Expressions::Equal<BoundTransform>(Expressions::Truncate("id_part", 10),
+                                                     Literal::Long(10));
+  ICEBERG_UNWRAP_OR_FAIL(auto inclusive,
+                         Projections::Inclusive(*spec, *schema_)->Project(filter));
+  ICEBERG_UNWRAP_OR_FAIL(auto strict,
+                         Projections::Strict(*spec, *schema_)->Project(filter));
+  EXPECT_TRUE(inclusive->Equals(*expected)) << inclusive->ToString();
+  EXPECT_TRUE(strict->Equals(*expected)) << strict->ToString();
+}
+
+TEST_F(ProjectionsTest, IdentityProjectionOfIdentityTransformTerm) {
+  PartitionField pt_field(16, 1000, "id_part", Transform::Identity());
+  ICEBERG_UNWRAP_OR_FAIL(auto spec, PartitionSpec::Make(0, {pt_field}));
+
+  auto filter = Expressions::Equal<BoundTransform>(
+      Expressions::Transform("id", Transform::Identity()), Literal::Long(10));
+  auto expected = Expressions::Equal("id_part", Literal::Long(10));
+  ICEBERG_UNWRAP_OR_FAIL(auto inclusive,
+                         Projections::Inclusive(*spec, *schema_)->Project(filter));
+  ICEBERG_UNWRAP_OR_FAIL(auto strict,
+                         Projections::Strict(*spec, *schema_)->Project(filter));
+  EXPECT_TRUE(inclusive->Equals(*expected)) << inclusive->ToString();
+  EXPECT_TRUE(strict->Equals(*expected)) << strict->ToString();
+}
+
+TEST_F(ProjectionsTest, MismatchedTransformTermDoesNotProject) {
+  PartitionField pt_field(16, 1000, "id_trunc", Transform::Truncate(20));
+  ICEBERG_UNWRAP_OR_FAIL(auto spec, PartitionSpec::Make(0, {pt_field}));
+
+  auto filter = Expressions::Equal<BoundTransform>(Expressions::Truncate("id", 10),
+                                                   Literal::Long(10));
+  ICEBERG_UNWRAP_OR_FAIL(auto inclusive,
+                         Projections::Inclusive(*spec, *schema_)->Project(filter));
+  ICEBERG_UNWRAP_OR_FAIL(auto strict,
+                         Projections::Strict(*spec, *schema_)->Project(filter));
+  EXPECT_EQ(inclusive->op(), Expression::Operation::kTrue);
+  EXPECT_EQ(strict->op(), Expression::Operation::kFalse);
+}
+
 TEST_F(ProjectionsTest, IdentityProjectionInclusive) {
   auto identity_transform = Transform::Identity();
   PartitionField pt_field(16, 1000, "id", identity_transform);

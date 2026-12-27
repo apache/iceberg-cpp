@@ -259,6 +259,30 @@ TEST_F(ResidualEvaluatorTest, ComparisonWithNullValue) {
   EXPECT_TRUE(unpartitioned_residual->Equals(*expr));
 }
 
+TEST_F(ResidualEvaluatorTest, TransformTermOnIdentityPartition) {
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeOptional(50, "key", int32())});
+
+  PartitionField pt_field(50, 1000, "key_part", Transform::Identity());
+  ICEBERG_UNWRAP_OR_FAIL(std::shared_ptr<PartitionSpec> spec,
+                         PartitionSpec::Make(*schema, 0, {pt_field}, false));
+
+  auto truncated = Expressions::Truncate("key", 10);
+  auto value = Literal::Int(15);
+  AssertResidualOp(spec, schema,
+                   Expressions::Equal<BoundTransform>(truncated, Literal::Int(10)), value,
+                   Expression::Operation::kTrue);
+  AssertResidualOp(spec, schema,
+                   Expressions::NotEqual<BoundTransform>(truncated, Literal::Int(10)),
+                   value, Expression::Operation::kFalse);
+  AssertResidualOp(spec, schema, Expressions::IsNull<BoundTransform>(truncated), value,
+                   Expression::Operation::kFalse);
+  AssertResidualOp(
+      spec, schema,
+      Expressions::In<BoundTransform>(truncated, {Literal::Int(10), Literal::Int(20)}),
+      value, Expression::Operation::kTrue);
+}
+
 TEST_F(ResidualEvaluatorTest, NotUuidComparison) {
   auto schema = std::make_shared<Schema>(
       std::vector<SchemaField>{SchemaField::MakeOptional(50, "key", uuid()),

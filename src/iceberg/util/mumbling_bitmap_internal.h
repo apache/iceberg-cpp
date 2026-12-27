@@ -20,12 +20,15 @@
 #pragma once
 
 /// \file iceberg/util/mumbling_bitmap_internal.h
-/// A read-only Mumbling bitmap, the compressed bitmap format used by v4
-/// manifest deletion vectors.
+/// Reader and writer for the Mumbling bitmap, the compressed bitmap format
+/// used by v4 manifest deletion vectors.
 ///
 /// Spec: https://github.com/apache/iceberg/blob/main/format/mumbling-spec.md
-/// The spec is still a draft, so this header is internal and not installed.
+/// The spec is still a draft, so this header is internal and not installed:
+/// it is not public API. The declarations are ICEBERG_EXPORT only so that the
+/// tests and benchmarks can link against the shared library.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -61,6 +64,16 @@ namespace iceberg {
 /// On error, the contents of `out` are unspecified.
 ICEBERG_EXPORT Result<size_t> DecodePforBytes(std::span<const uint8_t> data,
                                               std::span<uint8_t> out);
+
+/// \brief Encodes an array of unsigned bytes with PFOR (Appendix A).
+///
+/// Each chunk uses the primary bit width that minimizes its encoded size, as
+/// the spec recommends; ties go to the larger width. Chunks whose best width
+/// is 8 store the original values (`m` = 0). This matches the Java encoder
+/// byte for byte.
+ICEBERG_EXPORT std::vector<uint8_t> EncodePforBytes(std::span<const uint8_t> values);
+
+class MutableMumblingBitmap;
 
 /// \brief A read-only view of a serialized Mumbling bitmap (format version 1).
 ///
@@ -129,6 +142,8 @@ class ICEBERG_EXPORT MumblingBitmapView {
   static constexpr uint32_t kLengthMask = 0xFF;
   static constexpr uint8_t kDenseLength = 32;
 
+  friend class MutableMumblingBitmap;
+
   MumblingBitmapView() = default;
 
   // Searches the sparse container described by `ref`.
@@ -137,6 +152,55 @@ class ICEBERG_EXPORT MumblingBitmapView {
   std::vector<uint32_t> containers_;
   // The container section of the caller's buffer (not owned).
   std::span<const uint8_t> containers_data_;
+  int64_t cardinality_ = 0;
+};
+
+/// \brief A mutable Mumbling bitmap that serializes to format version 1.
+///
+/// Matches Java's `MutableBitmap`: positions can be set but not cleared, and
+/// Serialize() writes the same bytes as the Java writer. A container with
+/// fewer than 32 positions is written sparse, otherwise dense. The bitmap has
+/// as many containers as the highest set position needs.
+class ICEBERG_EXPORT MutableMumblingBitmap {
+ public:
+  /// \brief Sets `pos`. Returns true if it was not already set, or an
+  /// `InvalidArgument` error if `pos` is outside [0, kMaxCardinality).
+  Result<bool> Set(int64_t pos);
+
+  /// \brief Sets every position stored in `bitmap` (a union).
+  ///
+  /// The two bitmaps don't need the same number of containers. Positions
+  /// beyond this bitmap's last container extend it, and the result has as
+  /// many containers as the highest set position in either needs. Empty
+  /// containers at the end of `bitmap` add nothing.
+  void Merge(const MumblingBitmapView& bitmap);
+
+  /// \brief Returns the serialized bitmap.
+  std::vector<uint8_t> Serialize() const;
+
+ private:
+  // A 256-bit container, stored in the dense layout of the spec (the most
+  // significant bit of byte 0 is position 0).
+  struct Container {
+    std::array<uint8_t, 32> bits{};
+    int32_t cardinality = 0;
+  };
+
+  // Sets `pos_in_container` in `container`; returns true if it was not set.
+  bool SetInContainer(Container& container, uint8_t pos_in_container);
+
+  // Returns the container at `index`, adding an empty one if needed.
+  Container& GetOrAddContainer(int32_t index);
+
+  // Adds an empty container at `index`, which must not have one yet. Leaves
+  // the bitmap unchanged if an allocation throws.
+  Container& AddContainer(int32_t index);
+
+  // For each container index up to the highest one in use, the position of
+  // its container in `containers_`, or -1 if it's empty.
+  std::vector<int32_t> slots_;
+  // Non-empty containers, in the order they were added.
+  std::vector<Container> containers_;
   int64_t cardinality_ = 0;
 };
 

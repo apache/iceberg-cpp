@@ -17,13 +17,17 @@
  * under the License.
  */
 
+#include <cstdint>
 #include <limits>
-#include <optional>
+#include <memory>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include "iceberg/constants.h"
 #include "iceberg/expression/literal.h"
 #include "iceberg/json_serde_internal.h"
 #include "iceberg/partition_field.h"
@@ -135,6 +139,20 @@ nlohmann::json HistoricalSortOrderWithDroppedFieldMetadataJson(
   return metadata_json;
 }
 
+nlohmann::json RootManifestSnapshotJson() {
+  return nlohmann::json::parse(R"({
+    "snapshot-id": 1,
+    "sequence-number": 1,
+    "timestamp-ms": 1000,
+    "root-manifest": "metadata/root.avro",
+    "root-size-in-bytes": 4096,
+    "summary": {"operation": "append"},
+    "schema-id": 0,
+    "first-row-id": 0,
+    "added-rows": 10
+  })");
+}
+
 void AssertTableCounterJsonIntegers(const TableMetadata& metadata, const char* field,
                                     int64_t TableMetadata::* member) {
   SCOPED_TRACE(field);
@@ -154,6 +172,38 @@ void AssertTableCounterJsonIntegers(const TableMetadata& metadata, const char* f
     ICEBERG_UNWRAP_OR_FAIL(auto parsed, TableMetadataFromJson(json));
     EXPECT_EQ((*parsed).*member, value);
   }
+}
+
+nlohmann::json V1MetadataWithoutPartitionFieldIdsJson() {
+  return R"({
+    "format-version": 1,
+    "table-uuid": "d20125c8-7284-442c-9aea-15fee620737c",
+    "location": "s3://bucket/test/location",
+    "last-updated-ms": 1602638573874,
+    "last-column-id": 2,
+    "schema": {
+      "type": "struct",
+      "schema-id": 0,
+      "fields": [
+        {"id": 1, "name": "x", "type": "long", "required": true},
+        {"id": 2, "name": "y", "type": "long", "required": true}
+      ]
+    },
+    "partition-spec": [
+      {"name": "x", "transform": "identity", "source-id": 1},
+      {"name": "y_bucket", "transform": "bucket[16]", "source-id": 2}
+    ],
+    "partition-specs": [
+      {"spec-id": 0, "fields": [
+        {"name": "x", "transform": "identity", "source-id": 1}
+      ]},
+      {"spec-id": 1, "fields": [
+        {"name": "x", "transform": "identity", "source-id": 1},
+        {"name": "y_bucket", "transform": "bucket[16]", "source-id": 2}
+      ]}
+    ],
+    "default-spec-id": 1
+  })"_json;
 }
 
 }  // namespace
@@ -211,6 +261,128 @@ TEST(MetadataSerdeTest, SerializeV1LegacyPartitionSpecAsFields) {
   json.erase("partition-specs");
   ICEBERG_UNWRAP_OR_FAIL(auto reparsed, TableMetadataFromJson(json));
   AssertPartitionSpec(*reparsed, *expected_spec);
+}
+
+TEST(MetadataSerdeTest, DeserializeV1PartitionSpecsWithoutFieldIds) {
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata,
+                         TableMetadataFromJson(V1MetadataWithoutPartitionFieldIdsJson()));
+
+  // IDs restart at 1000 in each spec.
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto expected_historical_spec,
+      PartitionSpec::Make(/*spec_id=*/0, {PartitionField(/*source_id=*/1,
+                                                         /*field_id=*/1000, "x",
+                                                         Transform::Identity())}));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto expected_default_spec,
+      PartitionSpec::Make(
+          /*spec_id=*/1,
+          {PartitionField(/*source_id=*/1, /*field_id=*/1000, "x", Transform::Identity()),
+           PartitionField(/*source_id=*/2, /*field_id=*/1001, "y_bucket",
+                          Transform::Bucket(16))}));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto historical_spec, metadata->PartitionSpecById(0));
+  EXPECT_EQ(*historical_spec, *expected_historical_spec);
+  AssertPartitionSpec(*metadata, *expected_default_spec);
+  EXPECT_EQ(metadata->last_partition_id, 1001);
+
+  // The restored IDs are persisted when the metadata is written back.
+  ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(*metadata));
+  EXPECT_EQ(json["partition-specs"][0]["fields"][0]["field-id"], 1000);
+  EXPECT_EQ(json["partition-specs"][1]["fields"][0]["field-id"], 1000);
+  EXPECT_EQ(json["partition-specs"][1]["fields"][1]["field-id"], 1001);
+}
+
+TEST(MetadataSerdeTest, DeserializeV1LegacyPartitionSpecWithoutFieldIds) {
+  auto json = V1MetadataWithoutPartitionFieldIdsJson();
+  json.erase("partition-specs");
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata, TableMetadataFromJson(json));
+
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto expected_spec,
+      PartitionSpec::Make(
+          PartitionSpec::kInitialSpecId,
+          {PartitionField(/*source_id=*/1, /*field_id=*/1000, "x", Transform::Identity()),
+           PartitionField(/*source_id=*/2, /*field_id=*/1001, "y_bucket",
+                          Transform::Bucket(16))}));
+  AssertPartitionSpec(*metadata, *expected_spec);
+  EXPECT_EQ(metadata->last_partition_id, 1001);
+}
+
+TEST(MetadataSerdeTest, DeserializeV1RejectsPartiallyMissingPartitionFieldIds) {
+  struct TestCase {
+    size_t position;
+    int32_t field_id;
+  };
+  // Only one of the two fields has an ID. The spec is rejected even if that ID would not
+  // collide with the ID restored for the other field.
+  const std::vector<TestCase> test_cases = {
+      {.position = 1, .field_id = 1000},
+      {.position = 1, .field_id = 1001},
+      {.position = 0, .field_id = 1001},
+      // An explicit -1 is not a missing ID.
+      {.position = 0, .field_id = -1},
+  };
+  constexpr std::string_view kExpectedError = "missing field IDs: 1 missing of 2 fields";
+
+  for (const auto& [position, field_id] : test_cases) {
+    SCOPED_TRACE("position=" + std::to_string(position) +
+                 ", field-id=" + std::to_string(field_id));
+    auto json = V1MetadataWithoutPartitionFieldIdsJson();
+    json["partition-specs"][1]["fields"][position]["field-id"] = field_id;
+    auto result = TableMetadataFromJson(json);
+    EXPECT_THAT(result, IsError(ErrorKind::kJsonParseError));
+    EXPECT_THAT(result, HasErrorMessage(kExpectedError));
+
+    auto legacy_json = V1MetadataWithoutPartitionFieldIdsJson();
+    legacy_json.erase("partition-specs");
+    legacy_json["partition-spec"][position]["field-id"] = field_id;
+    auto legacy_result = TableMetadataFromJson(legacy_json);
+    EXPECT_THAT(legacy_result, IsError(ErrorKind::kJsonParseError));
+    EXPECT_THAT(legacy_result, HasErrorMessage(kExpectedError));
+  }
+}
+
+TEST(MetadataSerdeTest, DeserializeV1RejectsNonArrayPartitionFields) {
+  constexpr std::string_view kExpectedError =
+      "Cannot parse partition fields from non-array (JSON value of type object)";
+
+  auto json = V1MetadataWithoutPartitionFieldIdsJson();
+  const nlohmann::json object_fields = {{"b", json["partition-spec"][0]},
+                                        {"a", json["partition-spec"][1]}};
+  json["partition-specs"][1]["fields"] = object_fields;
+  auto result = TableMetadataFromJson(json);
+  EXPECT_THAT(result, IsError(ErrorKind::kJsonParseError));
+  EXPECT_THAT(result, HasErrorMessage(kExpectedError));
+
+  auto legacy_json = V1MetadataWithoutPartitionFieldIdsJson();
+  legacy_json.erase("partition-specs");
+  legacy_json["partition-spec"] = object_fields;
+  auto legacy_result = TableMetadataFromJson(legacy_json);
+  EXPECT_THAT(legacy_result, IsError(ErrorKind::kJsonParseError));
+  EXPECT_THAT(legacy_result, HasErrorMessage(kExpectedError));
+}
+
+TEST(MetadataSerdeTest, DeserializeV2RejectsPartitionSpecsWithoutFieldIds) {
+  auto json = V1MetadataWithoutPartitionFieldIdsJson();
+  json["format-version"] = 2;
+  json["last-sequence-number"] = 0;
+  json["schemas"] = nlohmann::json::array({json["schema"]});
+  json["current-schema-id"] = 0;
+  json["last-partition-id"] = 1001;
+  json["sort-orders"] = R"([{"order-id": 0, "fields": []}])"_json;
+  json["default-sort-order-id"] = 0;
+
+  auto& specs = json["partition-specs"];
+  // The default spec has IDs, so only the historical spec is invalid.
+  specs[1]["fields"][0]["field-id"] = 1000;
+  specs[1]["fields"][1]["field-id"] = 1001;
+  auto result = TableMetadataFromJson(json);
+  EXPECT_THAT(result, IsError(ErrorKind::kJsonParseError));
+  EXPECT_THAT(result, HasErrorMessage("Missing 'field-id'"));
+
+  specs[0]["fields"][0]["field-id"] = 1000;
+  EXPECT_THAT(TableMetadataFromJson(json), IsOk());
 }
 
 TEST(MetadataSerdeTest, DeserializeV2Valid) {
@@ -556,6 +728,113 @@ TEST(MetadataSerdeTest, RejectsInvalidTableMetadataIntegers) {
   }
   for (const auto* field : {"current-snapshot-id", "last-updated-ms"}) {
     check_field(field, uint64_t{1} << 63);
+  }
+}
+
+TEST(MetadataSerdeTest, RejectsV4BeforeEnablement) {
+  ReadTableMetadataExpectError("TableMetadataV4ValidMinimal.json",
+                               "Cannot read unsupported version: 4");
+}
+
+TEST(MetadataSerdeTest, SerializationRejectsNullSnapshots) {
+  auto snapshot_json = RootManifestSnapshotJson();
+  snapshot_json.erase("root-manifest");
+  snapshot_json.erase("root-size-in-bytes");
+  snapshot_json["manifest-list"] = "s3://bucket/metadata/legacy.avro";
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, SnapshotFromJson(snapshot_json));
+  auto valid = std::shared_ptr<Snapshot>(std::move(snapshot));
+  for (int version : {1, 2, 3, 4}) {
+    SCOPED_TRACE(version);
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto metadata, ReadTableMetadataFromResource("TableMetadataV2ValidMinimal.json"));
+    metadata->format_version = version;
+    for (bool null_first : {false, true}) {
+      metadata->snapshots = null_first
+                                ? std::vector<std::shared_ptr<Snapshot>>{nullptr, valid}
+                                : std::vector<std::shared_ptr<Snapshot>>{valid, nullptr};
+      auto result = ToJson(*metadata);
+      EXPECT_THAT(result, IsError(ErrorKind::kInvalidArgument));
+      EXPECT_THAT(result, HasErrorMessage("Cannot write null snapshot"));
+    }
+  }
+}
+
+TEST(MetadataSerdeTest, ValidatesV4SnapshotCounters) {
+  auto json = RootManifestSnapshotJson();
+  json["first-row-id"] = 100;
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, SnapshotFromJson(json));
+  TableMetadata metadata;
+  metadata.format_version = 4;
+  metadata.table_uuid = "9c12d441-03fe-4693-9a96-a0705ddf69c1";
+  metadata.location = "s3://bucket/table";
+  metadata.current_snapshot_id = kInvalidSnapshotId;
+  metadata.snapshots.emplace_back(std::move(snapshot));
+
+  metadata.last_sequence_number = 0;
+  metadata.next_row_id = 110;
+  EXPECT_THAT(metadata.Validate(), HasErrorMessage("last-sequence-number"));
+  metadata.last_sequence_number = 1;
+  metadata.next_row_id = 99;
+  EXPECT_THAT(metadata.Validate(), HasErrorMessage("next-row-id"));
+
+  // Added rows may overestimate assignments, and expired snapshots may have
+  // advanced the counters.
+  for (int64_t sequence : {1, 2}) {
+    for (int64_t next_row_id : {100, 105, 120}) {
+      SCOPED_TRACE(sequence);
+      SCOPED_TRACE(next_row_id);
+      metadata.last_sequence_number = sequence;
+      metadata.next_row_id = next_row_id;
+      EXPECT_THAT(metadata.Validate(), IsOk());
+    }
+  }
+}
+
+TEST(MetadataSerdeTest, V4RejectsInvalidSnapshotRoots) {
+  for (const auto* field :
+       {"root-size-in-bytes", "sequence-number", "first-row-id", "added-rows"}) {
+    for (bool missing : {false, true}) {
+      SCOPED_TRACE(field);
+      SCOPED_TRACE(missing);
+      auto json = RootManifestSnapshotJson();
+      if (missing) {
+        json.erase(field);
+      } else {
+        json[field] = -1;
+      }
+      ICEBERG_UNWRAP_OR_FAIL(auto snapshot, SnapshotFromJson(json));
+      EXPECT_THAT(snapshot->Validate(), HasErrorMessage(field));
+    }
+  }
+}
+
+TEST(MetadataSerdeTest, SnapshotValidationUsesTableFormatVersion) {
+  ICEBERG_UNWRAP_OR_FAIL(std::shared_ptr<Snapshot> root,
+                         SnapshotFromJson(RootManifestSnapshotJson()));
+  EXPECT_THAT(root->Validate(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(std::shared_ptr<Snapshot> legacy, SnapshotFromJson(R"({
+    "snapshot-id": 2, "timestamp-ms": 1000,
+    "manifest-list": "s3://bucket/metadata/legacy.avro"
+  })"_json));
+  TableMetadata metadata{};
+  metadata.table_uuid = "9c12d441-03fe-4693-9a96-a0705ddf69c1";
+  metadata.location = "s3://bucket/table";
+  metadata.current_snapshot_id = kInvalidSnapshotId;
+  metadata.next_row_id = 10;
+  for (int8_t version : {1, 2, 3, 4}) {
+    SCOPED_TRACE(version);
+    metadata.format_version = version;
+    metadata.last_sequence_number = version == 1 ? 0 : 1;
+    metadata.snapshots = {legacy};
+    EXPECT_THAT(metadata.Validate(), IsOk());
+    metadata.snapshots.push_back(root);
+    auto status = metadata.Validate();
+    if (version < kMinFormatVersionRootManifest) {
+      EXPECT_THAT(status, IsError(ErrorKind::kValidationFailed));
+      EXPECT_THAT(status, HasErrorMessage("root-manifest requires format version"));
+    } else {
+      EXPECT_THAT(status, IsOk());
+    }
   }
 }
 

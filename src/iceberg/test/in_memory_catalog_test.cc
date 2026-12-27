@@ -42,6 +42,7 @@
 #include "iceberg/test/mock_io.h"
 #include "iceberg/test/test_resource.h"
 #include "iceberg/transaction.h"
+#include "iceberg/transform.h"
 #include "iceberg/update/update_properties.h"
 #include "iceberg/util/uuid.h"
 
@@ -215,6 +216,24 @@ INSTANTIATE_TEST_SUITE_P(StagedUpgrades, InMemoryCatalogStagedFormatUpgradeTest,
                            return "V" + std::to_string(info.param) + "ToV3";
                          });
 
+TEST_F(InMemoryCatalogTest, RejectsV4UpgradeWithoutChangingTable) {
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeRequired(1, "id", int64())});
+  TableIdentifier ident{.name = "v3_table"};
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table,
+      catalog_->CreateTable(ident, schema, PartitionSpec::Unpartitioned(),
+                            SortOrder::Unsorted(), GenerateTestTableLocation(ident.name),
+                            {{"format-version", "3"}}));
+  ICEBERG_UNWRAP_OR_FAIL(auto update, table->NewUpdateProperties());
+  update->Set("format-version", "4");
+  EXPECT_THAT(update->Commit(), IsError(ErrorKind::kInvalidArgument));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto loaded, catalog_->LoadTable(ident));
+  EXPECT_EQ(loaded->metadata()->format_version, 3);
+  EXPECT_EQ(loaded->metadata_file_location(), table->metadata_file_location());
+}
+
 class InMemoryCatalogInvalidFormatVersionTest
     : public InMemoryCatalogTest,
       public ::testing::WithParamInterface<std::tuple<bool, std::string>> {};
@@ -313,6 +332,27 @@ TEST_F(InMemoryCatalogTest, RegisterTableNonexistentNamespace) {
   // than the contained bool, so this previously fell through to kUnknownError.
   auto table = catalog_->RegisterTable(table_ident, metadata_location);
   EXPECT_THAT(table, IsError(ErrorKind::kNoSuchNamespace));
+}
+
+TEST_F(InMemoryCatalogTest, RegisterTableDuplicate) {
+  TableIdentifier table_ident{.ns = {}, .name = "t1"};
+
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata,
+                         ReadTableMetadataFromResource("TableMetadataV2Valid.json"));
+  auto table_location = GenerateTestTableLocation(table_ident.name);
+  auto metadata_location = std::format("{}v1.metadata.json", table_location);
+  ASSERT_THAT(TableMetadataUtil::Write(*file_io_, metadata_location, *metadata), IsOk());
+
+  ASSERT_THAT(catalog_->RegisterTable(table_ident, metadata_location), IsOk());
+
+  auto other_location = std::format("{}v2.metadata.json", table_location);
+  ASSERT_THAT(TableMetadataUtil::Write(*file_io_, other_location, *metadata), IsOk());
+  EXPECT_THAT(catalog_->RegisterTable(table_ident, other_location),
+              IsError(ErrorKind::kAlreadyExists));
+
+  // The existing registration is kept.
+  ICEBERG_UNWRAP_OR_FAIL(auto table, catalog_->LoadTable(table_ident));
+  EXPECT_EQ(table->metadata_file_location(), metadata_location);
 }
 
 TEST_F(InMemoryCatalogTest, RefreshTable) {
@@ -467,6 +507,31 @@ TEST_F(InMemoryCatalogTest, StageCreateTable) {
 
   auto commit_res = staged_table2->Commit();
   EXPECT_THAT(commit_res, IsError(ErrorKind::kAlreadyExists));
+}
+
+TEST_F(InMemoryCatalogTest, StageCreatePartitionedTable) {
+  TableIdentifier table_ident{.ns = {}, .name = "t1"};
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeRequired(1, "x", int64())},
+      /*schema_id=*/1);
+  ICEBERG_UNWRAP_OR_FAIL(auto partitioned_spec_unique,
+                         PartitionSpec::Make(0, {PartitionField(1, 1000, "x_bucket",
+                                                                Transform::Bucket(8))}));
+  std::shared_ptr<PartitionSpec> partitioned_spec(std::move(partitioned_spec_unique));
+  auto sort_order = SortOrder::Unsorted();
+
+  // A partitioned staged create must commit the partitioned spec, not
+  // silently fall back to unpartitioned because the spec id is still 0.
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto staged_table,
+      catalog_->StageCreateTable(table_ident, schema, partitioned_spec, sort_order,
+                                 GenerateTestTableLocation(table_ident.name), {}));
+  ICEBERG_UNWRAP_OR_FAIL(auto created_table, staged_table->Commit());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto loaded, catalog_->LoadTable(table_ident));
+  ICEBERG_UNWRAP_OR_FAIL(auto spec, loaded->metadata()->PartitionSpec());
+  EXPECT_EQ(*spec, *partitioned_spec);
+  EXPECT_EQ(loaded->metadata()->last_partition_id, 1000);
 }
 
 TEST_F(InMemoryCatalogTest, DropTable) {

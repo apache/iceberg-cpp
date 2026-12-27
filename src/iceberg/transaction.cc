@@ -444,6 +444,9 @@ Status Transaction::ApplyUpdateSchema(UpdateSchema& update) {
   if (!result.updated_props.empty()) {
     ctx_->metadata_builder->SetProperties(result.updated_props);
   }
+  if (!result.removed_props.empty()) {
+    ctx_->metadata_builder->RemoveProperties(result.removed_props);
+  }
   ICEBERG_RETURN_UNEXPECTED(ctx_->metadata_builder->CheckErrors());
 
   return {};

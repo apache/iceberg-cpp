@@ -324,6 +324,31 @@ TEST_P(TableScanTest, UseRefPreservesInt64SnapshotIds) {
   EXPECT_EQ(snapshot->snapshot_id, kLargeSnapshotId);
 }
 
+TEST_P(TableScanTest, SnapshotSchemaFallsBackOnlyWhenIdIsMissing) {
+  auto current_schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeRequired(1, "renamed_id", int32()),
+                               SchemaField::MakeRequired(2, "data", string())},
+      /*schema_id=*/1);
+  table_metadata_->schemas.push_back(current_schema);
+  table_metadata_->current_schema_id = current_schema->schema_id();
+
+  auto scan_schema = [&](std::optional<int32_t> schema_id) -> Result<int32_t> {
+    table_metadata_->snapshots.front()->schema_id = schema_id;
+    ICEBERG_ASSIGN_OR_RAISE(auto builder,
+                            MakeScanBuilder<DataTableScan>(table_metadata_));
+    builder->UseSnapshot(table_metadata_->current_snapshot_id);
+    ICEBERG_ASSIGN_OR_RAISE(auto scan, builder->Build());
+    ICEBERG_ASSIGN_OR_RAISE(auto schema, scan->schema());
+    return schema->schema_id();
+  };
+
+  EXPECT_THAT(scan_schema(std::nullopt),
+              HasValue(::testing::Eq(current_schema->schema_id())));
+  EXPECT_THAT(scan_schema(Schema::kInitialSchemaId),
+              HasValue(::testing::Eq(Schema::kInitialSchemaId)));
+  EXPECT_THAT(scan_schema(999), IsError(ErrorKind::kNotFound));
+}
+
 TEST_P(TableScanTest, IncludeColumnStatsUsesFinalSnapshotSchema) {
   constexpr int64_t kBaseSnapshotId = 1000L;
   constexpr int64_t kEvolvedSnapshotId = 2000L;

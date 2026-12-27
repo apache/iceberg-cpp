@@ -18,8 +18,11 @@
  */
 #include "iceberg/snapshot.h"
 
+#include <string>
+
 #include <gtest/gtest.h>
 
+#include "iceberg/test/matchers.h"
 #include "iceberg/util/timepoint.h"
 
 namespace iceberg {
@@ -118,6 +121,20 @@ TEST_F(SnapshotTest, EqualityComparison) {
 
   EXPECT_EQ(snapshot1, snapshot2);
   EXPECT_NE(snapshot1, snapshot3);
+}
+
+TEST_F(SnapshotTest, ReadingRootManifestsIsNotSupported) {
+  Snapshot snapshot{.snapshot_id = 1,
+                    .sequence_number = 1,
+                    .timestamp_ms = TimePointMsFromUnixMs(1000),
+                    .summary = summary1,
+                    .schema_id = 0,
+                    .first_row_id = 0,
+                    .added_rows = 10,
+                    .root_manifest = "metadata/root.avro",
+                    .root_size_in_bytes = 4096};
+  EXPECT_THAT(SnapshotReader(&snapshot).Manifests(nullptr),
+              IsError(ErrorKind::kNotSupported));
 }
 
 }  // namespace iceberg

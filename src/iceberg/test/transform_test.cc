@@ -1162,8 +1162,7 @@ TEST_F(TransformProjectTest, BucketProjectWithMatchingTransformedChild) {
   // The predicate's term should be a transform
   EXPECT_EQ(bound_pred->term()->kind(), Term::Kind::kTransform);
 
-  // When the transform matches, Project should use RemoveTransform and return the
-  // predicate
+  // The partition value already includes the matching transform.
   ICEBERG_UNWRAP_OR_FAIL(auto projected,
                          partition_transform->Project("part", bound_pred));
   ASSERT_NE(projected, nullptr);

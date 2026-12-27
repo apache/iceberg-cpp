@@ -39,6 +39,13 @@ constexpr int64_t kInvalidSchemaId = -1;
 /// adapter.
 constexpr int64_t kUnassignedSequenceNumber = -1;
 
+constexpr int8_t kMinFormatVersionRowLineage = 3;
+constexpr int8_t kMinFormatVersionDefaultValues = 3;
+constexpr int8_t kMinFormatVersionOptionalLocation = 4;
+constexpr int8_t kMinFormatVersionRootManifest = 4;
+constexpr int8_t kMinFormatVersionMonotonicTimestamps = 4;
+constexpr int8_t kMinFormatVersionConstraints = 4;
+
 // TODO(gangwu): move other commonly used constants here.
 
 }  // namespace iceberg

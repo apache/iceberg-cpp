@@ -19,8 +19,6 @@
 
 #include "iceberg/update/replace_partitions.h"
 
-#include <string_view>
-
 #include "iceberg/expression/expressions.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/snapshot.h"
@@ -87,22 +85,7 @@ Result<std::vector<ManifestFile>> ReplacePartitions::Apply(
     ICEBERG_RETURN_UNEXPECTED(DeleteByRowFilter(Expressions::AlwaysTrue()));
   }
 
-  auto result = MergingSnapshotUpdate::Apply(metadata_to_update, snapshot);
-  if (result.has_value()) {
-    return result;
-  }
-  // Translate append-only conflicts to the ReplacePartitions error.
-  constexpr std::string_view kFailAnyDeletePrefix =
-      "Operation would delete existing data: ";
-  const Error& error = result.error();
-  if (error.kind == ErrorKind::kValidationFailed &&
-      error.message.starts_with(kFailAnyDeletePrefix)) {
-    std::string_view partition_path{error.message};
-    partition_path.remove_prefix(kFailAnyDeletePrefix.size());
-    return ValidationFailed(
-        "Cannot commit file that conflicts with existing partition: {}", partition_path);
-  }
-  return result;
+  return MergingSnapshotUpdate::Apply(metadata_to_update, snapshot);
 }
 
 Status ReplacePartitions::Validate(const TableMetadata& current_metadata,

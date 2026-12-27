@@ -479,30 +479,54 @@ class ProjectionUtil {
     }
   }
 
- public:
-  static Result<std::unique_ptr<UnboundPredicate>> IdentityProject(
-      std::string_view name, const std::shared_ptr<BoundPredicate>& pred) {
-    ICEBERG_ASSIGN_OR_RAISE(auto ref, NamedReference::Make(std::string(name)));
-    switch (pred->kind()) {
-      case BoundPredicate::Kind::kUnary: {
-        return UnboundPredicateImpl<BoundReference>::Make(pred->op(), std::move(ref));
-      }
-      case BoundPredicate::Kind::kLiteral: {
-        const auto& literalPredicate =
-            internal::checked_pointer_cast<BoundLiteralPredicate>(pred);
-        return UnboundPredicateImpl<BoundReference>::Make(pred->op(), std::move(ref),
-                                                          literalPredicate->literal());
-      }
+  template <typename T>
+  static Result<std::unique_ptr<UnboundPredicate>> CopyPredicate(
+      const BoundPredicate& pred, std::unique_ptr<T> term) {
+    using UnboundPred = UnboundPredicateImpl<typename T::BoundType>;
+    switch (pred.kind()) {
+      case BoundPredicate::Kind::kUnary:
+        return UnboundPred::Make(pred.op(), std::move(term));
+      case BoundPredicate::Kind::kLiteral:
+        return UnboundPred::Make(
+            pred.op(), std::move(term),
+            internal::checked_cast<const BoundLiteralPredicate&>(pred).literal());
       case BoundPredicate::Kind::kSet: {
-        const auto& setPredicate =
-            internal::checked_pointer_cast<BoundSetPredicate>(pred);
-        return UnboundPredicateImpl<BoundReference>::Make(
-            pred->op(), std::move(ref),
-            std::vector<Literal>(setPredicate->literal_set().begin(),
-                                 setPredicate->literal_set().end()));
+        const auto& values =
+            internal::checked_cast<const BoundSetPredicate&>(pred).literal_set();
+        return UnboundPred::Make(pred.op(), std::move(term),
+                                 std::vector<Literal>(values.begin(), values.end()));
       }
     }
     std::unreachable();
+  }
+
+ public:
+  static Result<std::unique_ptr<UnboundPredicate>> ProjectReference(
+      std::string_view name, const BoundPredicate& pred) {
+    ICEBERG_ASSIGN_OR_RAISE(auto ref, NamedReference::Make(std::string(name)));
+    return CopyPredicate(pred, std::move(ref));
+  }
+
+  static Result<std::unique_ptr<UnboundPredicate>> ProjectTransformPredicate(
+      const Transform& partition, std::string_view name, const BoundPredicate& pred) {
+    const auto type = partition.transform_type();
+    if (type == TransformType::kVoid || type == TransformType::kUnknown) {
+      return nullptr;
+    }
+
+    const auto& transform =
+        internal::checked_cast<const BoundTransform&>(*pred.term()).transform();
+    if (partition == *transform) {
+      return ProjectReference(name, pred);
+    }
+    if (type != TransformType::kIdentity) {
+      return nullptr;
+    }
+
+    // Identity stores the source value, so keep the transform on the partition field.
+    ICEBERG_ASSIGN_OR_RAISE(auto ref, NamedReference::Make(std::string(name)));
+    ICEBERG_ASSIGN_OR_RAISE(auto term, UnboundTransform::Make(std::move(ref), transform));
+    return CopyPredicate(pred, std::move(term));
   }
 
   static Result<std::unique_ptr<UnboundPredicate>> BucketProject(
@@ -611,31 +635,6 @@ class ProjectionUtil {
     }
 
     return nullptr;
-  }
-
-  static Result<std::unique_ptr<UnboundPredicate>> RemoveTransform(
-      std::string_view name, const std::shared_ptr<BoundPredicate>& pred) {
-    ICEBERG_ASSIGN_OR_RAISE(auto ref, NamedReference::Make(std::string(name)));
-    switch (pred->kind()) {
-      case BoundPredicate::Kind::kUnary: {
-        return UnboundPredicateImpl<BoundReference>::Make(pred->op(), std::move(ref));
-      }
-      case BoundPredicate::Kind::kLiteral: {
-        const auto& literalPredicate =
-            internal::checked_pointer_cast<BoundLiteralPredicate>(pred);
-        return UnboundPredicateImpl<BoundReference>::Make(pred->op(), std::move(ref),
-                                                          literalPredicate->literal());
-      }
-      case BoundPredicate::Kind::kSet: {
-        const auto& setPredicate =
-            internal::checked_pointer_cast<BoundSetPredicate>(pred);
-        return UnboundPredicateImpl<BoundReference>::Make(
-            pred->op(), std::move(ref),
-            std::vector<Literal>(setPredicate->literal_set().begin(),
-                                 setPredicate->literal_set().end()));
-      }
-    }
-    std::unreachable();
   }
 
   static Result<std::unique_ptr<UnboundPredicate>> BucketProjectStrict(

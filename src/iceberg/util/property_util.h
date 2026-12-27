@@ -30,6 +30,7 @@
 
 #include "iceberg/iceberg_export.h"
 #include "iceberg/result.h"
+#include "iceberg/type_fwd.h"
 
 namespace iceberg {
 
@@ -38,7 +39,13 @@ class ICEBERG_EXPORT PropertyUtil {
   static Status ValidateCommitProperties(
       const std::unordered_map<std::string, std::string>& properties);
 
-  /// \brief Read a signed 64-bit property, returning the default when absent.
+  /// \brief Read a signed 32-bit integer, returning the default when absent.
+  /// Accepts a leading '+' or '-'. Errors identify the key without echoing the value.
+  static Result<int32_t> PropertyAsInt32(
+      const std::unordered_map<std::string, std::string>& properties,
+      std::string_view key, int32_t default_value);
+
+  /// \brief Read a signed 64-bit integer with the same rules as PropertyAsInt32.
   static Result<int64_t> PropertyAsInt64(
       const std::unordered_map<std::string, std::string>& properties,
       std::string_view key, int64_t default_value);
@@ -69,6 +76,17 @@ class ICEBERG_EXPORT PropertyUtil {
   static std::optional<bool> PropertyAsOptionalBoolean(
       const std::unordered_map<std::string, std::string>& properties,
       std::string_view key);
+
+  /// \brief Return a copy of properties with per-column keys updated for a new schema.
+  ///
+  /// \param properties The original property map.
+  /// \param old_schema The schema that the per-column keys in properties refer to.
+  /// \param new_schema The schema that the per-column keys in the result refer to.
+  /// \return A new map with the updated and unchanged properties, without the keys of
+  /// deleted columns.
+  static Result<std::unordered_map<std::string, std::string>> ApplySchemaChanges(
+      const std::unordered_map<std::string, std::string>& properties,
+      const Schema& old_schema, const Schema& new_schema);
 };
 
 }  // namespace iceberg

@@ -72,10 +72,10 @@ class ICEBERG_REST_EXPORT RestCatalogProperties
       "rest-scan-planning.poll-num-retries", 10};
   /// \brief The prefix for HTTP headers.
   inline static constexpr std::string_view kHeaderPrefix = "header.";
-  /// \brief HTTP connection timeout in milliseconds, matching Java REST clients.
+  /// \brief HTTP connection timeout in milliseconds. Zero uses the libcurl default.
   inline static Entry<int64_t> kClientConnectionTimeoutMs{
       "rest.client.connection-timeout-ms", 0};
-  /// \brief HTTP socket/read timeout in milliseconds, matching Java REST clients.
+  /// \brief Total timeout per HTTP attempt in milliseconds. Zero disables the timeout.
   inline static Entry<int64_t> kClientSocketTimeoutMs{"rest.client.socket-timeout-ms", 0};
 
   /// \brief Whether server configuration may select the OAuth2 token endpoint.

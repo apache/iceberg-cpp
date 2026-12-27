@@ -21,7 +21,7 @@ on:
   issue_comment:  # zizmor: ignore[dangerous-triggers]
     types: [created]
   workflow_run:  # zizmor: ignore[dangerous-triggers]
-    workflows: [AWS, Hive, SQL Catalog]
+    workflows: [AWS, Hive, SQL Catalog, Source Archive RAT]
     types: [completed]
 
 permissions: {}
@@ -50,6 +50,7 @@ jobs:
             '/ci aws') workflow=on_demand_aws.yml ;;
             '/ci hive') workflow=on_demand_hive.yml ;;
             '/ci sql') workflow=on_demand_sql.yml ;;
+            '/ci rat') workflow=on_demand_rat.yml ;;
             *) exit 0 ;;
           esac
 

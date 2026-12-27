@@ -113,6 +113,7 @@ cmake --install build
 | `ICEBERG_BUILD_TESTS` | `ON` | Build tests |
 | `ICEBERG_BUILD_BUNDLE` | `ON` | Build the battery-included library |
 | `ICEBERG_BUILD_REST` | `ON` | Build REST catalog client |
+| `ICEBERG_BUILD_CLI` | `OFF` | Build [iceberg-cli](tools/cli/README.md) for browsing REST catalogs and previewing tables |
 | `ICEBERG_BUILD_REST_INTEGRATION_TESTS` | `OFF` | Build REST catalog integration tests |
 | `ICEBERG_BUILD_VERIFICATION_TESTS` | `OFF` | Build conformance tests over the apache/iceberg-verification fixtures |
 | `ICEBERG_SPDLOG` | `ON` | Use spdlog as the default logging backend |

@@ -439,6 +439,25 @@ TEST_F(OverwriteFilesTest, StrictRangeByProjection) {
   EXPECT_THAT(op->Commit(), IsOk());
 }
 
+TEST_F(OverwriteFilesTest, StrictRangeByTransformOnIdentityPartition) {
+  ICEBERG_UNWRAP_OR_FAIL(auto op, NewOverwrite());
+  op->OverwriteByRowFilter(Expressions::Equal<BoundTransform>(
+      Expressions::Truncate("x", 10), Literal::Long(10)));
+  op->AddFile(MakeDataFile("/data/x10.parquet", 10L));
+  op->AddFile(MakeDataFile("/data/x15.parquet", 15L));
+  op->ValidateAddedFilesMatchOverwriteFilter();
+  EXPECT_THAT(op->Commit(), IsOk());
+}
+
+TEST_F(OverwriteFilesTest, StrictRangeRejectsNonMatchingTransformOnIdentityPartition) {
+  ICEBERG_UNWRAP_OR_FAIL(auto op, NewOverwrite());
+  op->OverwriteByRowFilter(Expressions::GreaterThan<BoundTransform>(
+      Expressions::Truncate("x", 10), Literal::Long(5)));
+  op->AddFile(MakeDataFile("/data/x7.parquet", 7L));
+  op->ValidateAddedFilesMatchOverwriteFilter();
+  EXPECT_THAT(op->Commit(), IsError(ErrorKind::kValidationFailed));
+}
+
 TEST_F(OverwriteFilesTest, StrictRangeByMetrics) {
   ICEBERG_UNWRAP_OR_FAIL(auto op, NewOverwrite());
   op->OverwriteByRowFilter(Expressions::Equal("y", Literal::Long(5L)));

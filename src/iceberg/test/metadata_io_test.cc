@@ -17,7 +17,9 @@
  * under the License.
  */
 
+#include <cstdint>
 #include <filesystem>
+#include <vector>
 
 #include <arrow/filesystem/localfs.h>
 #include <arrow/io/compressed.h>
@@ -100,6 +102,33 @@ TEST_F(MetadataIOTest, ReadWriteMetadata) {
   EXPECT_EQ(*metadata_read, metadata);
 }
 
+TEST_F(MetadataIOTest, MissingOrNullTableUuid) {
+  auto metadata = PrepareMetadata();
+  for (int8_t version : {1, 2, 3}) {
+    SCOPED_TRACE(static_cast<int>(version));
+    metadata.format_version = version;
+    ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(metadata));
+    for (bool explicit_null : {false, true}) {
+      SCOPED_TRACE(explicit_null);
+      if (explicit_null) {
+        json["table-uuid"] = nullptr;
+      } else {
+        json.erase("table-uuid");
+      }
+      ICEBERG_UNWRAP_OR_FAIL(auto decoded, TableMetadataFromJson(json));
+      EXPECT_TRUE(decoded->table_uuid.empty());
+      ASSERT_THAT(io_->WriteFile(temp_filepath_, json.dump()), IsOk());
+      auto read = TableMetadataUtil::Read(*io_, temp_filepath_);
+      if (version == 1) {
+        EXPECT_THAT(read, IsOk());
+      } else {
+        EXPECT_THAT(read, IsError(ErrorKind::kValidationFailed));
+        EXPECT_THAT(read, HasErrorMessage("table-uuid"));
+      }
+    }
+  }
+}
+
 TEST_F(MetadataIOTest, ValidatesMetadataOnReadAndWriteOutsideJsonSerde) {
   auto metadata = PrepareMetadata();
   metadata.format_version = 2;
@@ -114,6 +143,28 @@ TEST_F(MetadataIOTest, ValidatesMetadataOnReadAndWriteOutsideJsonSerde) {
   auto read = TableMetadataUtil::Read(*io_, temp_filepath_);
   EXPECT_THAT(read, IsError(ErrorKind::kValidationFailed));
   EXPECT_THAT(read, HasErrorMessage("last-sequence-number"));
+}
+
+TEST_F(MetadataIOTest, V4RejectsWritingIdentifierFieldsWithoutMigration) {
+  for (bool historical_schema : {false, true}) {
+    SCOPED_TRACE(historical_schema);
+    auto metadata = PrepareMetadata();
+    metadata.format_version = 4;
+    metadata.location = "s3://bucket/table";
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto schema, Schema::Make({SchemaField::MakeRequired(1, "x", int64())},
+                                  historical_schema ? 0 : metadata.current_schema_id,
+                                  std::vector<int32_t>{1}));
+    if (historical_schema) {
+      metadata.schemas.push_back(std::move(schema));
+    } else {
+      metadata.schemas[0] = std::move(schema);
+    }
+    auto result = TableMetadataUtil::Write(*io_, temp_filepath_, metadata);
+    EXPECT_THAT(result, IsError(ErrorKind::kNotSupported));
+    EXPECT_THAT(result, HasErrorMessage("identifier-field-ids"));
+    EXPECT_FALSE(std::filesystem::exists(temp_filepath_));
+  }
 }
 
 TEST_F(MetadataIOTest, ReadWriteCompressedMetadata) {
