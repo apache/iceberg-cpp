@@ -473,6 +473,15 @@ Status ParsePartitionValues(ArrowArrayView* view, int64_t row_idx,
       partition.AddValue(
           Literal::String(std::string(str_value.data, str_value.size_bytes)));
     } break;
+    case ArrowType::NANOARROW_TYPE_FIXED_SIZE_BINARY: {
+      const auto bytes = ArrowArrayViewGetBytesUnsafe(view, row_idx);
+      ICEBERG_ASSIGN_OR_RAISE(
+          auto value,
+          Literal::Deserialize(
+              {bytes.data.as_uint8, static_cast<size_t>(bytes.size_bytes)}, field_type));
+      partition.AddValue(std::move(value));
+      break;
+    }
     case ArrowType::NANOARROW_TYPE_BINARY: {
       auto buf_value = ArrowArrayViewGetBytesUnsafe(view, row_idx);
       partition.AddValue(Literal::Binary(std::vector<uint8_t>(
