@@ -390,8 +390,9 @@ Result<bool> ManifestFilterManager::ShouldDelete(const ManifestEntry& entry,
 
 bool ManifestFilterManager::CanTrustManifestReferences(
     std::span<const ManifestFile>) const {
-  // TODO(Guotao): add DataFile manifest locations and use them to skip unrelated
-  // manifests. Until then, take the conservative path.
+  // TODO(manifest): Add manifest locations to DataFile to skip unrelated manifests.
+  // The input can mix data and delete manifests, so check references only against
+  // manifests matching manifest_content_.
   return false;
 }
 

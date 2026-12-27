@@ -255,17 +255,17 @@ Result<SnapshotReader::ManifestsCache> SnapshotReader::InitManifestsCache(
 
   // Partition manifests: data manifests first, then delete manifests
   // First pass: collect data manifests
-  for (const auto& manifest_file : manifest_files) {
+  for (auto& manifest_file : manifest_files) {
     if (manifest_file.content == ManifestContent::kData) {
-      manifests.push_back(manifest_file);
+      manifests.push_back(std::move(manifest_file));
     }
   }
   size_t data_manifests_count = manifests.size();
 
   // Second pass: append delete manifests
-  for (const auto& manifest_file : manifest_files) {
+  for (auto& manifest_file : manifest_files) {
     if (manifest_file.content == ManifestContent::kDeletes) {
-      manifests.push_back(manifest_file);
+      manifests.push_back(std::move(manifest_file));
     }
   }
 
