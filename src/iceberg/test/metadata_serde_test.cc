@@ -588,10 +588,17 @@ TEST(MetadataSerdeTest, V4OptionalLocation) {
   metadata->format_version = 4;
   ICEBERG_UNWRAP_OR_FAIL(auto located, ToJson(*metadata));
   EXPECT_EQ(located.at("location"), metadata->location);
+  EXPECT_THAT(TableLocationFromJson(located, 4),
+              HasValue(testing::Eq(metadata->location)));
 
   metadata->location.clear();
   ICEBERG_UNWRAP_OR_FAIL(auto unlocated, ToJson(*metadata));
   EXPECT_FALSE(unlocated.contains("location"));
+  EXPECT_THAT(TableLocationFromJson(unlocated, 4), HasValue(testing::Eq("")));
+  unlocated["location"] = nullptr;
+  EXPECT_THAT(TableLocationFromJson(unlocated, 4), HasValue(testing::Eq("")));
+  unlocated["location"] = "";
+  EXPECT_THAT(TableLocationFromJson(unlocated, 4), IsError(ErrorKind::kJsonParseError));
 }
 
 TEST(MetadataSerdeTest, EarlierVersionsRequireLocation) {
@@ -603,6 +610,8 @@ TEST(MetadataSerdeTest, EarlierVersionsRequireLocation) {
     metadata->format_version = version;
     ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(*metadata));
     EXPECT_EQ(json.at("location"), "");
+    ICEBERG_UNWRAP_OR_FAIL(auto parsed, TableMetadataFromJson(json));
+    EXPECT_TRUE(parsed->location.empty());
     json.erase("location");
     EXPECT_THAT(TableMetadataFromJson(json), HasErrorMessage("Missing 'location'"));
     json["location"] = nullptr;
