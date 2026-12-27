@@ -20,12 +20,16 @@
 #include "iceberg/util/task_group.h"
 
 #include <atomic>
+#include <chrono>
 #include <concepts>
 #include <functional>
+#include <future>
 #include <memory>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include "iceberg/result.h"
@@ -257,6 +261,42 @@ TEST(TaskGroupTest, ParallelSubmitErrors) {
   EXPECT_THAT(status, HasErrorMessage("executor busy"));
   EXPECT_EQ(call_count.load(std::memory_order_relaxed), 0);
   EXPECT_EQ(executor.submit_count(), 2);
+}
+
+TEST(TaskGroupTest, DrainsAcceptedTasksWhenSubmitThrows) {
+  std::promise<void> release;
+  std::promise<void> rejected;
+  test::ThreadExecutor workers;
+  test::MockExecutor executor;
+  auto submit = [&](ExecutorTask task) { return workers.Submit(std::move(task)); };
+  EXPECT_CALL(executor, Submit)
+      .WillOnce(submit)
+      .WillOnce([&](ExecutorTask) -> Status {
+        rejected.set_value();
+        throw std::runtime_error("executor busy");
+      })
+      .WillOnce(submit);
+
+  TaskGroup group;
+  group.SetExecutor(std::ref(executor));
+  group.Submit([ready = release.get_future()]() -> Status {
+    ready.wait();
+    return {};
+  });
+  group.Submit([]() -> Status { return {}; });
+  group.Submit([]() -> Status { return IOError("third task failed"); });
+
+  auto run = std::async(std::launch::async, [&] { return std::move(group).Run(); });
+  const auto submitted = rejected.get_future().wait_for(std::chrono::seconds(5));
+  const auto returned = run.wait_for(std::chrono::milliseconds(100));
+  release.set_value();
+
+  EXPECT_EQ(submitted, std::future_status::ready);
+  EXPECT_EQ(returned, std::future_status::timeout);
+  auto status = run.get();
+  EXPECT_THAT(status, IsError(ErrorKind::kUnknownError));
+  EXPECT_THAT(status, HasErrorMessage("executor busy"));
+  EXPECT_THAT(status, HasErrorMessage("third task failed"));
 }
 
 TEST(TaskGroupTest, RetriesTasks) {
