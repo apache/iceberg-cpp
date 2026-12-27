@@ -593,6 +593,10 @@ INSTANTIATE_TEST_SUITE_P(
                      {128, 9, 230, 124, 10, 0, 0, 0},
                      Literal::Timestamp(45045123456),
                      timestamp()},
+        LiteralParam{"TimestampNs",
+                     {1, 0, 0, 0, 0, 0, 0, 0},
+                     Literal::TimestampNs(1),
+                     timestamp_ns()},
 
         LiteralParam{"TimestampTzEpoch",
                      {0, 0, 0, 0, 0, 0, 0, 0},
@@ -650,33 +654,17 @@ TEST(LiteralSerDeTest, TypePromotion) {
   EXPECT_DOUBLE_EQ(std::get<double>(double_result->value()), 1.0);
 }
 
-TEST(LiteralSerDeTest, DatePromotion) {
-  for (const auto& type :
-       std::vector<std::shared_ptr<PrimitiveType>>{timestamp(), timestamp_ns()}) {
-    const auto units_per_day = type->type_id() == TypeId::kTimestamp
-                                   ? internal::kMicrosPerDay
-                                   : internal::kNanosPerDay;
-    const auto max_days =
-        static_cast<int32_t>(std::numeric_limits<int64_t>::max() / units_per_day);
-    for (int32_t days : {-max_days, -1, 0, 1, max_days}) {
-      ICEBERG_UNWRAP_OR_FAIL(auto bytes, Literal::Date(days).Serialize());
-      ICEBERG_UNWRAP_OR_FAIL(auto decoded, Literal::Deserialize(bytes, type));
-      EXPECT_EQ(std::get<int64_t>(decoded.value()), days * units_per_day);
-    }
-    for (int32_t days : {-max_days - 1, max_days + 1}) {
-      ICEBERG_UNWRAP_OR_FAIL(auto bytes, Literal::Date(days).Serialize());
-      EXPECT_THAT(Literal::Deserialize(bytes, type),
-                  IsError(ErrorKind::kInvalidArgument));
-    }
-  }
-}
-
-TEST(LiteralSerDeTest, FourByteTemporalValuesRequireDatePromotion) {
+TEST(LiteralSerDeTest, RejectFourByteTemporalBounds) {
   ICEBERG_UNWRAP_OR_FAIL(auto bytes, Literal::Date(1).Serialize());
-  for (const auto& type : std::vector<std::shared_ptr<PrimitiveType>>{
-           time(), timestamp_tz(), timestamptz_ns()}) {
-    EXPECT_THAT(Literal::Deserialize(bytes, type), IsError(ErrorKind::kInvalidArgument));
-  }
+  EXPECT_THAT(Literal::Deserialize(bytes, timestamp()),
+              IsError(ErrorKind::kNotSupported));
+  EXPECT_THAT(Literal::Deserialize(bytes, timestamp_ns()),
+              IsError(ErrorKind::kNotSupported));
+  EXPECT_THAT(Literal::Deserialize(bytes, time()), IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(Literal::Deserialize(bytes, timestamp_tz()),
+              IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(Literal::Deserialize(bytes, timestamptz_ns()),
+              IsError(ErrorKind::kInvalidArgument));
 }
 
 // Instantiate parameterized tests
