@@ -381,7 +381,7 @@ TEST(MetadataCacheTest, ReadAndSeekOnWarmCachedStream) {
 TEST(MetadataCacheTest, ParsesJavaCompatibleProperties) {
   auto properties =
       ContentCacheProperties::FromMap({{"io.manifest.cache-enabled", "TrUe"},
-                                       {"io.manifest.cache.max-total-bytes", "200"},
+                                       {"io.manifest.cache.max-total-bytes", "+200"},
                                        {"io.manifest.cache.max-content-length", "50"}});
   auto storage = std::make_shared<MockFileIO>();
   ICEBERG_UNWRAP_OR_FAIL(auto cache, internal::ContentCache::Make(storage, properties));
@@ -410,13 +410,16 @@ TEST(MetadataCacheTest, UsesJavaCompatibleDefaults) {
   }
 }
 
-TEST(MetadataCacheTest, InvalidNumericPropertyErrorIncludesPropertyName) {
-  auto properties =
-      ContentCacheProperties::FromMap({{"io.manifest.cache-enabled", "true"},
-                                       {"io.manifest.cache.max-total-bytes", "invalid"}});
-  auto cache = internal::ContentCache::Make(std::make_shared<MockFileIO>(), properties);
-  EXPECT_THAT(cache, IsError(ErrorKind::kInvalidArgument));
-  EXPECT_THAT(cache, HasErrorMessage("io.manifest.cache.max-total-bytes"));
+TEST(MetadataCacheTest, InvalidNumericPropertyErrorOmitsValue) {
+  const auto& key = ContentCacheProperties::kMaxTotalBytes.key();
+  for (const auto* value : {"secret-value", "-123"}) {
+    auto properties = ContentCacheProperties::FromMap(
+        {{"io.manifest.cache-enabled", "true"}, {key, value}});
+    auto cache = internal::ContentCache::Make(std::make_shared<MockFileIO>(), properties);
+    EXPECT_THAT(cache, IsError(ErrorKind::kInvalidArgument));
+    EXPECT_THAT(cache, HasErrorMessage(key));
+    EXPECT_THAT(cache, ::testing::Not(HasErrorMessage(value)));
+  }
 }
 
 TEST(MetadataCacheTest, IgnoresInvalidTuningPropertiesWhenDisabled) {

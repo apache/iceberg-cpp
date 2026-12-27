@@ -19,6 +19,7 @@
 
 #include "iceberg/util/property_util.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -59,6 +60,35 @@ SchemaField MapToStruct(int32_t id, std::string_view name) {
 }
 
 }  // namespace
+
+TEST(PropertyUtilTest, ReadsSignedIntegers) {
+  using ::testing::Eq;
+  EXPECT_THAT(PropertyUtil::PropertyAsInt32({}, kKey, 7), HasValue(Eq(7)));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt64({}, kKey, 8), HasValue(Eq(8)));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt32(Properties("+2147483647"), kKey, 0),
+              HasValue(Eq(INT32_MAX)));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt32(Properties("-2147483648"), kKey, 0),
+              HasValue(Eq(INT32_MIN)));
+  const auto large = Properties("+2147483648");
+  EXPECT_THAT(PropertyUtil::PropertyAsInt32(large, kKey, 0),
+              IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt64(large, kKey, 0), HasValue(Eq(2147483648LL)));
+}
+
+TEST(PropertyUtilTest, InvalidIntegersReportOnlyThePropertyName) {
+  const auto check = [](auto read) {
+    for (const char* value : {"", "+", "+-0", "++1", "1.5", "1secret", " 1",
+                              "+9223372036854775808", "-9223372036854775809"}) {
+      SCOPED_TRACE(value);
+      auto result = read(Properties(value), kKey, 0);
+      ASSERT_THAT(result, IsError(ErrorKind::kInvalidArgument));
+      EXPECT_EQ(result.error().message,
+                "Invalid integer value for property 'test.enabled'");
+    }
+  };
+  check(PropertyUtil::PropertyAsInt32);
+  check(PropertyUtil::PropertyAsInt64);
+}
 
 TEST(PropertyUtilTest, BooleanDefaultsWhenPropertyIsAbsent) {
   const std::unordered_map<std::string, std::string> empty;

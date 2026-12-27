@@ -33,37 +33,54 @@
 
 namespace iceberg {
 
+namespace {
+
+template <typename Int>
+Result<Int> PropertyAsInteger(
+    const std::unordered_map<std::string, std::string>& properties, std::string_view key,
+    Int default_value) {
+  auto it = properties.find(std::string(key));
+  if (it == properties.end()) {
+    return default_value;
+  }
+
+  std::string_view value = it->second;
+  // Java accepts a leading '+'. Only strip it before a digit so "+-1" stays invalid.
+  if (value.size() > 1 && value[0] == '+' && value[1] >= '0' && value[1] <= '9') {
+    value.remove_prefix(1);
+  }
+  auto result = StringUtils::ParseNumber<Int>(value);
+  // The parser's error includes the raw property value.
+  ICEBERG_PRECHECK(result.has_value(), "Invalid integer value for property '{}'", key);
+  return result;
+}
+
+}  // namespace
+
 Status PropertyUtil::ValidateCommitProperties(
     const std::unordered_map<std::string, std::string>& properties) {
   for (const auto& property : TableProperties::commit_properties()) {
     if (auto it = properties.find(property); it != properties.end()) {
-      auto parsed_result = StringUtils::ParseNumber<int32_t>(it->second);
-      if (!parsed_result) {
-        return ValidationFailed("Table property {} must have integer value, but got {}",
-                                property, it->second);
-      }
-      const auto parsed = *parsed_result;
-      if (parsed < 0) {
-        return ValidationFailed(
-            "Table property {} must have non negative integer value, but got {}",
-            property, parsed);
+      auto parsed = StringUtils::ParseNumber<int32_t>(it->second);
+      if (!parsed || *parsed < 0) {
+        return ValidationFailed("Table property '{}' must be a non-negative integer",
+                                property);
       }
     }
   }
   return {};
 }
 
+Result<int32_t> PropertyUtil::PropertyAsInt32(
+    const std::unordered_map<std::string, std::string>& properties, std::string_view key,
+    int32_t default_value) {
+  return PropertyAsInteger(properties, key, default_value);
+}
+
 Result<int64_t> PropertyUtil::PropertyAsInt64(
     const std::unordered_map<std::string, std::string>& properties, std::string_view key,
     int64_t default_value) {
-  auto it = properties.find(std::string(key));
-  if (it == properties.end()) {
-    return default_value;
-  }
-  auto result = StringUtils::ParseNumber<int64_t>(it->second);
-  ICEBERG_PRECHECK(result.has_value(), "Invalid numeric value '{}' for property '{}': {}",
-                   it->second, key, result.error().message);
-  return result;
+  return PropertyAsInteger(properties, key, default_value);
 }
 
 bool PropertyUtil::PropertyAsBoolean(
