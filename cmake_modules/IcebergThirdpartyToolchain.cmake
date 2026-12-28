@@ -86,6 +86,7 @@ endfunction()
 # ICEBERG_UTF8PROC_URL       - utf8proc tarball URL
 # ICEBERG_NLOHMANN_JSON_URL  - nlohmann-json tarball URL
 # ICEBERG_ZSTD_URL           - zstd tarball URL
+# ICEBERG_DATASKETCHES_URL   - Apache DataSketches C++ source zip URL
 # ICEBERG_SPDLOG_URL         - spdlog git repository URL
 # ICEBERG_CPR_URL            - cpr git repository URL
 # ICEBERG_SQLPP23_URL        - sqlpp23 git repository URL
@@ -147,6 +148,21 @@ if(DEFINED ENV{ICEBERG_ZSTD_URL})
 else()
   set(ZSTD_SOURCE_URL
       "https://github.com/meta/zstd/releases/download/v${ICEBERG_ZSTD_BUILD_VERSION}/zstd-${ICEBERG_ZSTD_BUILD_VERSION}.tar.gz"
+  )
+endif()
+
+set(ICEBERG_DATASKETCHES_MIN_VERSION "5.3.0")
+set(ICEBERG_DATASKETCHES_BUILD_VERSION "5.3.1")
+set(ICEBERG_DATASKETCHES_BUILD_SHA256_CHECKSUM
+    "b143ad058ceb7b41a4e75d391b6d812b692646092a657e194de2eaaab65b0d68")
+
+if(DEFINED ENV{ICEBERG_DATASKETCHES_URL})
+  set(DATASKETCHES_SOURCE_URL "$ENV{ICEBERG_DATASKETCHES_URL}")
+else()
+  set(DATASKETCHES_SOURCE_URL
+      "https://www.apache.org/dyn/closer.lua?action=download&filename=/datasketches/cpp/${ICEBERG_DATASKETCHES_BUILD_VERSION}/apache-datasketches-cpp-${ICEBERG_DATASKETCHES_BUILD_VERSION}-src.zip"
+      "https://downloads.apache.org/datasketches/cpp/${ICEBERG_DATASKETCHES_BUILD_VERSION}/apache-datasketches-cpp-${ICEBERG_DATASKETCHES_BUILD_VERSION}-src.zip"
+      "https://archive.apache.org/dist/datasketches/cpp/${ICEBERG_DATASKETCHES_BUILD_VERSION}/apache-datasketches-cpp-${ICEBERG_DATASKETCHES_BUILD_VERSION}-src.zip"
   )
 endif()
 
@@ -1000,6 +1016,37 @@ function(resolve_zstd_dependency)
 endfunction()
 
 # ----------------------------------------------------------------------
+# Apache DataSketches
+
+function(resolve_datasketches_dependency)
+  prepare_fetchcontent()
+
+  # theta/include has no CMakeLists.txt, so FetchContent only downloads
+  # the sources.
+  fetchcontent_declare(datasketches
+                       ${FC_DECLARE_COMMON_OPTIONS}
+                       URL ${DATASKETCHES_SOURCE_URL}
+                       URL_HASH "SHA256=${ICEBERG_DATASKETCHES_BUILD_SHA256_CHECKSUM}"
+                       SOURCE_SUBDIR
+                       theta/include
+                       FIND_PACKAGE_ARGS
+                       ${ICEBERG_DATASKETCHES_MIN_VERSION}
+                       NAMES
+                       DataSketches
+                       CONFIG)
+  fetchcontent_makeavailable(datasketches)
+
+  if(datasketches_SOURCE_DIR)
+    if(NOT TARGET datasketches)
+      add_library(datasketches INTERFACE IMPORTED)
+      target_include_directories(datasketches
+                                 INTERFACE ${datasketches_SOURCE_DIR}/common/include
+                                           ${datasketches_SOURCE_DIR}/theta/include)
+    endif()
+  endif()
+endfunction()
+
+# ----------------------------------------------------------------------
 # GoogleTest (tests only)
 #
 # GTest is only consumed by the unit tests; it is neither installed nor exported
@@ -1055,6 +1102,7 @@ resolve_nanoarrow_dependency()
 resolve_croaring_dependency()
 resolve_utf8proc_dependency()
 resolve_nlohmann_json_dependency()
+resolve_datasketches_dependency()
 if(ICEBERG_BUILD_BUNDLE AND ICEBERG_ENCRYPTION)
   resolve_openssl_for_encryption()
 endif()
