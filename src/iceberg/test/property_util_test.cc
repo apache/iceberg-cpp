@@ -19,6 +19,7 @@
 
 #include "iceberg/util/property_util.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -36,7 +37,7 @@ namespace iceberg {
 
 namespace {
 
-constexpr std::string_view kKey = "test.property";
+constexpr std::string_view kKey = "test.enabled";
 
 std::unordered_map<std::string, std::string> Properties(std::string_view value) {
   return {{std::string(kKey), std::string(value)}};
@@ -60,23 +61,38 @@ SchemaField MapToStruct(int32_t id, std::string_view name) {
 
 }  // namespace
 
-TEST(PropertyUtilTest, Int64DefaultsOnlyWhenPropertyIsAbsent) {
+TEST(PropertyUtilTest, ReadsSignedIntegers) {
   using ::testing::Eq;
-  EXPECT_THAT(PropertyUtil::PropertyAsInt64({}, kKey, 42), HasValue(Eq(42)));
-  EXPECT_THAT(PropertyUtil::PropertyAsInt64(Properties("0"), kKey, 42), HasValue(Eq(0)));
-  EXPECT_THAT(PropertyUtil::PropertyAsInt64(Properties("-1"), kKey, 42),
-              HasValue(Eq(-1)));
-  EXPECT_THAT(PropertyUtil::PropertyAsInt64(Properties("4294967296"), kKey, 42),
+  EXPECT_THAT(PropertyUtil::PropertyAsInt32({}, kKey, 7), HasValue(Eq(7)));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt64({}, kKey, 8), HasValue(Eq(8)));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt64(Properties("0"), kKey, 8), HasValue(Eq(0)));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt64(Properties("-1"), kKey, 8), HasValue(Eq(-1)));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt64(Properties("4294967296"), kKey, 8),
               HasValue(Eq(4294967296LL)));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt32(Properties("+2147483647"), kKey, 0),
+              HasValue(Eq(INT32_MAX)));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt32(Properties("-2147483648"), kKey, 0),
+              HasValue(Eq(INT32_MIN)));
+  const auto large = Properties("+2147483648");
+  EXPECT_THAT(PropertyUtil::PropertyAsInt32(large, kKey, 0),
+              IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt64(large, kKey, 0), HasValue(Eq(2147483648LL)));
 }
 
-TEST(PropertyUtilTest, Int64RejectsMalformedAndOutOfRangeValues) {
-  for (const auto* value : {"", "12MB", "9223372036854775808", "-9223372036854775809"}) {
-    SCOPED_TRACE(value);
-    auto result = PropertyUtil::PropertyAsInt64(Properties(value), kKey, 42);
-    EXPECT_THAT(result, IsError(ErrorKind::kInvalidArgument));
-    EXPECT_THAT(result, HasErrorMessage(kKey));
-  }
+TEST(PropertyUtilTest, InvalidIntegersReportOnlyThePropertyName) {
+  const auto check = [](auto read) {
+    for (const char* value :
+         {"", "+", "+-0", "++1", "1.5", "1secret", " 1", "12MB", "9223372036854775808",
+          "+9223372036854775808", "-9223372036854775809"}) {
+      SCOPED_TRACE(value);
+      auto result = read(Properties(value), kKey, 0);
+      ASSERT_THAT(result, IsError(ErrorKind::kInvalidArgument));
+      EXPECT_EQ(result.error().message,
+                "Invalid integer value for property 'test.enabled'");
+    }
+  };
+  check(PropertyUtil::PropertyAsInt32);
+  check(PropertyUtil::PropertyAsInt64);
 }
 
 TEST(PropertyUtilTest, BooleanDefaultsWhenPropertyIsAbsent) {

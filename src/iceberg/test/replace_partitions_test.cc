@@ -393,8 +393,8 @@ TEST_F(ReplacePartitionsTest, UnpartitionedFirstThenMixedRejected) {
   EXPECT_THAT(result, HasErrorMessage("Cannot return a single partition spec"));
 }
 
-// ValidateAppendOnly reports the partition that would be replaced.
-TEST_F(ReplacePartitionsTest, AppendOnlyConflictTranslated) {
+// ValidateAppendOnly reports the files that would be replaced.
+TEST_F(ReplacePartitionsTest, AppendOnlyConflictReportsFilePaths) {
   CommitFastAppend(file_a_);
 
   ICEBERG_UNWRAP_OR_FAIL(auto op, NewReplace());
@@ -402,9 +402,8 @@ TEST_F(ReplacePartitionsTest, AppendOnlyConflictTranslated) {
   op->ValidateAppendOnly();
   auto result = op->Commit();
   EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
-  EXPECT_THAT(
-      result,
-      HasErrorMessage("Cannot commit file that conflicts with existing partition: x=1"));
+  EXPECT_THAT(result, HasErrorMessage("Operation would delete existing data: [" +
+                                      file_a_->file_path + "]"));
 }
 
 // ValidateAppendOnly passes when the target partition holds no existing files.

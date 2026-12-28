@@ -146,6 +146,7 @@ add_iceberg_test(expression_test
 add_iceberg_test(encryption_test
                  SOURCES
                  encryption_manager_test.cc
+                 encrypting_file_io_test.cc
                  kms_test.cc
                  standard_key_metadata_test.cc)
 
@@ -339,6 +340,7 @@ if(ICEBERG_BUILD_BUNDLE)
                    update_sort_order_test.cc
                    update_statistics_test.cc
                    overwrite_files_test.cc
+                   reachable_file_util_test.cc
                    replace_partitions_test.cc)
 
   add_iceberg_test(data_test

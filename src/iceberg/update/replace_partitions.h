@@ -120,10 +120,6 @@ class ICEBERG_EXPORT ReplacePartitions : public MergingSnapshotUpdate {
   Status Validate(const TableMetadata& current_metadata,
                   const std::shared_ptr<Snapshot>& snapshot) override;
 
-  /// \brief Apply changes, translating the fail-any-delete error.
-  ///
-  /// Rewrites the delete error raised when ValidateAppendOnly() is set into the
-  /// partition-conflict message.
   Result<std::vector<ManifestFile>> Apply(
       const TableMetadata& current_metadata,
       const std::shared_ptr<Snapshot>& snapshot) override;

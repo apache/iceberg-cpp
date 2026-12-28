@@ -20,6 +20,7 @@ iceberg_install_all_headers(iceberg/encryption
                             encrypted_file.h
                             encrypted_files.h
                             encrypted_key.h
+                            encrypting_file_io.h
                             encryption_key_metadata.h
                             encryption_manager.h
                             key_management_client.h

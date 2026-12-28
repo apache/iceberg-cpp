@@ -39,7 +39,13 @@ class ICEBERG_EXPORT PropertyUtil {
   static Status ValidateCommitProperties(
       const std::unordered_map<std::string, std::string>& properties);
 
-  /// \brief Read a signed 64-bit property, returning the default when absent.
+  /// \brief Read a signed 32-bit integer, returning the default when absent.
+  /// Accepts a leading '+' or '-'. Errors identify the key without echoing the value.
+  static Result<int32_t> PropertyAsInt32(
+      const std::unordered_map<std::string, std::string>& properties,
+      std::string_view key, int32_t default_value);
+
+  /// \brief Read a signed 64-bit integer with the same rules as PropertyAsInt32.
   static Result<int64_t> PropertyAsInt64(
       const std::unordered_map<std::string, std::string>& properties,
       std::string_view key, int64_t default_value);

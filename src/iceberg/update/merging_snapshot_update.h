@@ -347,6 +347,7 @@ class ICEBERG_EXPORT MergingSnapshotUpdate : public SnapshotUpdate {
   std::string table_name_;
   std::shared_ptr<Expression> delete_expression_;
   bool case_sensitive_ = true;
+  bool fail_any_delete_ = false;
 
   // Stable sub-builders for added files — accumulated across retries and merged
   // into summary_builder_ at the start of each Apply() call.

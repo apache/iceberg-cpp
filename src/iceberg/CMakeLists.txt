@@ -35,6 +35,7 @@ set(ICEBERG_SOURCES
     deletes/position_delete_range_consumer.cc
     deletes/roaring_position_bitmap.cc
     encryption/encrypted_files.cc
+    encryption/encrypting_file_io.cc
     encryption/encryption_manager.cc
     encryption/key_management_client.cc
     encryption/standard_key_metadata.cc
@@ -168,6 +169,7 @@ set(ICEBERG_SOURCES
     util/mumbling_bitmap.cc
     util/murmurhash3_internal.cc
     util/property_util.cc
+    util/reachable_file_util.cc
     util/retry_util.cc
     util/scheduled_executor.cc
     util/snapshot_util.cc

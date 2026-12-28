@@ -333,8 +333,7 @@ Result<std::shared_ptr<ContentCache>> ContentCache::Make(
         auto limit,
         PropertyUtil::PropertyAsInt64(properties.configs(), entry.key(), entry.value()));
     ICEBERG_PRECHECK(limit > 0 && std::in_range<size_t>(limit),
-                     "Property '{}' must be positive and fit in size_t: {}", entry.key(),
-                     limit);
+                     "Property '{}' must be positive and fit in size_t", entry.key());
     return static_cast<size_t>(limit);
   };
   ICEBERG_ASSIGN_OR_RAISE(auto max_total_bytes,
