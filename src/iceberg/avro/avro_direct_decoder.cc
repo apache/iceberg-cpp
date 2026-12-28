@@ -625,6 +625,8 @@ Status DecodeFieldToBuilder(const ::avro::NodePtr& avro_node, ::avro::Decoder& d
 
     const auto& branch_node = avro_node->leafAt(branch_index);
     if (branch_node->type() == ::avro::AVRO_NULL) {
+      // A null has no payload, but a resolving decoder must advance past the branch.
+      decoder.decodeNull();
       if (is_row_lineage) {
         return arrow::AppendInheritedRowLineageValue(projected_field.field_id(),
                                                      metadata_context, array_builder);
