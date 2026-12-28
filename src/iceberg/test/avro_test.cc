@@ -1170,6 +1170,34 @@ TEST_P(AvroReaderParameterizedTest, ReadNestedFieldsWithNameMappingWithoutFieldI
   ASSERT_NO_FATAL_FAILURE(VerifyExhausted(*reader));
 }
 
+constexpr std::string_view kArrayBackedMapSchemaWithoutIds = R"({
+  "type": "record",
+  "name": "row",
+  "fields": [
+    {"name": "counts", "type": {"type": "array", "logicalType": "map",
+      "items": {"type": "record", "name": "entry", "fields": [
+        {"name": "key", "type": "int"}, {"name": "value", "type": "long"}
+      ]}}}
+  ]
+})";
+
+TEST_P(AvroReaderParameterizedTest, ReadArrayBackedMapWithNameMappingWithoutFieldIds) {
+  ASSERT_NO_FATAL_FAILURE(CreateAvroMapFile(
+      std::string(kArrayBackedMapSchemaWithoutIds),
+      {R"({"counts": [{"key": 1, "value": 2}, {"key": 3, "value": 4}]})",
+       R"({"counts": []})"}));
+  auto schema = std::make_shared<Schema>(std::vector<SchemaField>{
+      SchemaField::MakeRequired(
+          3, "counts",
+          std::make_shared<MapType>(SchemaField::MakeRequired(30, "key", int32()),
+                                    SchemaField::MakeRequired(31, "value", int64()))),
+  });
+  ICEBERG_UNWRAP_OR_FAIL(auto mapping, CreateMapping(*schema));
+  ICEBERG_UNWRAP_OR_FAIL(auto reader, OpenMappedReader(schema, std::move(mapping)));
+  ASSERT_NO_FATAL_FAILURE(VerifyNextBatch(*reader, R"([[[[1,2],[3,4]]],[[]]])"));
+  ASSERT_NO_FATAL_FAILURE(VerifyExhausted(*reader));
+}
+
 TEST_P(AvroReaderParameterizedTest, RejectMapWithUnmappedKeyOrValue) {
   ASSERT_NO_FATAL_FAILURE(CreateAvroMapFile(
       R"({"type": "record", "name": "row",
@@ -1181,48 +1209,59 @@ TEST_P(AvroReaderParameterizedTest, RejectMapWithUnmappedKeyOrValue) {
           std::make_shared<MapType>(SchemaField::MakeRequired(30, "key", string()),
                                     SchemaField::MakeOptional(31, "value", int64()))),
   });
-  auto check_missing_id = [&](const MappedField& child, std::string_view expected_error) {
+  auto check_missing_id = [&](std::vector<MappedField> children,
+                              std::string_view expected_error) {
     SCOPED_TRACE(expected_error);
     auto mapping = NameMapping::Make({
         MappedField{.names = {"counts"},
                     .field_id = 3,
-                    .nested_mapping = MappedFields::Make({child})},
+                    .nested_mapping = MappedFields::Make(std::move(children))},
     });
     auto reader = OpenMappedReader(schema, std::move(mapping));
     ASSERT_THAT(reader, IsError(ErrorKind::kInvalidSchema));
     EXPECT_THAT(reader, HasErrorMessage(expected_error));
   };
 
-  check_missing_id(MappedField{.names = {"value"}, .field_id = 31},
+  const MappedField key{.names = {"key"}, .field_id = 30};
+  const MappedField value{.names = {"value"}, .field_id = 31};
+  check_missing_id({value}, "Missing avro attribute: key-id");
+  check_missing_id({key}, "Missing avro attribute: value-id");
+  check_missing_id({MappedField{.names = {"key"}}, value},
                    "Missing avro attribute: key-id");
-  check_missing_id(MappedField{.names = {"key"}, .field_id = 30},
+  check_missing_id({key, MappedField{.names = {"value"}}},
                    "Missing avro attribute: value-id");
 }
 
-TEST_P(AvroReaderParameterizedTest, RejectArrayBackedMapWithUnmappedValue) {
-  ASSERT_NO_FATAL_FAILURE(CreateAvroMapFile(
-      R"({"type": "record", "name": "row", "fields": [
-        {"name": "counts", "type": {"type": "array", "logicalType": "map",
-          "items": {"type": "record", "name": "entry", "fields": [
-            {"name": "key", "type": "int"}, {"name": "value", "type": "long"}
-          ]}}}
-      ]})",
-      {R"({"counts": [{"key": 1, "value": 2}]})"}));
+TEST_P(AvroReaderParameterizedTest, RejectArrayBackedMapWithUnmappedKeyOrValue) {
+  ASSERT_NO_FATAL_FAILURE(CreateAvroMapFile(std::string(kArrayBackedMapSchemaWithoutIds),
+                                            {R"({"counts": [{"key": 1, "value": 2}]})"}));
   auto schema = std::make_shared<Schema>(std::vector<SchemaField>{
       SchemaField::MakeOptional(
           3, "counts",
           std::make_shared<MapType>(SchemaField::MakeRequired(30, "key", int32()),
                                     SchemaField::MakeRequired(31, "value", int64()))),
   });
-  auto mapping = NameMapping::Make({
-      MappedField{.names = {"counts"},
-                  .field_id = 3,
-                  .nested_mapping = MappedFields::Make({
-                      MappedField{.names = {"key"}, .field_id = 30},
-                  })},
-  });
-  auto reader = OpenMappedReader(schema, std::move(mapping));
-  ASSERT_THAT(reader, IsError(ErrorKind::kInvalidSchema));
+  auto check_missing_id = [&](std::vector<MappedField> children,
+                              std::string_view expected_error) {
+    SCOPED_TRACE(expected_error);
+    auto mapping = NameMapping::Make({
+        MappedField{.names = {"counts"},
+                    .field_id = 3,
+                    .nested_mapping = MappedFields::Make(std::move(children))},
+    });
+    auto reader = OpenMappedReader(schema, std::move(mapping));
+    ASSERT_THAT(reader, IsError(ErrorKind::kInvalidSchema));
+    EXPECT_THAT(reader, HasErrorMessage(expected_error));
+  };
+
+  const MappedField key{.names = {"key"}, .field_id = 30};
+  const MappedField value{.names = {"value"}, .field_id = 31};
+  check_missing_id({value}, "Field 'key' not found in name mapping");
+  check_missing_id({key}, "Field 'value' not found in name mapping");
+  check_missing_id({MappedField{.names = {"key"}}, value},
+                   "Field ID is missing for field 'key' in name mapping");
+  check_missing_id({key, MappedField{.names = {"value"}}},
+                   "Field ID is missing for field 'value' in name mapping");
 }
 
 INSTANTIATE_TEST_SUITE_P(DirectDecoderModes, AvroReaderParameterizedTest,

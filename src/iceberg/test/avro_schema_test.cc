@@ -1796,7 +1796,8 @@ TEST_F(NameMappingAvroSchemaTest, ApplyNameMappingToMap) {
       {"name": "id", "type": "int"},
       {"name": "properties", "type": {
         "type": "map",
-        "values": "string"
+        "values": "string",
+        "test-prop": 17
       }}
     ]
   })";
@@ -1825,6 +1826,8 @@ TEST_F(NameMappingAvroSchemaTest, ApplyNameMappingToMap) {
   EXPECT_EQ(map_node->leafAt(0)->type(), ::avro::AVRO_STRING);
   EXPECT_EQ(map_node->leafAt(1)->type(), ::avro::AVRO_STRING);
   ASSERT_EQ(map_node->customAttributes(), 1);
+  EXPECT_EQ(map_node->customAttributesAt(0).getAttribute("test-prop"),
+            std::optional<std::string>("17"));
   ASSERT_NO_FATAL_FAILURE(CheckFieldIdAt(map_node, /*index=*/0, /*field_id=*/30,
                                          /*key=*/"key-id"));
   ASSERT_NO_FATAL_FAILURE(CheckFieldIdAt(map_node, /*index=*/0, /*field_id=*/31,
