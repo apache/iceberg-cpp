@@ -17,7 +17,7 @@
  * under the License.
  */
 
-#include "iceberg/util/content_cache.h"
+#include "iceberg/content_cache.h"
 
 #include <algorithm>
 #include <cstring>

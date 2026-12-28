@@ -19,7 +19,7 @@
 
 #pragma once
 
-/// \file iceberg/util/content_cache.h
+/// \file iceberg/content_cache.h
 /// \brief Process-wide manifest content cache configuration.
 
 #include <cstdint>

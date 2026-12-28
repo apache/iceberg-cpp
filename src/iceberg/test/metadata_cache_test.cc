@@ -36,6 +36,7 @@
 
 #include <gtest/gtest.h>
 
+#include "iceberg/content_cache.h"
 #include "iceberg/content_cache_internal.h"
 #include "iceberg/exception.h"
 #include "iceberg/file_io.h"
@@ -46,7 +47,6 @@
 #include "iceberg/test/matchers.h"
 #include "iceberg/test/mock_catalog.h"
 #include "iceberg/test/mock_io.h"
-#include "iceberg/util/content_cache.h"
 #include "iceberg/util/macros.h"
 
 namespace iceberg::internal {

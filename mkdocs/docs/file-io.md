@@ -192,7 +192,7 @@ Destroying the last cache handle frees its slot.
 
 By default, at most eight caches retain files at once. Call
 `iceberg::SetManifestCacheLimit(max_caches)` from
-`iceberg/util/content_cache.h` with a positive integer to change the
+`iceberg/content_cache.h` with a positive integer to change the
 limit. Lowering it immediately evicts the least recently used caches, even if
 their tables are still loaded. The next cacheable insertion repopulates an
 evicted cache. Active readers and input files can still hold bytes after
