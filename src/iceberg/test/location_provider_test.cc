@@ -95,6 +95,60 @@ TEST_F(LocationProviderTest, ObjectStorageLocationProvider) {
   EXPECT_EQ("test.parquet", parts[6]);
 }
 
+TEST_F(LocationProviderTest, ObjectStorageDataLocationContext) {
+  std::ignore = properties_.Set(TableProperties::kObjectStoreEnabled, true);
+  constexpr std::string_view table = "s3://bucket/db/table";
+  constexpr std::string_view hash = "0110/1010/0011/11101000";
+  const std::vector<std::pair<std::string, std::string>> cases = {
+      {std::string(table), ""},
+      {std::format("{}/data", table), ""},
+      {std::format("{}-other", table), "/db/table"},
+      {"s3://bucket/shared", "/db/table"},
+      {"s3://other-bucket/db/table", "/db/table"},
+  };
+  for (const auto& [data_location, context] : cases) {
+    for (std::string_view table_suffix : {"", "/"}) {
+      for (std::string_view data_suffix : {"", "/"}) {
+        const auto table_path = std::format("{}{}", table, table_suffix);
+        const auto data_path = std::format("{}{}", data_location, data_suffix);
+        SCOPED_TRACE(std::format("table={}, data={}", table_path, data_path));
+        std::ignore = properties_.Set(TableProperties::kWriteDataLocation, data_path);
+        ICEBERG_UNWRAP_OR_FAIL(auto provider,
+                               LocationProvider::Make(table_path, properties_));
+        EXPECT_EQ(std::format("{}/{}{}/test.parquet", data_location, hash, context),
+                  provider->NewDataLocation("test.parquet"));
+      }
+    }
+  }
+}
+
+TEST_F(LocationProviderTest, ObjectStorageSiblingDataLocationWithPartition) {
+  const std::string table = "s3://bucket/db/table";
+  const std::string data_location = "s3://bucket/db/table-other";
+  std::ignore = properties_.Set(TableProperties::kObjectStoreEnabled, true)
+                    .Set(TableProperties::kWriteDataLocation, data_location);
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto spec, PartitionSpec::Make(PartitionSpec::kInitialSpecId,
+                                     {PartitionField(1, 1, "p", Transform::Identity())},
+                                     PartitionSpec::kInvalidPartitionFieldId + 1));
+  PartitionValues partition({Literal::String("v")});
+
+  ICEBERG_UNWRAP_OR_FAIL(auto provider, LocationProvider::Make(table, properties_));
+  ICEBERG_UNWRAP_OR_FAIL(auto location,
+                         provider->NewDataLocation(*spec, partition, "test.parquet"));
+  EXPECT_THAT(location, testing::StartsWith(data_location + "/"));
+  EXPECT_THAT(location, testing::EndsWith("/db/table/p=v/test.parquet"));
+
+  std::ignore =
+      properties_.Set(TableProperties::kWriteObjectStorePartitionedPaths, false);
+  ICEBERG_UNWRAP_OR_FAIL(auto unpartitioned, LocationProvider::Make(table, properties_));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto no_partition_location,
+      unpartitioned->NewDataLocation(*spec, partition, "test.parquet"));
+  EXPECT_EQ(data_location + "/0110/1010/0011/11101000/db/table/test.parquet",
+            no_partition_location);
+}
+
 TEST_F(LocationProviderTest, ObjectStorageWithPartition) {
   std::ignore = properties_.Set(TableProperties::kObjectStoreEnabled, true);
   ICEBERG_UNWRAP_OR_FAIL(auto provider,
