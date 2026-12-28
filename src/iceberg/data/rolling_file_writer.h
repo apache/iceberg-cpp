@@ -28,8 +28,8 @@
 namespace iceberg {
 
 /// Rolls a single partition's output between non-empty record batches.
-/// A new file starts only when the current length exceeds the target size.
-/// Empty input produces no files. Use Metadata() after a successful Close().
+/// The next batch starts a new file when the current length reaches or exceeds the
+/// target. Empty input produces no files. Use Metadata() after a successful Close().
 class ICEBERG_DATA_EXPORT RollingFileWriter final : public FileWriter {
  public:
   using WriterFactory = std::function<Result<std::unique_ptr<FileWriter>>()>;

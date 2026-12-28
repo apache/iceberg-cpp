@@ -90,8 +90,8 @@ or `io` is missing, `Write` returns an error on the first non-empty batch.
 
 Set `write.target-file-size-bytes` to a positive decimal integer. The default
 is 512 MiB. Before writing each non-empty batch, the rolling writer checks
-the current file length. If the length exceeds the target, it starts a new
-file. If the length equals the target, the batch stays in the current file.
+the current file length. If the length reaches or exceeds the target, the
+writer starts a new file for that batch.
 Each batch goes to a single file, so a large batch can push the file well
 past the target. Parquet includes an estimate of the active row group in
 the length. Compression and the file footer also affect the final size.

@@ -77,7 +77,7 @@ class RollingFileWriter::Impl {
 
     if (writer_) {
       ICEBERG_ASSIGN_OR_RAISE(auto length, writer_->Length());
-      if (length > target_) {
+      if (length >= target_) {
         ICEBERG_RETURN_UNEXPECTED(FinishFile());
       }
     }

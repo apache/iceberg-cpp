@@ -333,7 +333,7 @@ TEST_F(DataWriterTest, RollingWriterKeepsOversizedBatchIntact) {
   EXPECT_FALSE(WriteBatch(*writer, batch).has_value());
 }
 
-TEST_F(DataWriterTest, RollsOnlyWhenLengthExceedsTarget) {
+TEST_F(DataWriterTest, RollsWhenLengthReachesTarget) {
   auto records = ::arrow::RecordBatch::FromStructArray(CreateTestData()).ValueOrDie();
   auto first = records->Slice(0, 1);
   auto second = records->Slice(1);
@@ -349,14 +349,13 @@ TEST_F(DataWriterTest, RollsOnlyWhenLengthExceedsTarget) {
   options.properties["write.target-file-size-bytes"] = std::to_string(target);
   ICEBERG_UNWRAP_OR_FAIL(auto writer, MakeRollingWriter(std::move(options)));
   ASSERT_THAT(WriteBatch(*writer, first), IsOk());
-  // Equal to the target, so the second batch stays in the first file.
+  // The first batch reached the target exactly, so the second starts a new file.
   ASSERT_THAT(WriteBatch(*writer, second), IsOk());
-  ASSERT_THAT(WriteBatch(*writer, first), IsOk());
   ASSERT_THAT(writer->Close(), IsOk());
   ICEBERG_UNWRAP_OR_FAIL(auto result, writer->Metadata());
   ASSERT_EQ(result.data_files.size(), 2);
-  EXPECT_EQ(result.data_files[0]->record_count, 3);
-  EXPECT_EQ(result.data_files[1]->record_count, 1);
+  EXPECT_EQ(result.data_files[0]->record_count, first->num_rows());
+  EXPECT_EQ(result.data_files[1]->record_count, second->num_rows());
 }
 
 TEST_F(DataWriterTest, RollingWriterKeepsErrorFromSecondFile) {
