@@ -247,6 +247,18 @@ class AvroReaderTest : public TempFileTestBase {
     ASSERT_TRUE(output->Close().ok());
   }
 
+  void CreateArrayBackedMapFileWithoutIds() {
+    ASSERT_NO_FATAL_FAILURE(CreateAvroMapFile(
+        R"({"type": "record", "name": "row", "fields": [
+          {"name": "counts", "type": {"type": "array", "logicalType": "map",
+            "items": {"type": "record", "name": "entry", "fields": [
+              {"name": "key", "type": "int"}, {"name": "value", "type": "long"}
+            ]}}}
+        ]})",
+        {R"({"counts": [{"key": 1, "value": 2}, {"key": 3, "value": 4}]})",
+         R"({"counts": []})"}));
+  }
+
   Result<std::unique_ptr<Reader>> OpenMappedReader(
       const std::shared_ptr<Schema>& schema, std::shared_ptr<NameMapping> name_mapping) {
     ReaderProperties properties;
@@ -1170,22 +1182,8 @@ TEST_P(AvroReaderParameterizedTest, ReadNestedFieldsWithNameMappingWithoutFieldI
   ASSERT_NO_FATAL_FAILURE(VerifyExhausted(*reader));
 }
 
-constexpr std::string_view kArrayBackedMapSchemaWithoutIds = R"({
-  "type": "record",
-  "name": "row",
-  "fields": [
-    {"name": "counts", "type": {"type": "array", "logicalType": "map",
-      "items": {"type": "record", "name": "entry", "fields": [
-        {"name": "key", "type": "int"}, {"name": "value", "type": "long"}
-      ]}}}
-  ]
-})";
-
 TEST_P(AvroReaderParameterizedTest, ReadArrayBackedMapWithNameMappingWithoutFieldIds) {
-  ASSERT_NO_FATAL_FAILURE(CreateAvroMapFile(
-      std::string(kArrayBackedMapSchemaWithoutIds),
-      {R"({"counts": [{"key": 1, "value": 2}, {"key": 3, "value": 4}]})",
-       R"({"counts": []})"}));
+  ASSERT_NO_FATAL_FAILURE(CreateArrayBackedMapFileWithoutIds());
   auto schema = std::make_shared<Schema>(std::vector<SchemaField>{
       SchemaField::MakeRequired(
           3, "counts",
@@ -1233,8 +1231,7 @@ TEST_P(AvroReaderParameterizedTest, RejectMapWithUnmappedKeyOrValue) {
 }
 
 TEST_P(AvroReaderParameterizedTest, RejectArrayBackedMapWithUnmappedKeyOrValue) {
-  ASSERT_NO_FATAL_FAILURE(CreateAvroMapFile(std::string(kArrayBackedMapSchemaWithoutIds),
-                                            {R"({"counts": [{"key": 1, "value": 2}]})"}));
+  ASSERT_NO_FATAL_FAILURE(CreateArrayBackedMapFileWithoutIds());
   auto schema = std::make_shared<Schema>(std::vector<SchemaField>{
       SchemaField::MakeOptional(
           3, "counts",
