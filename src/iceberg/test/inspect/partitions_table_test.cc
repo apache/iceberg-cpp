@@ -316,6 +316,109 @@ TEST_P(PartitionsTableTest, DistinguishesMissingAndNullFieldsAcrossManifests) {
                                               partitioned_spec_->spec_id()));
 }
 
+TEST_P(PartitionsTableTest, DistinguishesNullPartitionsWithDifferentFieldIds) {
+  schema_ = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeOptional(1, "id", int32()),
+                               SchemaField::MakeOptional(2, "data", string())});
+  ICEBERG_UNWRAP_OR_FAIL(
+      partitioned_spec_,
+      PartitionSpec::Make(7, {PartitionField(1, 1000, "id", Transform::Identity())}));
+  std::shared_ptr<PartitionSpec> data_spec;
+  ICEBERG_UNWRAP_OR_FAIL(
+      data_spec,
+      PartitionSpec::Make(8, {PartitionField(2, 1001, "data", Transform::Identity())}));
+  std::shared_ptr<PartitionSpec> renamed_spec;
+  ICEBERG_UNWRAP_OR_FAIL(renamed_spec,
+                         PartitionSpec::Make(9, {PartitionField(1, 1000, "renamed_id",
+                                                                Transform::Identity())}));
+
+  auto id_manifest = WriteDataManifest(
+      GetParam(), 10,
+      {MakeEntry(ManifestStatus::kAdded, 10, 1,
+                 MakeDataFile("id.parquet", PartitionValues(Literal::Null(int32())),
+                              partitioned_spec_, 3))},
+      partitioned_spec_);
+  auto first = SnapshotWith({id_manifest});
+  id_manifest.sequence_number = 1;
+  id_manifest.min_sequence_number = 1;
+  auto data_manifest = WriteDataManifest(
+      GetParam(), 20,
+      {MakeEntry(ManifestStatus::kAdded, 20, 2,
+                 MakeDataFile("data.parquet", PartitionValues(Literal::Null(string())),
+                              data_spec, 5))},
+      data_spec, /*first_row_id=*/3);
+  auto second = std::make_shared<Snapshot>(Snapshot{
+      .snapshot_id = 20,
+      .parent_snapshot_id = 10,
+      .sequence_number = 2,
+      .timestamp_ms = TimePointMsFromUnixMs(2000),
+      .manifest_list =
+          WriteManifestList(GetParam(), 20, 10, 2, {id_manifest, data_manifest},
+                            /*first_row_id=*/3),
+  });
+  data_manifest.sequence_number = 2;
+  data_manifest.min_sequence_number = 2;
+  auto renamed_manifest = WriteDataManifest(
+      GetParam(), 30,
+      {MakeEntry(ManifestStatus::kAdded, 30, 3,
+                 MakeDataFile("renamed.parquet", PartitionValues(Literal::Null(int32())),
+                              renamed_spec, 7))},
+      renamed_spec, /*first_row_id=*/8);
+  auto third = std::make_shared<Snapshot>(Snapshot{
+      .snapshot_id = 30,
+      .parent_snapshot_id = 20,
+      .sequence_number = 3,
+      .timestamp_ms = TimePointMsFromUnixMs(3000),
+      .manifest_list = WriteManifestList(GetParam(), 30, 20, 3,
+                                         {id_manifest, data_manifest, renamed_manifest},
+                                         /*first_row_id=*/8),
+  });
+  auto metadata = MakeTableMetadata({first, second, third}, 30, {}, renamed_spec);
+  metadata->partition_specs.push_back(data_spec);
+  metadata->partition_specs.push_back(renamed_spec);
+  metadata->last_partition_id = 1001;
+  if (GetParam() >= 3) {
+    first->first_row_id = 0;
+    first->added_rows = 3;
+    second->first_row_id = 3;
+    second->added_rows = 5;
+    third->first_row_id = 8;
+    third->added_rows = 7;
+    metadata->next_row_id = 15;
+  }
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table, Table::Make(TableIdentifier{.name = "table"}, std::move(metadata),
+                              "s3://bucket/metadata.json", file_io_, catalog_));
+  ICEBERG_UNWRAP_OR_FAIL(auto partitions, MetadataTable::Make<PartitionsTable>(table));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(partitions));
+  ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(stream)));
+  ASSERT_EQ(batches.size(), 1);
+  ASSERT_EQ(batches[0]->num_rows(), 2);
+
+  auto partition = std::static_pointer_cast<::arrow::StructArray>(
+      batches[0]->GetColumnByName("partition"));
+  ASSERT_EQ(partition->num_fields(), 2);
+  EXPECT_EQ(partition->field(0)->null_count(), 2);
+  EXPECT_EQ(partition->field(1)->null_count(), 2);
+  auto spec_ids = std::static_pointer_cast<::arrow::Int32Array>(
+      batches[0]->GetColumnByName("spec_id"));
+  auto records = std::static_pointer_cast<::arrow::Int64Array>(
+      batches[0]->GetColumnByName("record_count"));
+  auto counts = std::static_pointer_cast<::arrow::Int32Array>(
+      batches[0]->GetColumnByName("file_count"));
+  auto updated = std::static_pointer_cast<::arrow::Int64Array>(
+      batches[0]->GetColumnByName("last_updated_snapshot_id"));
+  EXPECT_THAT((std::vector<int32_t>{spec_ids->Value(0), spec_ids->Value(1)}),
+              ::testing::UnorderedElementsAre(8, 9));
+  for (int64_t row = 0; row < 2; ++row) {
+    // Renaming the same field must not split its NULL partition.
+    const bool renamed = spec_ids->Value(row) == 9;
+    EXPECT_EQ(records->Value(row), renamed ? 10 : 5);
+    EXPECT_EQ(counts->Value(row), renamed ? 2 : 1);
+    EXPECT_EQ(updated->Value(row), renamed ? 30 : 20);
+  }
+}
+
 TEST_P(PartitionsTableTest, PropagatesManifestReadFailures) {
   auto first = WriteDataManifest(
       GetParam(), 10,

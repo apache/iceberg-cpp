@@ -68,10 +68,11 @@ constexpr int32_t kTotalDataFileSizeFieldId = 11;
 
 struct PartitionKey {
   PartitionValues values;
-  size_t projected_fields;
+  // A missing partition field and a present NULL have identical projected values.
+  std::vector<int32_t> projected_field_ids;
 
   bool operator==(const PartitionKey& other) const {
-    if (projected_fields != other.projected_fields ||
+    if (projected_field_ids != other.projected_field_ids ||
         values.num_fields() != other.values.num_fields()) {
       return false;
     }
@@ -98,19 +99,25 @@ struct PartitionKeyHash {
           value.IsNaN() ? 0x7ff8000000000000ULL : LiteralHash{}(value);
       result = result * 37 + value_hash;
     }
-    return result * 37 + key.projected_fields;
+    for (const auto field_id : key.projected_field_ids) {
+      result = result * 37 + static_cast<size_t>(field_id);
+    }
+    return result;
   }
 };
 
-size_t ProjectedFieldCount(const StructType& partition_type, const PartitionSpec& spec) {
-  size_t count = 0;
+std::vector<int32_t> ProjectedFieldIds(const StructType& partition_type,
+                                       const PartitionSpec& spec) {
+  std::vector<int32_t> field_ids;
   for (const auto& field : partition_type.fields()) {
-    count += std::ranges::any_of(
-        spec.fields(), [field_id = field.field_id()](const PartitionField& spec_field) {
+    if (std::ranges::any_of(spec.fields(), [field_id = field.field_id()](
+                                               const PartitionField& spec_field) {
           return spec_field.field_id() == field_id;
-        });
+        })) {
+      field_ids.push_back(field.field_id());
+    }
   }
-  return count;
+  return field_ids;
 }
 
 struct PartitionStats {
@@ -277,14 +284,14 @@ Result<ArrowArrayStream> PartitionsTable::ReadRows(
   ICEBERG_ASSIGN_OR_RAISE(auto snapshots, metadata_cache.GetSnapshotsById());
   const auto& snapshots_by_id = snapshots.get();
   auto add_entry = [&](const ManifestEntry& entry, const PartitionSpec& spec,
-                       size_t projected_fields) -> Status {
+                       const std::vector<int32_t>& projected_field_ids) -> Status {
     ICEBERG_PRECHECK(entry.data_file != nullptr,
                      "Manifest contains an entry with no data file");
     ICEBERG_ASSIGN_OR_RAISE(auto partition_values,
                             internal::ProjectPartitionValues(*partition_type, spec,
                                                              entry.data_file->partition));
     PartitionKey key{.values = std::move(partition_values),
-                     .projected_fields = projected_fields};
+                     .projected_field_ids = projected_field_ids};
     auto [position, inserted] = positions.try_emplace(key, partitions.size());
     if (inserted) {
       partitions.emplace_back(std::move(key.values), spec.spec_id());
@@ -318,12 +325,12 @@ Result<ArrowArrayStream> PartitionsTable::ReadRows(
     for (const auto& manifest : manifests) {
       ICEBERG_ASSIGN_OR_RAISE(auto spec, context.table_metadata->PartitionSpecById(
                                              manifest.partition_spec_id));
-      const auto projected_fields = ProjectedFieldCount(*partition_type, *spec);
+      const auto projected_field_ids = ProjectedFieldIds(*partition_type, *spec);
       ICEBERG_ASSIGN_OR_RAISE(auto reader,
                               ManifestReader::Make(manifest, io, schema, spec));
       ICEBERG_ASSIGN_OR_RAISE(auto entries, reader->Select(columns).LiveEntriesStream());
       ICEBERG_RETURN_UNEXPECTED(entries->ForEach([&](const ManifestEntry& entry) {
-        return add_entry(entry, *spec, projected_fields);
+        return add_entry(entry, *spec, projected_field_ids);
       }));
     }
   }
