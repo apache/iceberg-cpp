@@ -120,6 +120,38 @@ TEST_F(MetadataPartitionTest, RejectsConflictingPartitionFields) {
   EXPECT_FALSE(UnifiedPartitionType(*metadata_).has_value());
 }
 
+TEST_F(MetadataPartitionTest, RejectsNestedVoidPartitionField) {
+  auto payload = std::make_shared<StructType>(
+      std::vector<SchemaField>{SchemaField::MakeOptional(2, "id", int32())});
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeOptional(1, "payload", payload)},
+      metadata_->current_schema_id);
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto spec, PartitionSpec::Make(
+                     1, {PartitionField(1, 1000, "payload_void", Transform::Void())}));
+  ICEBERG_UNWRAP_OR_FAIL(auto type, spec->PartitionType(*schema));
+  metadata_->schemas = {schema};
+  metadata_->partition_specs = {std::move(spec)};
+  EXPECT_THAT(UnifiedPartitionType(*metadata_), IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(
+      ProjectPartitionValues(*type, *PartitionSpec::Unpartitioned(), PartitionValues{}),
+      IsError(ErrorKind::kInvalidArgument));
+}
+
+TEST_F(MetadataPartitionTest, ProjectsPrimitiveVoidFieldAsTypedNull) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto spec,
+      PartitionSpec::Make(1, {PartitionField(1, 1000, "id_void", Transform::Void())}));
+  metadata_->partition_specs = {std::move(spec)};
+  ICEBERG_UNWRAP_OR_FAIL(auto type, UnifiedPartitionType(*metadata_));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto values,
+      ProjectPartitionValues(*type, *PartitionSpec::Unpartitioned(), PartitionValues{}));
+  ASSERT_EQ(values.num_fields(), 1);
+  EXPECT_TRUE(values.values()[0].IsNull());
+  EXPECT_EQ(*values.values()[0].type(), *int64());
+}
+
 TEST_F(MetadataPartitionTest, AppendsProjectedValuesAndRejectsWrongCounts) {
   auto type = std::make_shared<StructType>(
       std::vector<SchemaField>{SchemaField::MakeOptional(1000, "id", int64()),

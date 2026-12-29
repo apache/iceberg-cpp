@@ -133,6 +133,9 @@ Result<std::shared_ptr<StructType>> UnifiedPartitionType(const TableMetadata& me
           return active_field_ids.contains(std::get<0>(fields).field_id());
         });
     for (const auto& [partition_field, spec_field] : active_fields) {
+      ICEBERG_PRECHECK(spec_field.type()->is_primitive(),
+                       "Partition field '{}' must have a primitive type, got {}",
+                       spec_field.name(), spec_field.type()->ToString());
       auto [iter, inserted] =
           fields_by_id.try_emplace(partition_field.field_id(),
                                    ProjectedField{.definition = &partition_field,
@@ -200,6 +203,9 @@ Result<PartitionValues> ProjectPartitionValues(const StructType& partition_type,
   std::vector<Literal> projected;
   projected.reserve(partition_type.fields().size());
   for (const auto& field : partition_type.fields()) {
+    ICEBERG_PRECHECK(field.type()->is_primitive(),
+                     "Cannot project partition field '{}' of non-primitive type {}",
+                     field.name(), field.type()->ToString());
     auto target_type = checked_pointer_cast<PrimitiveType>(field.type());
     if (auto position = positions.find(field.field_id()); position == positions.end()) {
       projected.push_back(Literal::Null(std::move(target_type)));
