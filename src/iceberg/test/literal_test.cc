@@ -593,6 +593,10 @@ INSTANTIATE_TEST_SUITE_P(
                      {128, 9, 230, 124, 10, 0, 0, 0},
                      Literal::Timestamp(45045123456),
                      timestamp()},
+        LiteralParam{"TimestampNs",
+                     {1, 0, 0, 0, 0, 0, 0, 0},
+                     Literal::TimestampNs(1),
+                     timestamp_ns()},
 
         LiteralParam{"TimestampTzEpoch",
                      {0, 0, 0, 0, 0, 0, 0, 0},
@@ -649,6 +653,20 @@ TEST(LiteralSerDeTest, TypePromotion) {
   EXPECT_EQ(double_result->type()->type_id(), TypeId::kDouble);
   EXPECT_DOUBLE_EQ(std::get<double>(double_result->value()), 1.0);
 }
+
+TEST(LiteralSerDeTest, RejectFourByteTemporalBounds) {
+  ICEBERG_UNWRAP_OR_FAIL(auto bytes, Literal::Date(1).Serialize());
+  EXPECT_THAT(Literal::Deserialize(bytes, timestamp()),
+              IsError(ErrorKind::kNotSupported));
+  EXPECT_THAT(Literal::Deserialize(bytes, timestamp_ns()),
+              IsError(ErrorKind::kNotSupported));
+  EXPECT_THAT(Literal::Deserialize(bytes, time()), IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(Literal::Deserialize(bytes, timestamp_tz()),
+              IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(Literal::Deserialize(bytes, timestamptz_ns()),
+              IsError(ErrorKind::kInvalidArgument));
+}
+
 // Instantiate parameterized tests
 
 INSTANTIATE_TEST_SUITE_P(

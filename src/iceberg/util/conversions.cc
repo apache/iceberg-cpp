@@ -164,15 +164,18 @@ Result<Literal::Value> Conversions::FromBytes(const PrimitiveType& type,
     case TypeId::kTimestampTz:
     case TypeId::kTimestampNs:
     case TypeId::kTimestampTzNs: {
-      int64_t value;
-      if (data.size() < 8) {
-        // Type was promoted from int to long
-        ICEBERG_ASSIGN_OR_RAISE(auto int_value, ReadLittleEndian<int32_t>(data));
-        value = static_cast<int64_t>(int_value);
-      } else {
-        ICEBERG_ASSIGN_OR_RAISE(auto long_value, ReadLittleEndian<int64_t>(data));
-        value = long_value;
+      if (data.size() == sizeof(int32_t)) {
+        if (type_id == TypeId::kLong) {
+          ICEBERG_ASSIGN_OR_RAISE(auto value, ReadLittleEndian<int32_t>(data));
+          return Literal::Value{static_cast<int64_t>(value)};
+        }
+        if (type_id == TypeId::kTimestamp || type_id == TypeId::kTimestampNs) {
+          // A four-byte timestamp bound is a date encoded in days since the epoch.
+          return NotSupported("Promotion from date to {} is not supported",
+                              type.ToString());
+        }
       }
+      ICEBERG_ASSIGN_OR_RAISE(auto value, ReadLittleEndian<int64_t>(data));
       return Literal::Value{value};
     }
     case TypeId::kFloat: {
