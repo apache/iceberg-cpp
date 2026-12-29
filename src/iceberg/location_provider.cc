@@ -206,15 +206,23 @@ Result<std::unique_ptr<LocationProvider>> LocationProvider::Make(
 
 Result<std::unique_ptr<LocationProvider>> LocationProvider::MakeForTable(
     const TableMetadata& metadata) {
-  if (metadata.format_version >= kMinFormatVersionOptionalLocation &&
-      metadata.location.empty()) {
-    ICEBERG_PRECHECK(!metadata.properties.Get(TableProperties::kObjectStoreEnabled),
-                     "Object-store location provider requires a table location");
-    ICEBERG_PRECHECK(
-        LocationUtil::HasScheme(
-            metadata.properties.Get(TableProperties::kWriteDataLocation)),
-        "Default location provider requires a table location or an absolute URI in '{}'",
-        TableProperties::kWriteDataLocation.key());
+  if (metadata.format_version >= kMinFormatVersionOptionalLocation) {
+    const auto data_location =
+        metadata.properties.Get(TableProperties::kWriteDataLocation);
+    if (metadata.location.empty()) {
+      ICEBERG_PRECHECK(!metadata.properties.Get(TableProperties::kObjectStoreEnabled),
+                       "Object-store location provider requires a table location");
+      ICEBERG_PRECHECK(LocationUtil::HasScheme(data_location),
+                       "Default location provider requires a table location or an "
+                       "absolute URI in '{}'",
+                       TableProperties::kWriteDataLocation.key());
+    } else if (!data_location.empty() && !LocationUtil::HasScheme(data_location)) {
+      // Resolve the override for the provider without modifying the stored property.
+      auto properties = metadata.properties;
+      properties.Set(TableProperties::kWriteDataLocation,
+                     LocationUtil::ResolveLocation(metadata.location, data_location));
+      return Make(metadata.location, properties);
+    }
   }
   return Make(metadata.location, metadata.properties);
 }

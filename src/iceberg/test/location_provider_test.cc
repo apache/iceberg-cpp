@@ -109,6 +109,61 @@ TEST_F(LocationProviderTest, ObjectStoreRequiresTableLocationForPathContext) {
               testing::EndsWith("/db/table/f.parquet"));
 }
 
+TEST_F(LocationProviderTest, DataLocationWithTableLocation) {
+  struct PathCase {
+    std::string path;
+    std::string legacy_base;
+    std::string v4_base;
+  };
+  const std::vector<PathCase> cases = {
+      {"", "s3://bucket/db/table/data", "s3://bucket/db/table/data"},
+      {"custom-data", "custom-data", "s3://bucket/db/table/custom-data"},
+      {"/custom-data", "/custom-data", "s3://bucket/db/table//custom-data"},
+      {"s3://other/data", "s3://other/data", "s3://other/data"},
+      {"file:///custom/data", "file:///custom/data", "file:///custom/data"},
+  };
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto spec, PartitionSpec::Make(PartitionSpec::kInitialSpecId,
+                                     {PartitionField(1, 1, "p", Transform::Identity())},
+                                     PartitionSpec::kInvalidPartitionFieldId + 1));
+  PartitionValues partition({Literal::String("value")});
+  TableMetadata metadata{.location = "s3://bucket/db/table"};
+
+  for (int version : {1, 2, 3, 4}) {
+    SCOPED_TRACE(version);
+    metadata.format_version = version;
+    for (bool object_store : {false, true}) {
+      SCOPED_TRACE(object_store);
+      metadata.properties.Set(TableProperties::kObjectStoreEnabled, object_store);
+      for (const auto& test_case : cases) {
+        SCOPED_TRACE(test_case.path);
+        metadata.properties.Set(TableProperties::kWriteDataLocation, test_case.path);
+        const auto& expected_base =
+            version == 4 ? test_case.v4_base : test_case.legacy_base;
+        // Compare with the provider explicitly configured with the expected base,
+        // including its hash and context for object-store paths.
+        auto expected_properties = metadata.properties;
+        expected_properties.Set(TableProperties::kWriteDataLocation, expected_base);
+        ICEBERG_UNWRAP_OR_FAIL(
+            auto expected,
+            LocationProvider::Make(metadata.location, expected_properties));
+        ICEBERG_UNWRAP_OR_FAIL(auto actual, LocationProvider::MakeForTable(metadata));
+
+        EXPECT_THAT(actual->NewDataLocation("f.parquet"),
+                    testing::StartsWith(expected_base + "/"));
+        EXPECT_EQ(actual->NewDataLocation("f.parquet"),
+                  expected->NewDataLocation("f.parquet"));
+        ICEBERG_UNWRAP_OR_FAIL(auto expected_partitioned,
+                               expected->NewDataLocation(*spec, partition, "f.parquet"));
+        EXPECT_THAT(actual->NewDataLocation(*spec, partition, "f.parquet"),
+                    HasValue(testing::Eq(expected_partitioned)));
+        EXPECT_EQ(metadata.properties.Get(TableProperties::kWriteDataLocation),
+                  test_case.path);
+      }
+    }
+  }
+}
+
 TEST_F(LocationProviderTest, ObjectStorageLocationProvider) {
   std::ignore = properties_.Set(TableProperties::kObjectStoreEnabled, true);
   ICEBERG_UNWRAP_OR_FAIL(auto provider,

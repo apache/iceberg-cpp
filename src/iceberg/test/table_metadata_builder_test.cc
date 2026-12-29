@@ -162,6 +162,42 @@ TEST(TableMetadataTest, MetadataWritePathWithEmptyTableLocation) {
   }
 }
 
+TEST(TableMetadataTest, MetadataWritePathWithTableLocation) {
+  auto metadata = CreateBaseMetadata();
+  metadata->location = "s3://bucket/db/table";
+  testing::StrictMock<MockFileIO> io;
+
+  struct PathCase {
+    std::string path;
+    std::string legacy_base;
+    std::string v4_base;
+  };
+  const std::vector<PathCase> cases = {
+      {"", "s3://bucket/db/table/metadata", "s3://bucket/db/table/metadata"},
+      {"custom/metadata", "custom/metadata", "s3://bucket/db/table/custom/metadata"},
+      {"/custom/metadata", "/custom/metadata", "s3://bucket/db/table//custom/metadata"},
+      {"s3://other/metadata", "s3://other/metadata", "s3://other/metadata"},
+      {"file:///custom/metadata", "file:///custom/metadata", "file:///custom/metadata"},
+  };
+  for (int version : {1, 2, 3, 4}) {
+    SCOPED_TRACE(version);
+    metadata->format_version = version;
+    for (const auto& test_case : cases) {
+      SCOPED_TRACE(test_case.path);
+      metadata->properties.Set(TableProperties::kWriteMetadataLocation, test_case.path);
+      const auto& expected_base =
+          version == 4 ? test_case.v4_base : test_case.legacy_base;
+      EXPECT_CALL(io, WriteFile(testing::StartsWith(expected_base + "/"), testing::_))
+          .WillOnce(testing::Return(Status{}));
+      ICEBERG_UNWRAP_OR_FAIL(auto path,
+                             TableMetadataUtil::Write(io, nullptr, "", *metadata));
+      EXPECT_THAT(path, testing::StartsWith(expected_base + "/"));
+      EXPECT_EQ(metadata->properties.Get(TableProperties::kWriteMetadataLocation),
+                test_case.path);
+    }
+  }
+}
+
 // test for TableMetadata
 TEST(TableMetadataTest, Make) {
   ICEBERG_UNWRAP_OR_FAIL(auto Schema, CreateDisorderedSchema());
