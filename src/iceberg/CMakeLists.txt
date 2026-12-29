@@ -63,7 +63,6 @@ set(ICEBERG_SOURCES
     incremental_append_scan.cc
     incremental_changelog_scan.cc
     inspect/files_table.cc
-    inspect/files_table_util_internal.cc
     inspect/history_table.cc
     inspect/manifests_table.cc
     inspect/metadata_partition_util.cc
