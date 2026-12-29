@@ -76,6 +76,7 @@ function(add_iceberg_lib LIB_NAME)
       STATIC_LINK_LIBS
       SHARED_LINK_LIBS
       SHARED_PRIVATE_LINK_LIBS
+      STATIC_PRIVATE_LINK_LIBS
       EXTRA_INCLUDES
       PRIVATE_INCLUDES
       DEPENDENCIES
@@ -246,6 +247,11 @@ function(add_iceberg_lib LIB_NAME)
     if(ARG_STATIC_LINK_LIBS)
       target_link_libraries(${LIB_NAME}_static
                             PUBLIC "$<BUILD_INTERFACE:${ARG_STATIC_LINK_LIBS}>")
+    endif()
+
+    if(ARG_STATIC_PRIVATE_LINK_LIBS)
+      target_link_libraries(${LIB_NAME}_static
+                            PRIVATE "$<BUILD_INTERFACE:${ARG_STATIC_PRIVATE_LINK_LIBS}>")
     endif()
 
     target_link_libraries(${LIB_NAME}_static

@@ -1023,7 +1023,7 @@ function(resolve_datasketches_dependency)
 
   # theta/include has no CMakeLists.txt, so FetchContent only downloads
   # the sources.
-  fetchcontent_declare(datasketches
+  fetchcontent_declare(iceberg_datasketches
                        ${FC_DECLARE_COMMON_OPTIONS}
                        URL ${DATASKETCHES_SOURCE_URL}
                        URL_HASH "SHA256=${ICEBERG_DATASKETCHES_BUILD_SHA256_CHECKSUM}"
@@ -1034,15 +1034,15 @@ function(resolve_datasketches_dependency)
                        NAMES
                        DataSketches
                        CONFIG)
-  fetchcontent_makeavailable(datasketches)
+  fetchcontent_makeavailable(iceberg_datasketches)
 
-  if(datasketches_SOURCE_DIR)
-    if(NOT TARGET datasketches)
-      add_library(datasketches INTERFACE IMPORTED)
-      target_include_directories(datasketches
-                                 INTERFACE ${datasketches_SOURCE_DIR}/common/include
-                                           ${datasketches_SOURCE_DIR}/theta/include)
-    endif()
+  add_library(iceberg_datasketches INTERFACE IMPORTED)
+  if(iceberg_datasketches_SOURCE_DIR)
+    target_include_directories(iceberg_datasketches
+                               INTERFACE ${iceberg_datasketches_SOURCE_DIR}/common/include
+                                         ${iceberg_datasketches_SOURCE_DIR}/theta/include)
+  else()
+    target_link_libraries(iceberg_datasketches INTERFACE datasketches)
   endif()
 endfunction()
 

@@ -295,11 +295,9 @@ set(ICEBERG_DATA_SHARED_BUILD_INTERFACE_LIBS)
 set(ICEBERG_DATA_STATIC_INSTALL_INTERFACE_LIBS)
 set(ICEBERG_DATA_SHARED_INSTALL_INTERFACE_LIBS)
 
-list(APPEND
-     ICEBERG_DATA_STATIC_BUILD_INTERFACE_LIBS
+list(APPEND ICEBERG_DATA_STATIC_BUILD_INTERFACE_LIBS
      "$<IF:$<TARGET_EXISTS:iceberg_static>,iceberg_static,iceberg_shared>"
-     Threads::Threads
-     datasketches)
+     Threads::Threads)
 list(APPEND ICEBERG_DATA_SHARED_BUILD_INTERFACE_LIBS
      "$<IF:$<TARGET_EXISTS:iceberg_shared>,iceberg_shared,iceberg_static>")
 list(APPEND
@@ -320,9 +318,11 @@ add_iceberg_lib(iceberg_data
                 ${ICEBERG_DATA_SHARED_BUILD_INTERFACE_LIBS}
                 SHARED_PRIVATE_LINK_LIBS
                 Threads::Threads
-                datasketches
+                iceberg_datasketches
                 STATIC_LINK_LIBS
                 ${ICEBERG_DATA_STATIC_BUILD_INTERFACE_LIBS}
+                STATIC_PRIVATE_LINK_LIBS
+                iceberg_datasketches
                 STATIC_INSTALL_INTERFACE_LIBS
                 ${ICEBERG_DATA_STATIC_INSTALL_INTERFACE_LIBS}
                 SHARED_INSTALL_INTERFACE_LIBS
