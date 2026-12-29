@@ -35,6 +35,10 @@
 #include "iceberg/encryption/key_management_client.h"
 #include "iceberg/kms/iceberg_kms_export.h"
 
+namespace Aws {
+struct SDKOptions;
+}  // namespace Aws
+
 namespace Aws::Auth {
 class AWSCredentialsProvider;
 }  // namespace Aws::Auth
@@ -56,8 +60,10 @@ namespace iceberg::kms {
 /// custom provider by class name (`client.credentials-provider`); pass an
 /// Aws::Auth::AWSCredentialsProvider instead.
 ///
-/// The client initializes the AWS SDK on first use (Aws::InitAPI, which is reference
-/// counted) and keeps it initialized for the rest of the process.
+/// The AWS SDK must be initialized while clients exist. Call InitializeAwsSdk to choose
+/// its options and FinalizeAwsSdk to shut it down; otherwise the first client
+/// initializes it with DefaultAwsSdkOptions and it stays initialized until the process
+/// exits.
 class ICEBERG_KMS_EXPORT AwsKeyManagementClient : public KeyManagementClient {
  public:
   static constexpr std::string_view kClientRegion = "client.region";
@@ -91,6 +97,26 @@ class ICEBERG_KMS_EXPORT AwsKeyManagementClient : public KeyManagementClient {
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
+
+/// \brief The AWS SDK options a client uses when it initializes the AWS SDK itself.
+///
+/// These enable RFC 3986 compliant URI encoding, as Arrow's S3 filesystem does.
+ICEBERG_KMS_EXPORT Aws::SDKOptions DefaultAwsSdkOptions();
+
+/// \brief Initialize the AWS SDK for AWS KMS clients with `options`.
+///
+/// The AWS SDK applies the options of only the first Aws::InitAPI call in a process
+/// (later calls only count references), so call this before anything else uses the
+/// SDK. An application that also uses Arrow's S3 filesystem and wants Arrow's SDK
+/// options should call arrow::fs::InitializeS3 first. Fails if the SDK was already
+/// initialized here, by this call or by a client, or after FinalizeAwsSdk.
+ICEBERG_KMS_EXPORT Status InitializeAwsSdk(const Aws::SDKOptions& options);
+
+/// \brief Release the AWS SDK reference taken for AWS KMS clients (Aws::ShutdownAPI).
+///
+/// Fails while any AwsKeyManagementClient exists. Afterwards no client can be
+/// initialized again. Does nothing if the SDK was not initialized for KMS clients.
+ICEBERG_KMS_EXPORT Status FinalizeAwsSdk();
 
 /// \brief Register AwsKeyManagementClient in KmsRegistry as `aws`.
 ///

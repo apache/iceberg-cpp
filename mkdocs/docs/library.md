@@ -57,6 +57,13 @@ Vault clients built on those clouds' SDKs; iceberg-cpp does not, because they wo
 add google-cloud-cpp and azure-sdk-for-cpp as dependencies. Applications can
 register clients backed by those SDKs with `KmsRegistry::Register`.
 
+The first AWS KMS client initializes the AWS SDK with `DefaultAwsSdkOptions()`
+unless the application calls `iceberg::kms::InitializeAwsSdk(options)` first.
+The AWS SDK keeps the options of its first initialization only, so an application
+that also uses Arrow's S3 filesystem should initialize that first. Call
+`iceberg::kms::FinalizeAwsSdk()` after destroying the last client to release the
+SDK.
+
 ## Source and header ownership
 
 Production files are kept in the directory for the library that builds them:

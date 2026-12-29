@@ -19,6 +19,7 @@
 
 #include "iceberg/kms/aws_key_management_client.h"
 
+#include <cstddef>
 #include <mutex>
 #include <utility>
 
@@ -28,6 +29,7 @@
 #include <aws/core/utils/EnumParseOverflowContainer.h>
 #include <aws/core/utils/memory/stl/AWSString.h>
 #include <aws/kms/KMSClient.h>
+#include <aws/kms/KMSEndpointProvider.h>
 #include <aws/kms/model/DataKeySpec.h>
 #include <aws/kms/model/DecryptRequest.h>
 #include <aws/kms/model/EncryptRequest.h>
@@ -40,16 +42,79 @@ namespace iceberg::kms {
 
 namespace {
 
-void EnsureAwsSdkInitialized() {
-  // Aws::InitAPI is reference counted, so this coexists with other users of the SDK
-  // (the REST catalog's SigV4 signer, Arrow's S3 filesystem). It is never shut down:
-  // clients may live until static destruction.
-  static std::once_flag once;
-  std::call_once(once, [] {
-    static Aws::SDKOptions options;
-    Aws::InitAPI(options);
-  });
-}
+// Tracks the AWS SDK reference that AWS KMS clients hold, so that FinalizeAwsSdk can
+// release it once no client is left.
+class AwsSdkLifecycle {
+ public:
+  static AwsSdkLifecycle& Instance() {
+    // Never destroyed: clients may outlive function-local statics.
+    static auto* instance = new AwsSdkLifecycle();
+    return *instance;
+  }
+
+  Status Initialize(const Aws::SDKOptions& options) {
+    std::lock_guard lock(mutex_);
+    ICEBERG_RETURN_UNEXPECTED(CheckNotFinalized());
+    if (initialized_) {
+      return Invalid("AWS SDK is already initialized for AWS KMS clients");
+    }
+    InitApi(options);
+    return {};
+  }
+
+  Status Finalize() {
+    std::lock_guard lock(mutex_);
+    if (!initialized_) {
+      return {};
+    }
+    if (client_count_ != 0) {
+      return Invalid("Cannot finalize the AWS SDK while {} AWS KMS client(s) exist",
+                     client_count_);
+    }
+    Aws::ShutdownAPI(options_);
+    initialized_ = false;
+    finalized_ = true;
+    return {};
+  }
+
+  // Called by each client; initializes the SDK with default options if needed.
+  Status AcquireClient() {
+    std::lock_guard lock(mutex_);
+    ICEBERG_RETURN_UNEXPECTED(CheckNotFinalized());
+    if (!initialized_) {
+      InitApi(DefaultAwsSdkOptions());
+    }
+    ++client_count_;
+    return {};
+  }
+
+  void ReleaseClient() {
+    std::lock_guard lock(mutex_);
+    --client_count_;
+  }
+
+ private:
+  AwsSdkLifecycle() = default;
+
+  Status CheckNotFinalized() const {
+    if (finalized_) {
+      return Invalid("AWS SDK has been finalized for AWS KMS clients");
+    }
+    return {};
+  }
+
+  void InitApi(const Aws::SDKOptions& options) {
+    options_ = options;
+    Aws::InitAPI(options_);
+    initialized_ = true;
+  }
+
+  std::mutex mutex_;
+  Aws::SDKOptions options_;   // guarded by mutex_
+  bool initialized_ = false;  // guarded by mutex_
+  bool finalized_ = false;    // guarded by mutex_
+  size_t client_count_ = 0;   // guarded by mutex_
+};
 
 std::string_view PropertyOr(
     const std::unordered_map<std::string, std::string>& properties, std::string_view name,
@@ -83,13 +148,40 @@ auto ToError(const Outcome& outcome, std::string_view operation,
                  error.GetExceptionName().c_str(), error.GetMessage().c_str());
 }
 
+// A response can succeed without the fields we need, e.g. an empty JSON object from a
+// KMS-compatible endpoint.
+Result<std::vector<uint8_t>> RequireBytes(const Aws::Utils::ByteBuffer& buffer,
+                                          std::string_view field,
+                                          std::string_view operation,
+                                          std::string_view wrapping_key_id) {
+  if (buffer.GetLength() == 0) {
+    return IOError("AWS KMS {} with key {} returned no {}", operation, wrapping_key_id,
+                   field);
+  }
+  return ToBytes(buffer);
+}
+
+size_t DataKeyLength(Aws::KMS::Model::DataKeySpec spec) {
+  return spec == Aws::KMS::Model::DataKeySpec::AES_128 ? 16 : 32;
+}
+
 }  // namespace
 
 struct AwsKeyManagementClient::Impl {
+  Status sdk_status;
   std::shared_ptr<Aws::Auth::AWSCredentialsProvider> credentials_provider;
   std::unique_ptr<Aws::KMS::KMSClient> client;
   Aws::KMS::Model::EncryptionAlgorithmSpec encryption_algorithm_spec;
   Aws::KMS::Model::DataKeySpec data_key_spec;
+
+  ~Impl() {
+    // Destroy the SDK client before the SDK can be shut down.
+    client.reset();
+    credentials_provider.reset();
+    if (sdk_status.has_value()) {
+      AwsSdkLifecycle::Instance().ReleaseClient();
+    }
+  }
 
   Status CheckInitialized() const {
     if (client == nullptr) {
@@ -104,7 +196,7 @@ AwsKeyManagementClient::AwsKeyManagementClient() : AwsKeyManagementClient(nullpt
 AwsKeyManagementClient::AwsKeyManagementClient(
     std::shared_ptr<Aws::Auth::AWSCredentialsProvider> credentials_provider)
     : impl_(std::make_unique<Impl>()) {
-  EnsureAwsSdkInitialized();
+  impl_->sdk_status = AwsSdkLifecycle::Instance().AcquireClient();
   impl_->credentials_provider = std::move(credentials_provider);
 }
 
@@ -112,6 +204,7 @@ AwsKeyManagementClient::~AwsKeyManagementClient() = default;
 
 Status AwsKeyManagementClient::Initialize(
     const std::unordered_map<std::string, std::string>& properties) {
+  ICEBERG_RETURN_UNEXPECTED(impl_->sdk_status);
   auto algorithm_name = PropertyOr(properties, kKmsEncryptionAlgorithmSpec,
                                    kKmsEncryptionAlgorithmSpecDefault);
   auto algorithm =
@@ -140,9 +233,11 @@ Status AwsKeyManagementClient::Initialize(
     credentials_provider =
         std::make_shared<Aws::Auth::DefaultAWSCredentialsProviderChain>();
   }
-  impl_->client =
-      std::make_unique<Aws::KMS::KMSClient>(credentials_provider,
-                                            /*endpointProvider=*/nullptr, config);
+  // AWS SDK releases before 1.11.262 do not substitute a default for a null endpoint
+  // provider, and every request then fails.
+  impl_->client = std::make_unique<Aws::KMS::KMSClient>(
+      credentials_provider, std::make_shared<Aws::KMS::Endpoint::KMSEndpointProvider>(),
+      config);
   impl_->encryption_algorithm_spec = algorithm;
   impl_->data_key_spec = key_spec;
   return {};
@@ -159,7 +254,8 @@ Result<std::vector<uint8_t>> AwsKeyManagementClient::WrapKey(
   if (!outcome.IsSuccess()) {
     return ToError(outcome, "Encrypt", wrapping_key_id);
   }
-  return ToBytes(outcome.GetResult().GetCiphertextBlob());
+  return RequireBytes(outcome.GetResult().GetCiphertextBlob(), "CiphertextBlob",
+                      "Encrypt", wrapping_key_id);
 }
 
 Result<std::vector<uint8_t>> AwsKeyManagementClient::UnwrapKey(
@@ -173,7 +269,8 @@ Result<std::vector<uint8_t>> AwsKeyManagementClient::UnwrapKey(
   if (!outcome.IsSuccess()) {
     return ToError(outcome, "Decrypt", wrapping_key_id);
   }
-  return ToBytes(outcome.GetResult().GetPlaintext());
+  return RequireBytes(outcome.GetResult().GetPlaintext(), "Plaintext", "Decrypt",
+                      wrapping_key_id);
 }
 
 Result<KeyManagementClient::GeneratedKey> AwsKeyManagementClient::GenerateKey(
@@ -187,9 +284,32 @@ Result<KeyManagementClient::GeneratedKey> AwsKeyManagementClient::GenerateKey(
     return ToError(outcome, "GenerateDataKey", wrapping_key_id);
   }
   const auto& result = outcome.GetResult();
-  return GeneratedKey{.key = ToBytes(result.GetPlaintext()),
-                      .wrapped_key = ToBytes(result.GetCiphertextBlob())};
+  ICEBERG_ASSIGN_OR_RAISE(auto key, RequireBytes(result.GetPlaintext(), "Plaintext",
+                                                 "GenerateDataKey", wrapping_key_id));
+  if (key.size() != DataKeyLength(impl_->data_key_spec)) {
+    return IOError(
+        "AWS KMS GenerateDataKey with key {} returned a {}-byte key for {}",
+        wrapping_key_id, key.size(),
+        Aws::KMS::Model::DataKeySpecMapper::GetNameForDataKeySpec(impl_->data_key_spec)
+            .c_str());
+  }
+  ICEBERG_ASSIGN_OR_RAISE(auto wrapped_key,
+                          RequireBytes(result.GetCiphertextBlob(), "CiphertextBlob",
+                                       "GenerateDataKey", wrapping_key_id));
+  return GeneratedKey{.key = std::move(key), .wrapped_key = std::move(wrapped_key)};
 }
+
+Aws::SDKOptions DefaultAwsSdkOptions() {
+  Aws::SDKOptions options;
+  options.httpOptions.compliantRfc3986Encoding = true;
+  return options;
+}
+
+Status InitializeAwsSdk(const Aws::SDKOptions& options) {
+  return AwsSdkLifecycle::Instance().Initialize(options);
+}
+
+Status FinalizeAwsSdk() { return AwsSdkLifecycle::Instance().Finalize(); }
 
 void RegisterAwsKeyManagementClient() {
   KmsRegistry::Register(std::string(KmsRegistry::kKmsTypeAws),

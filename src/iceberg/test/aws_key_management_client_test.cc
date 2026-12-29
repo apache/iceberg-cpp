@@ -141,6 +141,7 @@ std::string Base64(const std::vector<uint8_t>& bytes) {
 }
 
 const std::vector<uint8_t> kKey{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0xFB};
+const std::vector<uint8_t> kKey256(32, 0xA5);
 const std::vector<uint8_t> kWrapped{0xFF, 0xFE, 0x3E, 0x3F, 42};
 constexpr std::string_view kKeyId = "arn:aws:kms:eu-west-1:111122223333:key/k1";
 
@@ -210,14 +211,14 @@ TEST_F(AwsKeyManagementClientTest, GenerateKeyCallsGenerateDataKey) {
   ASSERT_THAT(Initialize(), IsOk());
   EXPECT_TRUE(client_->SupportsKeyGeneration());
   http_->Respond(Aws::Http::HttpResponseCode::OK,
-                 nlohmann::json{{"Plaintext", Base64(kKey)},
+                 nlohmann::json{{"Plaintext", Base64(kKey256)},
                                 {"CiphertextBlob", Base64(kWrapped)},
                                 {"KeyId", kKeyId}}
                      .dump());
 
   auto generated = client_->GenerateKey(kKeyId);
   ASSERT_THAT(generated, IsOk());
-  EXPECT_EQ(generated->key, kKey);
+  EXPECT_EQ(generated->key, kKey256);
   EXPECT_EQ(generated->wrapped_key, kWrapped);
 
   auto request = http_->LastRequest();
@@ -267,6 +268,46 @@ TEST_F(AwsKeyManagementClientTest, ServiceError) {
   EXPECT_THAT(result, IsError(ErrorKind::kIOError));
   EXPECT_THAT(result, HasErrorMessage("NotFoundException"));
   EXPECT_THAT(result, HasErrorMessage("key does not exist"));
+}
+
+TEST_F(AwsKeyManagementClientTest, EmptyResponse) {
+  ASSERT_THAT(Initialize(), IsOk());
+  http_->Respond(Aws::Http::HttpResponseCode::OK, "{}");
+
+  auto wrapped = client_->WrapKey(kKey, kKeyId);
+  EXPECT_THAT(wrapped, IsError(ErrorKind::kIOError));
+  EXPECT_THAT(wrapped, HasErrorMessage("returned no CiphertextBlob"));
+  auto key = client_->UnwrapKey(kWrapped, kKeyId);
+  EXPECT_THAT(key, IsError(ErrorKind::kIOError));
+  EXPECT_THAT(key, HasErrorMessage("returned no Plaintext"));
+  auto generated = client_->GenerateKey(kKeyId);
+  EXPECT_THAT(generated, IsError(ErrorKind::kIOError));
+  EXPECT_THAT(generated, HasErrorMessage("returned no Plaintext"));
+
+  http_->Respond(Aws::Http::HttpResponseCode::OK,
+                 nlohmann::json{{"Plaintext", Base64(kKey256)}}.dump());
+  generated = client_->GenerateKey(kKeyId);
+  EXPECT_THAT(generated, IsError(ErrorKind::kIOError));
+  EXPECT_THAT(generated, HasErrorMessage("returned no CiphertextBlob"));
+}
+
+TEST_F(AwsKeyManagementClientTest, GeneratedKeyLengthMustMatchKeySpec) {
+  ASSERT_THAT(Initialize(), IsOk());
+  http_->Respond(
+      Aws::Http::HttpResponseCode::OK,
+      nlohmann::json{{"Plaintext", Base64(kKey)}, {"CiphertextBlob", Base64(kWrapped)}}
+          .dump());
+  auto generated = client_->GenerateKey(kKeyId);
+  EXPECT_THAT(generated, IsError(ErrorKind::kIOError));
+  EXPECT_THAT(generated, HasErrorMessage("16-byte key for AES_256"));
+}
+
+TEST_F(AwsKeyManagementClientTest, SdkLifecycle) {
+  // The client already initialized the SDK, so explicit options would be ignored.
+  EXPECT_THAT(InitializeAwsSdk(DefaultAwsSdkOptions()), IsError(ErrorKind::kInvalid));
+  // The SDK cannot be shut down under a live client.
+  EXPECT_THAT(FinalizeAwsSdk(), IsError(ErrorKind::kInvalid));
+  EXPECT_TRUE(DefaultAwsSdkOptions().httpOptions.compliantRfc3986Encoding);
 }
 
 TEST_F(AwsKeyManagementClientTest, InvalidProperties) {
