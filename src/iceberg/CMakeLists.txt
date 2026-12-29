@@ -64,7 +64,6 @@ set(ICEBERG_SOURCES
     incremental_changelog_scan.cc
     inspect/history_table.cc
     inspect/manifests_table.cc
-    inspect/metadata_manifest_util.cc
     inspect/metadata_partition_util.cc
     inspect/metadata_scan.cc
     inspect/metadata_table.cc

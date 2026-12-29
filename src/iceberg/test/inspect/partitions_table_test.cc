@@ -34,23 +34,32 @@
 #include <gtest/gtest.h>
 
 #include "iceberg/constants.h"
-#include "iceberg/inspect/metadata_manifest_util_internal.h"
 #include "iceberg/inspect/metadata_table.h"
+#include "iceberg/manifest/manifest_entry.h"
+#include "iceberg/manifest/manifest_list.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/row/partition_values.h"
 #include "iceberg/snapshot.h"
 #include "iceberg/table.h"
-#include "iceberg/table_identifier.h"
 #include "iceberg/test/inspect/metadata_table_scan_test_base.h"
 #include "iceberg/test/matchers.h"
 #include "iceberg/transform.h"
-#include "iceberg/util/conversions.h"
-#include "iceberg/util/macros.h"
+#include "iceberg/util/timepoint.h"
 
 namespace iceberg {
 namespace {
 
-class PartitionsTableTest : public MetadataTableScanTestBase {};
+class PartitionsTableTest : public MetadataTableScanTestBase {
+ protected:
+  std::shared_ptr<Snapshot> SnapshotWith(const std::vector<ManifestFile>& manifests) {
+    return std::make_shared<Snapshot>(Snapshot{
+        .snapshot_id = 10,
+        .sequence_number = 1,
+        .timestamp_ms = TimePointMsFromUnixMs(1000),
+        .manifest_list = WriteManifestList(GetParam(), 10, 0, 1, manifests),
+    });
+  }
+};
 
 TEST_P(PartitionsTableTest, Scan) {
   auto snapshot = MakeAppendSnapshotWithPartitionValues(
@@ -150,16 +159,14 @@ TEST_P(PartitionsTableTest, ScansRefreshedSchemaAndPartitionSpec) {
   EXPECT_EQ(old_partition->num_fields(), 1);
 }
 
-TEST_P(PartitionsTableTest, ProjectsLiveFilesForPartitionAggregation) {
+TEST_P(PartitionsTableTest, AggregatesLiveDataAndDeleteFiles) {
   auto data_file = MakeDataFile("data.parquet", PartitionValues(Literal::Int(7)),
                                 partitioned_spec_, 3);
-  data_file->column_sizes.emplace(1, 100);
-  data_file->value_counts.emplace(1, 3);
-  ICEBERG_UNWRAP_OR_FAIL(auto bound, Conversions::ToBytes(Literal::Int(42)));
-  data_file->lower_bounds.emplace(1, bound);
-  data_file->upper_bounds.emplace(1, bound);
+  auto removed = MakeDataFile("removed.parquet", PartitionValues(Literal::Int(7)),
+                              partitioned_spec_, 5);
   auto data = WriteDataManifest(GetParam(), 10,
-                                {MakeEntry(ManifestStatus::kAdded, 10, 1, data_file)},
+                                {MakeEntry(ManifestStatus::kAdded, 10, 1, data_file),
+                                 MakeEntry(ManifestStatus::kDeleted, 10, 1, removed)},
                                 partitioned_spec_);
   auto delete_file = MakeDataFile("delete.parquet", PartitionValues(Literal::Int(7)),
                                   partitioned_spec_, 2);
@@ -173,32 +180,8 @@ TEST_P(PartitionsTableTest, ProjectsLiveFilesForPartitionAggregation) {
                           {MakeEntry(ManifestStatus::kAdded, 10, 1, delete_file),
                            MakeEntry(ManifestStatus::kAdded, 10, 1, equality_delete)},
                           partitioned_spec_);
-  auto snapshot = std::make_shared<Snapshot>(Snapshot{
-      .snapshot_id = 10,
-      .sequence_number = 1,
-      .timestamp_ms = TimePointMsFromUnixMs(1000),
-      .manifest_list = WriteManifestList(GetParam(), 10, 0, 1, {data, deletes}),
-  });
+  auto snapshot = SnapshotWith({data, deletes});
   ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({snapshot}, 10, {}, partitioned_spec_));
-  ICEBERG_UNWRAP_OR_FAIL(auto all_files,
-                         internal::LiveFiles(*table->metadata(), table->io(), snapshot));
-  ICEBERG_UNWRAP_OR_FAIL(auto full_file, all_files->Next());
-  ASSERT_TRUE(full_file.has_value());
-  EXPECT_FALSE(full_file->file->column_sizes.empty());
-  EXPECT_FALSE(full_file->file->lower_bounds.empty());
-
-  ICEBERG_UNWRAP_OR_FAIL(auto projected_files,
-                         internal::LiveFiles(*table->metadata(), table->io(), snapshot,
-                                             {"content", "partition", "record_count",
-                                              "file_size_in_bytes"}));
-  ICEBERG_UNWRAP_OR_FAIL(auto projected_file, projected_files->Next());
-  ASSERT_TRUE(projected_file.has_value());
-  EXPECT_TRUE(projected_file->file->column_sizes.empty());
-  EXPECT_TRUE(projected_file->file->value_counts.empty());
-  EXPECT_TRUE(projected_file->file->lower_bounds.empty());
-  EXPECT_TRUE(projected_file->file->upper_bounds.empty());
-  EXPECT_EQ(projected_file->file->record_count, 3);
-  EXPECT_EQ(projected_file->snapshot_id, 10);
 
   ICEBERG_UNWRAP_OR_FAIL(auto partitions, MetadataTable::Make<PartitionsTable>(table));
   ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(partitions));
@@ -224,6 +207,48 @@ TEST_P(PartitionsTableTest, ProjectsLiveFilesForPartitionAggregation) {
   auto updated_at = std::static_pointer_cast<::arrow::TimestampArray>(
       batches[0]->GetColumnByName("last_updated_at"));
   EXPECT_EQ(updated_at->Value(0), 1'000'000);  // 1000 ms in microseconds.
+}
+
+TEST_P(PartitionsTableTest, DistinguishesMissingAndNullFieldsAcrossManifests) {
+  auto unpartitioned = WriteDataManifest(
+      GetParam(), 10,
+      {MakeEntry(ManifestStatus::kAdded, 10, 1, MakeDataFile("old.parquet"))});
+  auto file = MakeDataFile("new.parquet", PartitionValues(Literal::Null(int32())),
+                           partitioned_spec_);
+  auto partitioned =
+      WriteDataManifest(GetParam(), 10, {MakeEntry(ManifestStatus::kAdded, 10, 1, file)},
+                        partitioned_spec_);
+  auto snapshot = SnapshotWith({unpartitioned, partitioned});
+  ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({snapshot}, 10, {}, partitioned_spec_));
+  ICEBERG_UNWRAP_OR_FAIL(auto partitions, MetadataTable::Make<PartitionsTable>(table));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(partitions));
+  ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(stream)));
+  ASSERT_EQ(batches.size(), 1);
+  ASSERT_EQ(batches[0]->num_rows(), 2);
+  auto spec_ids = std::static_pointer_cast<::arrow::Int32Array>(
+      batches[0]->GetColumnByName("spec_id"));
+  EXPECT_THAT((std::vector<int32_t>{spec_ids->Value(0), spec_ids->Value(1)}),
+              ::testing::UnorderedElementsAre(unpartitioned_spec_->spec_id(),
+                                              partitioned_spec_->spec_id()));
+}
+
+TEST_P(PartitionsTableTest, PropagatesManifestReadFailures) {
+  auto first = WriteDataManifest(
+      GetParam(), 10,
+      {MakeEntry(ManifestStatus::kAdded, 10, 1, MakeDataFile("first.parquet"))});
+  auto missing = first;
+  missing.manifest_path = "missing-manifest.avro";
+  auto snapshot = SnapshotWith({first, missing});
+  ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({snapshot}, 10));
+  ICEBERG_UNWRAP_OR_FAIL(auto partitions, MetadataTable::Make<PartitionsTable>(table));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(partitions));
+  auto reader = ::arrow::ImportRecordBatchReader(&stream);
+  ASSERT_TRUE(reader.ok()) << reader.status().ToString();
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    auto batch = (*reader)->Next();
+    ASSERT_FALSE(batch.ok());
+    EXPECT_THAT(batch.status().ToString(), ::testing::HasSubstr(missing.manifest_path));
+  }
 }
 
 TEST_P(PartitionsTableTest, GroupsNullPartitionValues) {

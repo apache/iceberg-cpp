@@ -28,17 +28,19 @@
 #include <mutex>
 #include <optional>
 #include <ranges>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "iceberg/arrow_row_builder_internal.h"
 #include "iceberg/expression/literal.h"
-#include "iceberg/inspect/metadata_manifest_util_internal.h"
 #include "iceberg/inspect/metadata_partition_util_internal.h"
 #include "iceberg/inspect/metadata_scan_util_internal.h"
 #include "iceberg/inspect/metadata_table_util_internal.h"
 #include "iceberg/manifest/manifest_entry.h"
+#include "iceberg/manifest/manifest_list.h"
+#include "iceberg/manifest/manifest_reader.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/row/partition_values.h"
 #include "iceberg/schema.h"
@@ -268,52 +270,67 @@ Result<ArrowArrayStream> PartitionsTable::ReadRows(
                           internal::UnifiedPartitionType(*context.table_metadata));
   ICEBERG_ASSIGN_OR_RAISE(auto snapshot, internal::ResolveMetadataTableSnapshot(
                                              *context.table_metadata, context));
-  ICEBERG_ASSIGN_OR_RAISE(
-      auto files, internal::LiveFiles(
-                      *context.table_metadata, io, snapshot,
-                      {"content", "partition", "record_count", "file_size_in_bytes"}));
-
   std::vector<PartitionStats> partitions;
   std::unordered_map<PartitionKey, size_t, PartitionKeyHash> positions;
   std::unordered_map<int64_t, std::shared_ptr<Snapshot>> snapshots;
-  while (true) {
-    ICEBERG_ASSIGN_OR_RAISE(auto next_file, files->Next());
-    if (!next_file.has_value()) {
-      break;
-    }
-    const auto& live_file = *next_file;
-    ICEBERG_ASSIGN_OR_RAISE(auto partition_values, internal::ProjectPartitionValues(
-                                                       *partition_type, *live_file.spec,
-                                                       live_file.file->partition));
-    PartitionKey key{
-        .values = std::move(partition_values),
-        .projected_fields = ProjectedFieldCount(*partition_type, *live_file.spec)};
+  auto add_entry = [&](const ManifestEntry& entry, const PartitionSpec& spec,
+                       size_t projected_fields) -> Status {
+    ICEBERG_PRECHECK(entry.data_file != nullptr,
+                     "Manifest contains an entry with no data file");
+    ICEBERG_ASSIGN_OR_RAISE(auto partition_values,
+                            internal::ProjectPartitionValues(*partition_type, spec,
+                                                             entry.data_file->partition));
+    PartitionKey key{.values = std::move(partition_values),
+                     .projected_fields = projected_fields};
     auto [position, inserted] = positions.try_emplace(key, partitions.size());
     if (inserted) {
       partitions.emplace_back(std::move(key.values));
     }
     auto& partition = partitions[position->second];
-    UpdateCounts(partition, *live_file.file);
+    UpdateCounts(partition, *entry.data_file);
 
-    if (live_file.snapshot_id.has_value()) {
-      auto snapshot_iter = snapshots.find(*live_file.snapshot_id);
+    if (entry.snapshot_id.has_value()) {
+      auto snapshot_iter = snapshots.find(*entry.snapshot_id);
       if (snapshot_iter == snapshots.end()) {
-        auto file_snapshot = context.table_metadata->SnapshotById(*live_file.snapshot_id);
+        auto file_snapshot = context.table_metadata->SnapshotById(*entry.snapshot_id);
         if (!file_snapshot.has_value() &&
             file_snapshot.error().kind != ErrorKind::kNotFound) {
           return unexpected<Error>(file_snapshot.error());
         }
         snapshot_iter =
-            snapshots.emplace(*live_file.snapshot_id, file_snapshot.value_or(nullptr))
-                .first;
+            snapshots.emplace(*entry.snapshot_id, file_snapshot.value_or(nullptr)).first;
       }
       const auto& file_snapshot = snapshot_iter->second;
       if (file_snapshot != nullptr &&
           (!partition.last_updated_at.has_value() ||
            file_snapshot->timestamp_ms > *partition.last_updated_at)) {
-        partition.spec_id = live_file.spec->spec_id();
+        partition.spec_id = spec.spec_id();
         partition.last_updated_at = file_snapshot->timestamp_ms;
         partition.last_updated_snapshot_id = file_snapshot->snapshot_id;
+      }
+    }
+    return {};
+  };
+
+  if (snapshot != nullptr) {
+    ICEBERG_ASSIGN_OR_RAISE(auto schema, context.table_metadata->Schema());
+    SnapshotReader snapshot_reader(snapshot.get());
+    ICEBERG_ASSIGN_OR_RAISE(auto manifests, snapshot_reader.Manifests(io));
+    const std::vector<std::string> columns{"content", "partition", "record_count",
+                                           "file_size_in_bytes"};
+    for (const auto& manifest : manifests) {
+      ICEBERG_ASSIGN_OR_RAISE(auto spec, context.table_metadata->PartitionSpecById(
+                                             manifest.partition_spec_id));
+      const auto projected_fields = ProjectedFieldCount(*partition_type, *spec);
+      ICEBERG_ASSIGN_OR_RAISE(auto reader,
+                              ManifestReader::Make(manifest, io, schema, spec));
+      ICEBERG_ASSIGN_OR_RAISE(auto entries, reader->Select(columns).LiveEntriesStream());
+      while (true) {
+        ICEBERG_ASSIGN_OR_RAISE(auto entry, entries->Next());
+        if (!entry.has_value()) {
+          break;
+        }
+        ICEBERG_RETURN_UNEXPECTED(add_entry(*entry, *spec, projected_fields));
       }
     }
   }
