@@ -128,17 +128,38 @@ TEST(TableMetadataTest, MetadataWritePathWithEmptyTableLocation) {
     EXPECT_THAT(TableMetadataUtil::Write(io, nullptr, "", *metadata), IsOk());
   }
 
-  metadata->format_version = 4;
-  auto missing = TableMetadataUtil::Write(io, nullptr, "", *metadata);
-  EXPECT_THAT(missing, IsError(ErrorKind::kInvalidArgument));
-  EXPECT_THAT(missing, HasErrorMessage(TableProperties::kWriteMetadataLocation.key()));
+  // Preserve scheme-less metadata paths in earlier format versions.
+  metadata->properties.Set(TableProperties::kWriteMetadataLocation,
+                           std::string("/custom/metadata"));
+  EXPECT_CALL(io, WriteFile(testing::StartsWith("/custom/metadata/"), testing::_))
+      .Times(3)
+      .WillRepeatedly(testing::Return(Status{}));
+  for (int version : {1, 2, 3}) {
+    SCOPED_TRACE(version);
+    metadata->format_version = version;
+    EXPECT_THAT(TableMetadataUtil::Write(io, nullptr, "", *metadata), IsOk());
+  }
 
-  const std::string metadata_path = "/custom/metadata";
-  metadata->properties.Set(TableProperties::kWriteMetadataLocation, metadata_path);
-  EXPECT_CALL(io, WriteFile(testing::StartsWith(metadata_path + "/"), testing::_))
-      .WillOnce(testing::Return(Status{}));
-  ICEBERG_UNWRAP_OR_FAIL(auto path, TableMetadataUtil::Write(io, nullptr, "", *metadata));
-  EXPECT_THAT(path, testing::StartsWith(metadata_path + "/"));
+  metadata->format_version = 4;
+  for (const auto* metadata_path : {"", "metadata", "/custom/metadata"}) {
+    SCOPED_TRACE(metadata_path);
+    metadata->properties.Set(TableProperties::kWriteMetadataLocation,
+                             std::string(metadata_path));
+    auto result = TableMetadataUtil::Write(io, nullptr, "", *metadata);
+    EXPECT_THAT(result, IsError(ErrorKind::kInvalidArgument));
+    EXPECT_THAT(result, HasErrorMessage("absolute URI in 'write.metadata.path'"));
+  }
+
+  for (const std::string metadata_path :
+       {"file:///custom/metadata", "s3://bucket/metadata"}) {
+    SCOPED_TRACE(metadata_path);
+    metadata->properties.Set(TableProperties::kWriteMetadataLocation, metadata_path);
+    EXPECT_CALL(io, WriteFile(testing::StartsWith(metadata_path + "/"), testing::_))
+        .WillOnce(testing::Return(Status{}));
+    ICEBERG_UNWRAP_OR_FAIL(auto path,
+                           TableMetadataUtil::Write(io, nullptr, "", *metadata));
+    EXPECT_THAT(path, testing::StartsWith(metadata_path + "/"));
+  }
 }
 
 // test for TableMetadata

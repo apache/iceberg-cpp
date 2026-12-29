@@ -355,15 +355,16 @@ bool TableMetadata::HasV4Location() const {
 
 Result<std::string> TableMetadata::MetadataFileLocation(std::string_view filename) const {
   const auto metadata_location = properties.Get(TableProperties::kWriteMetadataLocation);
+  if (format_version >= kMinFormatVersionOptionalLocation && !HasV4Location()) {
+    ICEBERG_PRECHECK(LocationUtil::HasScheme(metadata_location),
+                     "Cannot generate a metadata file location without a table location; "
+                     "provide a table location or an absolute URI in '{}'",
+                     TableProperties::kWriteMetadataLocation.key());
+  }
   if (!metadata_location.empty()) {
     return std::format("{}/{}", LocationUtil::StripTrailingSlash(metadata_location),
                        filename);
   } else {
-    ICEBERG_PRECHECK(
-        format_version < kMinFormatVersionOptionalLocation || HasV4Location(),
-        "Cannot generate a metadata file location without a table location; "
-        "provide a table location or set '{}'",
-        TableProperties::kWriteMetadataLocation.key());
     return std::format("{}/{}/{}", location, kMetadataFolderName, filename);
   }
 }

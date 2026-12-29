@@ -580,15 +580,20 @@ TEST_F(FastAppendTest, ManifestPathsWithEmptyTableLocation) {
 
   metadata->format_version = 4;
   // An empty append writes only a manifest list. A file needs a manifest first.
-  for (bool add_file : {false, true}) {
-    SCOPED_TRACE(add_file);
-    ICEBERG_UNWRAP_OR_FAIL(auto append, table_->NewFastAppend());
-    if (add_file) {
-      append->AppendFile(file_a_);
+  for (const auto* metadata_path : {"", "metadata", "/custom/metadata"}) {
+    SCOPED_TRACE(metadata_path);
+    metadata->properties.Set(TableProperties::kWriteMetadataLocation,
+                             std::string(metadata_path));
+    for (bool add_file : {false, true}) {
+      SCOPED_TRACE(add_file);
+      ICEBERG_UNWRAP_OR_FAIL(auto append, table_->NewFastAppend());
+      if (add_file) {
+        append->AppendFile(file_a_);
+      }
+      auto result = append->Commit();
+      EXPECT_THAT(result, IsError(ErrorKind::kInvalidArgument));
+      EXPECT_THAT(result, HasErrorMessage("absolute URI in 'write.metadata.path'"));
     }
-    auto result = append->Commit();
-    EXPECT_THAT(result, IsError(ErrorKind::kInvalidArgument));
-    EXPECT_THAT(result, HasErrorMessage(TableProperties::kWriteMetadataLocation.key()));
   }
 
   metadata->properties.Set(TableProperties::kWriteMetadataLocation,
