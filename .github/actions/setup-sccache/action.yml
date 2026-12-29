@@ -57,3 +57,7 @@ runs:
 
     - name: Setup sccache
       uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+
+    - name: Mark sccache setup complete
+      shell: bash
+      run: echo "SCCACHE_SETUP_COMPLETE=true" >> "$GITHUB_ENV"
