@@ -334,8 +334,10 @@ Result<ArrowArrayStream> PartitionsTable::ReadRows(
   const size_t num_rows = partitions.size();
   return internal::MakeMetadataBatchStream<PartitionRow>(
       context.schema, context.projected_schema, kPartitionColumns, num_rows, batch_size,
-      [partitions = std::move(partitions), partition_type = std::move(partition_type)](
-          size_t index) { return PartitionRow{partitions[index], *partition_type}; });
+      [partitions = std::move(partitions),
+       partition_type = std::move(partition_type)](size_t index) -> PartitionRow {
+        return {.stats = partitions[index], .partition_type = *partition_type};
+      });
 }
 
 }  // namespace iceberg
