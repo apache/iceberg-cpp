@@ -29,7 +29,10 @@
 
 namespace iceberg::internal {
 
-/// \brief Build the Java-compatible union of active partition fields across all specs.
+/// \brief Build the union of active partition fields across all specs,
+/// ordered by partition field ID.
+///
+/// A field is active if its source column is present in the current schema.
 ICEBERG_EXPORT Result<std::shared_ptr<StructType>> UnifiedPartitionType(
     const TableMetadata& metadata);
 
