@@ -136,30 +136,44 @@ Result<std::shared_ptr<StructType>> UnifiedPartitionType(const TableMetadata& me
   return std::make_shared<StructType>(std::move(fields));
 }
 
-Result<PartitionValues> ProjectPartitionValues(const StructType& partition_type,
-                                               const PartitionSpec& spec,
-                                               const PartitionValues& values) {
-  ICEBERG_PRECHECK(values.num_fields() == spec.fields().size(),
-                   "Partition has {} values but spec {} has {} fields",
-                   values.num_fields(), spec.spec_id(), spec.fields().size());
-
-  std::unordered_map<int32_t, size_t> positions;
-  positions.reserve(spec.fields().size());
+PartitionProjection::PartitionProjection(const StructType& partition_type,
+                                         const PartitionSpec& spec)
+    : partition_type_(partition_type),
+      spec_(spec),
+      positions_(partition_type.fields().size()) {
+  std::unordered_map<int32_t, size_t> source_positions;
+  source_positions.reserve(spec.fields().size());
   for (size_t index = 0; index < spec.fields().size(); ++index) {
-    positions.emplace(spec.fields()[index].field_id(), index);
+    source_positions.emplace(spec.fields()[index].field_id(), index);
   }
 
+  field_ids_.reserve(spec.fields().size());
+  for (auto&& [field, position] : std::views::zip(partition_type.fields(), positions_)) {
+    if (auto it = source_positions.find(field.field_id()); it != source_positions.end()) {
+      position = it->second;
+      field_ids_.push_back(field.field_id());
+    }
+  }
+}
+
+Result<PartitionValues> PartitionProjection::Project(
+    const PartitionValues& values) const {
+  ICEBERG_PRECHECK(values.num_fields() == spec_.fields().size(),
+                   "Partition has {} values but spec {} has {} fields",
+                   values.num_fields(), spec_.spec_id(), spec_.fields().size());
+
   std::vector<Literal> projected;
-  projected.reserve(partition_type.fields().size());
-  for (const auto& field : partition_type.fields()) {
+  projected.reserve(positions_.size());
+  for (const auto& [field, position] :
+       std::views::zip(partition_type_.fields(), positions_)) {
     ICEBERG_PRECHECK(field.type()->is_primitive(),
                      "Cannot project partition field '{}' of non-primitive type {}",
                      field.name(), field.type()->ToString());
     auto target_type = checked_pointer_cast<PrimitiveType>(field.type());
-    if (auto position = positions.find(field.field_id()); position == positions.end()) {
+    if (!position.has_value()) {
       projected.push_back(Literal::Null(std::move(target_type)));
     } else {
-      ICEBERG_ASSIGN_OR_RAISE(auto value, values.ValueAt(position->second));
+      ICEBERG_ASSIGN_OR_RAISE(auto value, values.ValueAt(*position));
       if (value.get().IsNull()) {
         projected.push_back(Literal::Null(std::move(target_type)));
       } else if (value.get().type()->type_id() == target_type->type_id()) {
@@ -171,6 +185,12 @@ Result<PartitionValues> ProjectPartitionValues(const StructType& partition_type,
     }
   }
   return PartitionValues(std::move(projected));
+}
+
+Result<PartitionValues> ProjectPartitionValues(const StructType& partition_type,
+                                               const PartitionSpec& spec,
+                                               const PartitionValues& values) {
+  return PartitionProjection(partition_type, spec).Project(values);
 }
 
 }  // namespace iceberg::internal
