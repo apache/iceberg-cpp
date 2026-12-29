@@ -1181,6 +1181,9 @@ Result<std::unique_ptr<ManifestReader>> ManifestReader::Make(
 
 Result<std::unique_ptr<ManifestListReader>> ManifestListReader::Make(
     const Snapshot& snapshot, std::shared_ptr<FileIO> file_io) {
+  if (snapshot.root_manifest.has_value()) {
+    return NotSupported("Reading root manifests is not supported yet");
+  }
   ICEBERG_PRECHECK(file_io != nullptr, "FileIO cannot be null to read manifest list");
   ICEBERG_ASSIGN_OR_RAISE(
       auto manifest_list_io,
