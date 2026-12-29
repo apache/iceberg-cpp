@@ -247,6 +247,7 @@ if(ICEBERG_BUILD_BUNDLE)
   add_iceberg_test(metadata_table_test
                    USE_BUNDLE
                    SOURCES
+                   inspect/metadata_manifest_util_test.cc
                    inspect/metadata_partition_util_test.cc
                    inspect/metadata_snapshot_scan_test.cc
                    inspect/history_table_test.cc
