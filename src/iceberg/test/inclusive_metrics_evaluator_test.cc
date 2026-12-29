@@ -131,6 +131,17 @@ class InclusiveMetricsEvaluatorTest : public ::testing::Test {
   std::shared_ptr<Schema> schema_;
 };
 
+TEST(InclusiveMetricsEvaluatorRegressionTest, RejectDateBoundForTimestamp) {
+  Schema schema({SchemaField::MakeRequired(1, "ts", timestamp())});
+  ICEBERG_UNWRAP_OR_FAIL(auto upper, Literal::Date(1).Serialize());
+  DataFile file{.record_count = 1, .upper_bounds = {{1, upper}}};
+
+  // Reading day 1 as one microsecond would incorrectly prune this file.
+  auto expr = Expressions::GreaterThan("ts", Literal::Timestamp(1));
+  ICEBERG_UNWRAP_OR_FAIL(auto evaluator, InclusiveMetricsEvaluator::Make(expr, schema));
+  EXPECT_THAT(evaluator->Evaluate(file), IsError(ErrorKind::kNotSupported));
+}
+
 TEST_F(InclusiveMetricsEvaluatorTest, CaseSensitiveTest) {
   {
     auto unbound = Expressions::Equal("id", Literal::Long(300));
