@@ -79,6 +79,57 @@ TEST_P(FilesTableTest, Scan) {
   EXPECT_EQ(partition_values->Value(0), 7);
 }
 
+TEST_P(FilesTableTest, RoundTripsOptionalFileFields) {
+  auto first = MakeDataFile("first.parquet");
+  first->column_sizes = {{1, 7}};
+  first->key_metadata = {0x00, 0x42};
+  first->split_offsets = {4, 8};
+  first->sort_order_id = 3;
+  auto second = MakeDataFile("second.parquet");
+  second->sort_order_id.reset();
+  auto manifest = WriteDataManifest(GetParam(), 10,
+                                    {MakeEntry(ManifestStatus::kAdded, 10, 1, first),
+                                     MakeEntry(ManifestStatus::kAdded, 10, 1, second)});
+  auto snapshot = std::make_shared<Snapshot>(Snapshot{
+      .snapshot_id = 10,
+      .sequence_number = 1,
+      .timestamp_ms = TimePointMsFromUnixMs(1000),
+      .manifest_list = WriteManifestList(GetParam(), 10, 0, 1, {manifest}),
+  });
+  ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({snapshot}, 10));
+  ICEBERG_UNWRAP_OR_FAIL(auto files, FilesTable::Make(table));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(files));
+  ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(stream)));
+  ASSERT_EQ(batches.size(), 1);
+  const auto& batch = batches.front();
+  ASSERT_EQ(batch->num_rows(), 2);
+  for (const auto* name :
+       {"column_sizes", "key_metadata", "split_offsets", "sort_order_id"}) {
+    const auto column = batch->GetColumnByName(name);
+    ASSERT_NE(column, nullptr) << name;
+    ASSERT_TRUE(column->IsValid(0)) << name;
+    EXPECT_TRUE(column->IsNull(1)) << name;
+  }
+
+  auto sizes =
+      std::static_pointer_cast<::arrow::MapArray>(batch->GetColumnByName("column_sizes"));
+  ASSERT_EQ(sizes->value_length(0), 1);
+  EXPECT_EQ(std::static_pointer_cast<::arrow::Int32Array>(sizes->keys())->Value(0), 1);
+  EXPECT_EQ(std::static_pointer_cast<::arrow::Int64Array>(sizes->items())->Value(0), 7);
+  auto keys = std::static_pointer_cast<::arrow::BinaryArray>(
+      batch->GetColumnByName("key_metadata"));
+  EXPECT_EQ(keys->GetString(0), std::string("\x00\x42", 2));
+  auto offsets = std::static_pointer_cast<::arrow::ListArray>(
+      batch->GetColumnByName("split_offsets"));
+  ASSERT_EQ(offsets->value_length(0), 2);
+  auto values = std::static_pointer_cast<::arrow::Int64Array>(offsets->values());
+  EXPECT_EQ(values->Value(0), 4);
+  EXPECT_EQ(values->Value(1), 8);
+  auto orders = std::static_pointer_cast<::arrow::Int32Array>(
+      batch->GetColumnByName("sort_order_id"));
+  EXPECT_EQ(orders->Value(0), 3);
+}
+
 TEST_P(FilesTableTest, SupportsTimeTravelForSnapshotScopedTables) {
   auto first =
       MakeAppendSnapshot(GetParam(), 1, std::nullopt, 1, {"s3://bucket/first.parquet"});

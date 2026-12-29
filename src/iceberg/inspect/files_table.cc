@@ -43,6 +43,7 @@
 #include "iceberg/inspect/metadata_partition_util_internal.h"
 #include "iceberg/inspect/metadata_scan.h"
 #include "iceberg/inspect/metadata_table_util_internal.h"
+#include "iceberg/manifest/manifest_adapter_internal.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/manifest/manifest_list.h"
 #include "iceberg/manifest/manifest_reader.h"
@@ -62,14 +63,6 @@
 
 namespace iceberg {
 namespace {
-
-template <typename T>
-Status AppendOptionalInt(ArrowArray* array, const std::optional<T>& value) {
-  if (!value.has_value()) {
-    return AppendNull(array);
-  }
-  return AppendInt(array, static_cast<int64_t>(*value));
-}
 
 constexpr std::string_view MetadataFileFormat(FileFormatType format) {
   switch (format) {
@@ -247,12 +240,6 @@ Status AppendDataFile(ArrowRowBuilder& builder, const Schema& schema,
     const auto& field = schema.fields()[index];
     auto* array = builder.column(index);
     switch (field.field_id()) {
-      case DataFile::kContentFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendInt(array, static_cast<int64_t>(file.content)));
-        break;
-      case DataFile::kFilePathFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendString(array, file.file_path));
-        break;
       case DataFile::kFileFormatFieldId:
         ICEBERG_RETURN_UNEXPECTED(
             AppendString(array, MetadataFileFormat(file.file_format)));
@@ -268,49 +255,6 @@ Status AppendDataFile(ArrowRowBuilder& builder, const Schema& schema,
             AppendPartitionValues(array, partition_type, projected));
         break;
       }
-      case DataFile::kRecordCountFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendInt(array, file.record_count));
-        break;
-      case DataFile::kFileSizeFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendInt(array, file.file_size_in_bytes));
-        break;
-      case DataFile::kColumnSizesFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendIntMap(array, file.column_sizes));
-        break;
-      case DataFile::kValueCountsFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendIntMap(array, file.value_counts));
-        break;
-      case DataFile::kNullValueCountsFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendIntMap(array, file.null_value_counts));
-        break;
-      case DataFile::kNanValueCountsFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendIntMap(array, file.nan_value_counts));
-        break;
-      case DataFile::kLowerBoundsFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendBinaryMap(array, file.lower_bounds));
-        break;
-      case DataFile::kUpperBoundsFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendBinaryMap(array, file.upper_bounds));
-        break;
-      case DataFile::kKeyMetadataFieldId:
-        if (file.key_metadata.empty()) {
-          ICEBERG_RETURN_UNEXPECTED(AppendNull(array));
-        } else {
-          ICEBERG_RETURN_UNEXPECTED(AppendBytes(array, file.key_metadata));
-        }
-        break;
-      case DataFile::kSplitOffsetsFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendIntList(array, file.split_offsets));
-        break;
-      case DataFile::kEqualityIdsFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendIntList(array, file.equality_ids));
-        break;
-      case DataFile::kSortOrderIdFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendOptionalInt(array, file.sort_order_id));
-        break;
-      case DataFile::kFirstRowIdFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendOptionalInt(array, file.first_row_id));
-        break;
       case DataFile::kReferencedDataFileFieldId:
         if (file.referenced_data_file.has_value()) {
           ICEBERG_RETURN_UNEXPECTED(AppendString(array, *file.referenced_data_file));
@@ -318,19 +262,17 @@ Status AppendDataFile(ArrowRowBuilder& builder, const Schema& schema,
           ICEBERG_RETURN_UNEXPECTED(AppendNull(array));
         }
         break;
-      case DataFile::kContentOffsetFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendOptionalInt(array, file.content_offset));
-        break;
-      case DataFile::kContentSizeFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendOptionalInt(array, file.content_size_in_bytes));
-        break;
       default:
         if (field.field_id() == readable_metrics_id) {
           auto readable_type = internal::checked_pointer_cast<StructType>(field.type());
           ICEBERG_RETURN_UNEXPECTED(
               AppendReadableMetrics(array, *readable_type, table_schema, file));
         } else {
-          return InvalidSchema("Unsupported files metadata field {}", field.field_id());
+          ICEBERG_ASSIGN_OR_RAISE(bool appended, internal::AppendDataFileField(
+                                                     array, field.field_id(), file));
+          if (!appended) {
+            return InvalidSchema("Unsupported files metadata field {}", field.field_id());
+          }
         }
     }
   }
