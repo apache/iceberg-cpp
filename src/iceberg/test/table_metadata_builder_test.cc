@@ -173,11 +173,21 @@ TEST(TableMetadataTest, MetadataWritePathWithTableLocation) {
     std::string v4_base;
   };
   const std::vector<PathCase> cases = {
-      {"", "s3://bucket/db/table/metadata", "s3://bucket/db/table/metadata"},
-      {"custom/metadata", "custom/metadata", "s3://bucket/db/table/custom/metadata"},
-      {"/custom/metadata", "/custom/metadata", "s3://bucket/db/table//custom/metadata"},
-      {"s3://other/metadata", "s3://other/metadata", "s3://other/metadata"},
-      {"file:///custom/metadata", "file:///custom/metadata", "file:///custom/metadata"},
+      {.path = "",
+       .legacy_base = "s3://bucket/db/table/metadata",
+       .v4_base = "s3://bucket/db/table/metadata"},
+      {.path = "custom/metadata",
+       .legacy_base = "custom/metadata",
+       .v4_base = "s3://bucket/db/table/custom/metadata"},
+      {.path = "/custom/metadata",
+       .legacy_base = "/custom/metadata",
+       .v4_base = "s3://bucket/db/table//custom/metadata"},
+      {.path = "s3://other/metadata",
+       .legacy_base = "s3://other/metadata",
+       .v4_base = "s3://other/metadata"},
+      {.path = "file:///custom/metadata",
+       .legacy_base = "file:///custom/metadata",
+       .v4_base = "file:///custom/metadata"},
   };
   for (int version : {1, 2, 3, 4}) {
     SCOPED_TRACE(version);

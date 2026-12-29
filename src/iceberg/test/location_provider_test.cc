@@ -116,11 +116,21 @@ TEST_F(LocationProviderTest, DataLocationWithTableLocation) {
     std::string v4_base;
   };
   const std::vector<PathCase> cases = {
-      {"", "s3://bucket/db/table/data", "s3://bucket/db/table/data"},
-      {"custom-data", "custom-data", "s3://bucket/db/table/custom-data"},
-      {"/custom-data", "/custom-data", "s3://bucket/db/table//custom-data"},
-      {"s3://other/data", "s3://other/data", "s3://other/data"},
-      {"file:///custom/data", "file:///custom/data", "file:///custom/data"},
+      {.path = "",
+       .legacy_base = "s3://bucket/db/table/data",
+       .v4_base = "s3://bucket/db/table/data"},
+      {.path = "custom-data",
+       .legacy_base = "custom-data",
+       .v4_base = "s3://bucket/db/table/custom-data"},
+      {.path = "/custom-data",
+       .legacy_base = "/custom-data",
+       .v4_base = "s3://bucket/db/table//custom-data"},
+      {.path = "s3://other/data",
+       .legacy_base = "s3://other/data",
+       .v4_base = "s3://other/data"},
+      {.path = "file:///custom/data",
+       .legacy_base = "file:///custom/data",
+       .v4_base = "file:///custom/data"},
   };
   ICEBERG_UNWRAP_OR_FAIL(
       auto spec, PartitionSpec::Make(PartitionSpec::kInitialSpecId,
