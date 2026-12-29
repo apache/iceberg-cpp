@@ -83,9 +83,6 @@ class ICEBERG_EXPORT ManifestEntryAdapter : public ManifestAdapter {
   Status AppendDataFile(ArrowArray* array,
                         const std::shared_ptr<StructType>& data_file_type,
                         const DataFile& file);
-  static Status AppendPartitionValues(ArrowArray* array,
-                                      const std::shared_ptr<StructType>& partition_type,
-                                      const PartitionValues& partition_values);
 
   virtual Result<std::optional<int64_t>> GetSequenceNumber(
       const ManifestEntry& entry) const;

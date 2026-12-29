@@ -22,6 +22,7 @@
 #include <memory>
 #include <optional>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -62,7 +63,7 @@ class CopyOnlyStream final : public Stream<CopyOnly> {
   int next_ = 0;
 };
 
-// Exercises ToVector() with values that can be moved but not copied.
+// Produces values that can be moved but not copied.
 class MoveOnlyStream final : public Stream<std::unique_ptr<int>> {
  public:
   int calls() const { return calls_; }
@@ -81,7 +82,7 @@ class MoveOnlyStream final : public Stream<std::unique_ptr<int>> {
   int calls_ = 0;
 };
 
-// Exercises ToVector() error propagation after some values have been consumed.
+// Fails after producing two values.
 class FailingStream final : public Stream<int> {
  public:
   int calls() const { return calls_; }
@@ -145,6 +146,52 @@ TEST(StreamTest, SupportsIncompleteSharedPointerValue) {
   class IncompleteType;
   std::unique_ptr<Stream<std::shared_ptr<IncompleteType>>> stream;
   EXPECT_EQ(stream, nullptr);
+}
+
+TEST(StreamTest, ForEachVisitsRemainingValuesInOrder) {
+  MoveOnlyStream stream;
+  ICEBERG_UNWRAP_OR_FAIL(auto first, stream.Next());
+  ASSERT_TRUE(first.has_value());
+  EXPECT_EQ(**first, 0);
+
+  std::vector<std::unique_ptr<int>> values;
+  auto collect = [&](std::unique_ptr<int>& value) { values.push_back(std::move(value)); };
+  ASSERT_THAT(stream.ForEach(collect), IsOk());
+  ASSERT_THAT(stream.ForEach(collect), IsOk());
+  ASSERT_EQ(values.size(), 2);
+  EXPECT_EQ(*values[0], 1);
+  EXPECT_EQ(*values[1], 2);
+  EXPECT_EQ(stream.calls(), 4);
+}
+
+TEST(StreamTest, ForEachStopsOnCallbackErrorWithoutReadingAhead) {
+  auto stream = Stream<int>::FromVector({1, 2, 3});
+  std::vector<int> visited;
+  auto status = stream->ForEach([&](int value) -> Status {
+    visited.push_back(value);
+    if (value == 2) {
+      return InvalidArgument("callback failed");
+    }
+    return {};
+  });
+  EXPECT_THAT(status, IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(status, HasErrorMessage("callback failed"));
+  EXPECT_EQ(visited, (std::vector<int>{1, 2}));
+  ICEBERG_UNWRAP_OR_FAIL(auto remaining, stream->ToVector());
+  EXPECT_EQ(remaining, (std::vector<int>{3}));
+}
+
+TEST(StreamTest, ForEachPropagatesTerminalReadError) {
+  FailingStream stream;
+  std::vector<int> visited;
+  auto visit = [&](int value) { visited.push_back(value); };
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    auto status = stream.ForEach(visit);
+    EXPECT_THAT(status, IsError(ErrorKind::kInvalid));
+    EXPECT_THAT(status, HasErrorMessage("stream failed"));
+  }
+  EXPECT_EQ(visited, (std::vector<int>{0, 1}));
+  EXPECT_EQ(stream.calls(), 3);
 }
 
 TEST(StreamTest, ToVectorSupportsCopyOnlyValues) {

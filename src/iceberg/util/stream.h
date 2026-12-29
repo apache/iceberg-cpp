@@ -24,6 +24,7 @@
 
 #include <cstddef>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <type_traits>
@@ -31,6 +32,7 @@
 #include <vector>
 
 #include "iceberg/result.h"
+#include "iceberg/util/macros.h"
 
 namespace iceberg {
 
@@ -88,23 +90,32 @@ class Stream {
     return result;
   }
 
+  /// \brief Visit the remaining values in order, stopping at the first error.
+  ///
+  /// The callback receives a T& valid for the duration of the call and may move
+  /// from it. It returns void or Status. A read error is terminal. A callback
+  /// error consumes the current value and leaves subsequent values available.
+  template <typename Func>
+    requires(std::is_void_v<std::invoke_result_t<Func&, T&>> ||
+             std::is_invocable_r_v<Status, Func&, T&>)
+  Status ForEach(Func&& func) {
+    while (!finished_) {
+      auto result = Next();
+      ICEBERG_RETURN_UNEXPECTED(result);
+      if (auto& value = *result; value.has_value()) {
+        if constexpr (std::is_void_v<std::invoke_result_t<Func&, T&>>) {
+          std::invoke(func, *value);
+        } else {
+          Status status = std::invoke(func, *value);
+          ICEBERG_RETURN_UNEXPECTED(status);
+        }
+      }
+    }
+    return {};
+  }
+
   /// \brief Consume the remaining values into a vector.
   Result<std::vector<T>> ToVector() {
-    auto collect = [this](auto& values, auto append,
-                          auto finish) -> Result<std::vector<T>> {
-      while (true) {
-        auto result = Next();
-        if (!result.has_value()) {
-          return unexpected(std::move(result.error()));
-        }
-        auto& value = result.value();
-        if (!value.has_value()) {
-          return finish(values);
-        }
-        append(values, value.value());
-      }
-    };
-
     if constexpr (!std::is_move_constructible_v<T>) {
       static_assert(std::is_copy_constructible_v<T>,
                     "Stream::ToVector requires T to be move- or copy-constructible");
@@ -113,19 +124,14 @@ class Stream {
       // previously collected elements during vector growth. Stage values in a deque,
       // then copy once into an exactly sized vector.
       std::deque<T> values;
-      return collect(
-          values, [](auto& destination, const T& value) { destination.push_back(value); },
-          [](const auto& source) {
-            return std::vector<T>(source.cbegin(), source.cend());
-          });
+      ICEBERG_RETURN_UNEXPECTED(
+          ForEach([&](const T& value) { values.push_back(value); }));
+      return std::vector<T>(values.cbegin(), values.cend());
     } else {
       std::vector<T> values;
-      return collect(
-          values,
-          [](auto& destination, T& value) {
-            destination.push_back(std::move_if_noexcept(value));
-          },
-          [](auto& source) { return std::move(source); });
+      ICEBERG_RETURN_UNEXPECTED(
+          ForEach([&](T& value) { values.push_back(std::move_if_noexcept(value)); }));
+      return values;
     }
   }
 

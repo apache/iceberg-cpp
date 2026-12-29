@@ -109,12 +109,14 @@ class ScanTestBase : public testing::TestWithParam<int8_t> {
   /// \brief Write a data manifest file.
   ManifestFile WriteDataManifest(
       int8_t format_version, int64_t snapshot_id, std::vector<ManifestEntry> entries,
-      std::shared_ptr<PartitionSpec> spec = PartitionSpec::Unpartitioned()) {
+      std::shared_ptr<PartitionSpec> spec = PartitionSpec::Unpartitioned(),
+      int64_t first_row_id = 0) {
     const std::string manifest_path = MakeManifestPath();
     auto writer_result = ManifestWriter::MakeWriter(
         format_version, snapshot_id, manifest_path, file_io_, spec, schema_,
         ManifestContent::kData,
-        /*first_row_id=*/format_version >= 3 ? std::optional<int64_t>(0L) : std::nullopt);
+        /*first_row_id=*/format_version >= 3 ? std::optional(first_row_id)
+                                             : std::nullopt);
 
     EXPECT_THAT(writer_result, IsOk());
     auto writer = std::move(writer_result.value());
@@ -154,14 +156,16 @@ class ScanTestBase : public testing::TestWithParam<int8_t> {
   /// \brief Write a manifest list file.
   std::string WriteManifestList(int8_t format_version, int64_t snapshot_id,
                                 int64_t parent_snapshot_id, int64_t sequence_number,
-                                const std::vector<ManifestFile>& manifests) {
+                                const std::vector<ManifestFile>& manifests,
+                                int64_t first_row_id = 0) {
     const std::string manifest_list_path = MakeManifestListPath();
 
     auto writer_result = ManifestListWriter::MakeWriter(
         format_version, snapshot_id, parent_snapshot_id, manifest_list_path, file_io_,
         /*sequence_number=*/format_version >= 2 ? std::optional(sequence_number)
                                                 : std::nullopt,
-        /*first_row_id=*/format_version >= 3 ? std::optional<int64_t>(0L) : std::nullopt);
+        /*first_row_id=*/format_version >= 3 ? std::optional(first_row_id)
+                                             : std::nullopt);
 
     EXPECT_THAT(writer_result, IsOk());
     auto writer = std::move(writer_result.value());

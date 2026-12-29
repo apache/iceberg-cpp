@@ -134,6 +134,14 @@ ICEBERG_EXPORT Status AppendString(ArrowArray* array, std::string_view value);
 /// \brief Append a binary value to a nanoarrow array builder.
 ICEBERG_EXPORT Status AppendBytes(ArrowArray* array, std::span<const uint8_t> value);
 
+/// \brief Append a primitive literal or decoded metric bound.
+ICEBERG_EXPORT Status AppendLiteral(ArrowArray* array, const Literal& literal);
+
+/// \brief Append partition values to an Arrow struct builder.
+ICEBERG_EXPORT Status AppendPartitionValues(ArrowArray* array,
+                                            const StructType& partition_type,
+                                            const PartitionValues& values);
+
 /// \brief Append a list of int32 values to a nanoarrow list array builder.
 ICEBERG_EXPORT Status AppendIntList(ArrowArray* array,
                                     const std::vector<int32_t>& values);
