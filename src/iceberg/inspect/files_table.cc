@@ -23,14 +23,12 @@
 #include <cstdint>
 #include <format>
 #include <functional>
-#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -59,24 +57,13 @@
 #include "iceberg/util/checked_cast.h"
 #include "iceberg/util/conversions.h"
 #include "iceberg/util/macros.h"
+#include "iceberg/util/math_util_internal.h"
 #include "iceberg/util/stream.h"
+#include "iceberg/util/string_util.h"
+#include "iceberg/util/temporal_util.h"
 
 namespace iceberg {
 namespace {
-
-constexpr std::string_view MetadataFileFormat(FileFormatType format) {
-  switch (format) {
-    case FileFormatType::kParquet:
-      return "PARQUET";
-    case FileFormatType::kAvro:
-      return "AVRO";
-    case FileFormatType::kOrc:
-      return "ORC";
-    case FileFormatType::kPuffin:
-      return "PUFFIN";
-  }
-  std::unreachable();
-}
 
 void CollectPrimitiveFields(
     const NestedType& type,
@@ -152,14 +139,13 @@ Status AppendBound(ArrowArray* array,
     ICEBERG_ASSIGN_OR_RAISE(auto date_value,
                             Conversions::FromBytes(date(), bound->second));
     const int64_t days = std::get<int32_t>(date_value.value());
-    const int64_t units_per_day = primitive->type_id() == TypeId::kTimestampNs
-                                      ? 86'400'000'000'000LL
-                                      : 86'400'000'000LL;
-    ICEBERG_PRECHECK(days >= std::numeric_limits<int64_t>::min() / units_per_day &&
-                         days <= std::numeric_limits<int64_t>::max() / units_per_day,
-                     "Date bound {} is outside the {} range", days,
+    const auto units_per_day = primitive->type_id() == TypeId::kTimestampNs
+                                   ? internal::kNanosPerDay
+                                   : internal::kMicrosPerDay;
+    auto timestamp = MultiplyExact(days, units_per_day);
+    ICEBERG_PRECHECK(timestamp.has_value(), "Date bound {} is outside the {} range", days,
                      primitive->ToString());
-    return AppendInt(array, days * units_per_day);
+    return AppendInt(array, *timestamp);
   }
   ICEBERG_ASSIGN_OR_RAISE(auto literal,
                           Conversions::FromBytes(std::move(primitive), bound->second));
@@ -233,26 +219,26 @@ Result<std::shared_ptr<Schema>> FilesTableSchema(
 }
 
 Status AppendDataFile(ArrowRowBuilder& builder, const Schema& schema,
-                      const Schema& table_schema, const StructType& partition_type,
-                      int32_t readable_metrics_id, const PartitionSpec& spec,
-                      const DataFile& file) {
+                      const Schema& table_schema, int32_t readable_metrics_id,
+                      const PartitionSpec& spec, const DataFile& file) {
   for (size_t index = 0; index < schema.fields().size(); ++index) {
     const auto& field = schema.fields()[index];
     auto* array = builder.column(index);
     switch (field.field_id()) {
       case DataFile::kFileFormatFieldId:
         ICEBERG_RETURN_UNEXPECTED(
-            AppendString(array, MetadataFileFormat(file.file_format)));
+            AppendString(array, StringUtils::ToUpper(ToString(file.file_format))));
         break;
       case DataFile::kSpecIdFieldId:
         ICEBERG_RETURN_UNEXPECTED(AppendInt(array, spec.spec_id()));
         break;
       case DataFile::kPartitionFieldId: {
+        auto partition_type = internal::checked_pointer_cast<StructType>(field.type());
         ICEBERG_ASSIGN_OR_RAISE(
             auto projected,
-            internal::ProjectPartitionValues(partition_type, spec, file.partition));
+            internal::ProjectPartitionValues(*partition_type, spec, file.partition));
         ICEBERG_RETURN_UNEXPECTED(
-            AppendPartitionValues(array, partition_type, projected));
+            AppendPartitionValues(array, *partition_type, projected));
         break;
       }
       case DataFile::kReferencedDataFileFieldId:
@@ -291,7 +277,22 @@ class FilesBatchSource final : public Stream<ArrowArray> {
     ICEBERG_PRECHECK(batch_size_ > 0, "Batch size must be positive");
     const auto& metadata = *context_.table_metadata;
     ICEBERG_ASSIGN_OR_RAISE(table_schema_, metadata.Schema());
-    ICEBERG_ASSIGN_OR_RAISE(partition_type_, internal::UnifiedPartitionType(metadata));
+    if (context_.projected_schema == context_.schema) {
+      columns_.emplace_back(iceberg::Schema::kAllColumns);
+    } else {
+      // ManifestReader selects by name. A projection may rename columns by ID.
+      for (const auto& field : context_.projected_schema->fields()) {
+        if (field.field_id() == readable_metrics_id_) {
+          columns_ = ManifestReader::WithStatsColumns(columns_);
+        } else if (field.field_id() != DataFile::kSpecIdFieldId) {
+          ICEBERG_ASSIGN_OR_RAISE(auto canonical,
+                                  context_.schema->GetFieldById(field.field_id()));
+          ICEBERG_PRECHECK(canonical.has_value(), "Unknown metadata column: {}",
+                           field.name());
+          columns_.emplace_back(canonical->get().name());
+        }
+      }
+    }
     ICEBERG_ASSIGN_OR_RAISE(auto snapshot,
                             internal::ResolveMetadataTableSnapshot(metadata, context_));
     if (snapshot != nullptr) {
@@ -315,7 +316,6 @@ class FilesBatchSource final : public Stream<ArrowArray> {
  protected:
   Result<std::optional<ArrowArray>> NextImpl() override {
     const auto& schema = *context_.projected_schema;
-    const int32_t readable_metrics_id = context_.schema->fields().back().field_id();
     ICEBERG_ASSIGN_OR_RAISE(auto builder, ArrowRowBuilder::Make(schema));
     while (builder.num_rows() < batch_size_) {
       if (entries_ == nullptr) {
@@ -327,7 +327,7 @@ class FilesBatchSource final : public Stream<ArrowArray> {
                                            manifest.partition_spec_id));
         ICEBERG_ASSIGN_OR_RAISE(
             auto reader, ManifestReader::Make(manifest, io_, table_schema_, spec_));
-        ICEBERG_ASSIGN_OR_RAISE(entries_, reader->LiveEntriesStream());
+        ICEBERG_ASSIGN_OR_RAISE(entries_, reader->Select(columns_).LiveEntriesStream());
         manifests_ = manifests_.subspan(1);
       }
       ICEBERG_ASSIGN_OR_RAISE(auto entry, entries_->Next());
@@ -335,8 +335,8 @@ class FilesBatchSource final : public Stream<ArrowArray> {
         ICEBERG_PRECHECK(entry->data_file != nullptr,
                          "Manifest contains an entry with no data file");
         ICEBERG_RETURN_UNEXPECTED(AppendDataFile(builder, schema, *table_schema_,
-                                                 *partition_type_, readable_metrics_id,
-                                                 *spec_, *entry->data_file));
+                                                 readable_metrics_id_, *spec_,
+                                                 *entry->data_file));
       } else {
         entries_.reset();
       }
@@ -354,7 +354,8 @@ class FilesBatchSource final : public Stream<ArrowArray> {
   const std::shared_ptr<FileIO> io_;
   const int64_t batch_size_;
   std::shared_ptr<iceberg::Schema> table_schema_;
-  std::shared_ptr<StructType> partition_type_;
+  const int32_t readable_metrics_id_ = context_.schema->fields().back().field_id();
+  std::vector<std::string> columns_;
   // The captured metadata owns the snapshot, and the reader owns the manifest list.
   std::optional<SnapshotReader> snapshot_reader_;
   std::span<const ManifestFile> manifests_;

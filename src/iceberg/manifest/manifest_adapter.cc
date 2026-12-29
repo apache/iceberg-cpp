@@ -41,11 +41,6 @@ namespace {
 constexpr int64_t kBlockSizeInBytesV1 = 64 * 1024 * 1024L;
 constexpr int32_t kBlockSizeInBytesFieldId = 105;
 
-template <typename T>
-Status AppendOptionalInt(ArrowArray* array, const std::optional<T>& value) {
-  return value.has_value() ? AppendInt(array, *value) : AppendNull(array);
-}
-
 }  // namespace
 
 namespace internal {

@@ -90,12 +90,7 @@ TEST_P(FilesTableTest, RoundTripsOptionalFileFields) {
   auto manifest = WriteDataManifest(GetParam(), 10,
                                     {MakeEntry(ManifestStatus::kAdded, 10, 1, first),
                                      MakeEntry(ManifestStatus::kAdded, 10, 1, second)});
-  auto snapshot = std::make_shared<Snapshot>(Snapshot{
-      .snapshot_id = 10,
-      .sequence_number = 1,
-      .timestamp_ms = TimePointMsFromUnixMs(1000),
-      .manifest_list = WriteManifestList(GetParam(), 10, 0, 1, {manifest}),
-  });
+  auto snapshot = SnapshotWith({manifest});
   ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({snapshot}, 10));
   ICEBERG_UNWRAP_OR_FAIL(auto files, FilesTable::Make(table));
   ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(files));
@@ -323,13 +318,7 @@ TEST_P(FilesTableTest, FilesScanReadsManifestsOnDemand) {
   auto second_manifest = WriteDataManifest(
       GetParam(), 10,
       {MakeEntry(ManifestStatus::kAdded, 10, 1, MakeDataFile("last.parquet"))});
-  auto snapshot = std::make_shared<Snapshot>(Snapshot{
-      .snapshot_id = 10,
-      .sequence_number = 1,
-      .timestamp_ms = TimePointMsFromUnixMs(1000),
-      .manifest_list =
-          WriteManifestList(GetParam(), 10, 0, 1, {first_manifest, second_manifest}),
-  });
+  auto snapshot = SnapshotWith({first_manifest, second_manifest});
   ASSERT_THAT(file_io_->DeleteFile(second_manifest.manifest_path), IsOk());
   ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({snapshot}, 10));
   ICEBERG_UNWRAP_OR_FAIL(auto files, MetadataTable::Make<FilesTable>(table));
@@ -361,12 +350,7 @@ TEST_P(FilesTableTest, FilesScanSkipsEmptyAndDeletedEntries) {
       GetParam(), 10,
       {MakeEntry(ManifestStatus::kDeleted, 10, 1, MakeDataFile("deleted.parquet")),
        MakeEntry(ManifestStatus::kExisting, 10, 1, MakeDataFile("last.parquet"))});
-  auto snapshot = std::make_shared<Snapshot>(Snapshot{
-      .snapshot_id = 10,
-      .sequence_number = 1,
-      .timestamp_ms = TimePointMsFromUnixMs(1000),
-      .manifest_list = WriteManifestList(GetParam(), 10, 0, 1, {first, empty, last}),
-  });
+  auto snapshot = SnapshotWith({first, empty, last});
   ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({snapshot}, 10));
   ICEBERG_UNWRAP_OR_FAIL(auto files, MetadataTable::Make<FilesTable>(table));
   ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(files));
@@ -423,21 +407,38 @@ TEST_P(FilesTableTest, ConcurrentBuildersRetainTheirOwnSchemas) {
   CheckConcurrentBuilders(MetadataTableKind::kFiles);
 }
 
-TEST_P(FilesTableTest, ProjectsReadableMetricsByFieldIdWithRenamedColumn) {
-  auto snapshot = MakeAppendSnapshot(GetParam(), 10, std::nullopt, 1, {"data.parquet"});
+TEST_P(FilesTableTest, ProjectsRenamedFilePathAndReadableMetricsById) {
+  auto file = MakeDataFile("data.parquet");
+  file->column_sizes = {{1, 42}};
+  auto manifest =
+      WriteDataManifest(GetParam(), 10, {MakeEntry(ManifestStatus::kAdded, 10, 1, file)});
+  auto snapshot = SnapshotWith({manifest});
   ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({snapshot}, 10));
   ICEBERG_UNWRAP_OR_FAIL(auto files, MetadataTable::Make<FilesTable>(table));
   ICEBERG_UNWRAP_OR_FAIL(auto builder, files->NewScan());
   const auto& metrics = files->schema()->fields().back();
   auto projection = std::make_shared<Schema>(std::vector<SchemaField>{
-      SchemaField::MakeOptional(metrics.field_id(), "metrics", metrics.type())});
+      SchemaField::MakeOptional(metrics.field_id(), "metrics", metrics.type()),
+      SchemaField::MakeRequired(DataFile::kFilePathFieldId, "path", string())});
   ICEBERG_UNWRAP_OR_FAIL(auto scan, builder->Project(projection).Build());
   ICEBERG_UNWRAP_OR_FAIL(auto stream, scan->ToArrowArrayStream());
   ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(stream)));
   ASSERT_EQ(batches.size(), 1);
-  EXPECT_EQ(batches[0]->num_rows(), 1);
-  ASSERT_EQ(batches[0]->num_columns(), 1);
-  EXPECT_EQ(batches[0]->schema()->field(0)->name(), "metrics");
+  ASSERT_EQ(batches[0]->num_rows(), 1);
+  ASSERT_EQ(batches[0]->num_columns(), 2);
+  auto paths =
+      std::static_pointer_cast<::arrow::StringArray>(batches[0]->GetColumnByName("path"));
+  ASSERT_NE(paths, nullptr);
+  EXPECT_EQ(paths->GetString(0), "data.parquet");
+  auto readable = std::static_pointer_cast<::arrow::StructArray>(
+      batches[0]->GetColumnByName("metrics"));
+  ASSERT_NE(readable, nullptr);
+  auto id =
+      std::static_pointer_cast<::arrow::StructArray>(readable->GetFieldByName("id"));
+  auto sizes =
+      std::static_pointer_cast<::arrow::Int64Array>(id->GetFieldByName("column_size"));
+  ASSERT_TRUE(sizes->IsValid(0));
+  EXPECT_EQ(sizes->Value(0), 42);
 }
 
 TEST_P(FilesTableTest, ReadableDateBoundsAreConvertedAfterTimestampPromotion) {
@@ -453,11 +454,7 @@ TEST_P(FilesTableTest, ReadableDateBoundsAreConvertedAfterTimestampPromotion) {
     file->upper_bounds.emplace(1, bytes);
     auto manifest = WriteDataManifest(GetParam(), 10,
                                       {MakeEntry(ManifestStatus::kAdded, 10, 1, file)});
-    auto snapshot = std::make_shared<Snapshot>(
-        Snapshot{.snapshot_id = 10,
-                 .sequence_number = 1,
-                 .timestamp_ms = TimePointMsFromUnixMs(1000),
-                 .manifest_list = WriteManifestList(GetParam(), 10, 0, 1, {manifest})});
+    auto snapshot = SnapshotWith({manifest});
     for (bool nanos : {false, true}) {
       SCOPED_TRACE(nanos ? "timestamp_ns" : "timestamp");
       std::shared_ptr<Type> promoted_type = timestamp();
