@@ -27,14 +27,9 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
-#include <variant>
 #include <vector>
 
-#include <nanoarrow/nanoarrow.h>
-
-#include "iceberg/arrow_row_builder_internal.h"
 #include "iceberg/inspect/metadata_partition_util_internal.h"
-#include "iceberg/nanoarrow_status_internal.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/schema.h"
 #include "iceberg/schema_field.h"
@@ -45,52 +40,6 @@
 #include "iceberg/util/macros.h"
 
 namespace iceberg::internal {
-
-Status AppendLiteral(ArrowArray* array, const Literal& literal) {
-  if (literal.IsNull()) {
-    return AppendNull(array);
-  }
-  ICEBERG_PRECHECK(!literal.IsAboveMax() && !literal.IsBelowMin(),
-                   "Cannot append non-value partition literal {}", literal.ToString());
-
-  switch (literal.type()->type_id()) {
-    case TypeId::kBoolean:
-      return AppendBoolean(array, std::get<bool>(literal.value()));
-    case TypeId::kInt:
-    case TypeId::kDate:
-      return AppendInt(array, std::get<int32_t>(literal.value()));
-    case TypeId::kLong:
-    case TypeId::kTime:
-    case TypeId::kTimestamp:
-    case TypeId::kTimestampTz:
-    case TypeId::kTimestampNs:
-    case TypeId::kTimestampTzNs:
-      return AppendInt(array, std::get<int64_t>(literal.value()));
-    case TypeId::kFloat:
-      return AppendDouble(array, std::get<float>(literal.value()));
-    case TypeId::kDouble:
-      return AppendDouble(array, std::get<double>(literal.value()));
-    case TypeId::kString:
-      return AppendString(array, std::get<std::string>(literal.value()));
-    case TypeId::kBinary:
-    case TypeId::kFixed:
-      return AppendBytes(array, std::get<std::vector<uint8_t>>(literal.value()));
-    case TypeId::kDecimal:
-      return AppendDecimal(array, std::get<Decimal>(literal.value()));
-    case TypeId::kUuid:
-      return AppendBytes(array, std::get<Uuid>(literal.value()).bytes());
-    case TypeId::kUnknown:
-    case TypeId::kStruct:
-    case TypeId::kList:
-    case TypeId::kMap:
-    case TypeId::kVariant:
-    case TypeId::kGeometry:
-    case TypeId::kGeography:
-      return NotSupported("Cannot append partition literal of type {}",
-                          literal.type()->ToString());
-  }
-  std::unreachable();
-}
 
 Result<std::shared_ptr<StructType>> UnifiedPartitionType(const TableMetadata& metadata) {
   ICEBERG_ASSIGN_OR_RAISE(auto schema, metadata.Schema());
@@ -222,24 +171,6 @@ Result<PartitionValues> ProjectPartitionValues(const StructType& partition_type,
     }
   }
   return PartitionValues(std::move(projected));
-}
-
-Status AppendPartitionValues(ArrowArray* array, const StructType& partition_type,
-                             const PartitionValues& values) {
-  ICEBERG_PRECHECK(array != nullptr, "Partition Arrow array cannot be null");
-  ICEBERG_PRECHECK(std::cmp_equal(array->n_children, partition_type.fields().size()),
-                   "Partition Arrow array has {} fields but schema has {}",
-                   array->n_children, partition_type.fields().size());
-  ICEBERG_PRECHECK(values.num_fields() == partition_type.fields().size(),
-                   "Partition has {} values but schema has {} fields",
-                   values.num_fields(), partition_type.fields().size());
-
-  for (size_t index = 0; index < values.num_fields(); ++index) {
-    ICEBERG_ASSIGN_OR_RAISE(auto value, values.ValueAt(index));
-    ICEBERG_RETURN_UNEXPECTED(AppendLiteral(array->children[index], value.get()));
-  }
-  ICEBERG_NANOARROW_RETURN_UNEXPECTED(ArrowArrayFinishElement(array));
-  return {};
 }
 
 }  // namespace iceberg::internal

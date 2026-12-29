@@ -114,10 +114,11 @@ size_t ProjectedFieldCount(const StructType& partition_type, const PartitionSpec
 }
 
 struct PartitionStats {
-  explicit PartitionStats(PartitionValues values) : partition(std::move(values)) {}
+  PartitionStats(PartitionValues values, int32_t spec_id)
+      : partition(std::move(values)), spec_id(spec_id) {}
 
   PartitionValues partition;
-  int32_t spec_id = PartitionSpec::kInitialSpecId;
+  int32_t spec_id;
   int64_t data_record_count = 0;
   int32_t data_file_count = 0;
   int64_t data_file_size = 0;
@@ -144,8 +145,8 @@ constexpr std::array<internal::MetadataTableColumn<PartitionRow>, 11> kPartition
         {.field_id = kPartitionFieldId,
          .append =
              [](ArrowArray* array, const PartitionRow& row) {
-               return internal::AppendPartitionValues(array, row.partition_type,
-                                                      row.stats.partition);
+               return AppendPartitionValues(array, row.partition_type,
+                                            row.stats.partition);
              }},
         {.field_id = kSpecIdFieldId, .append = AppendStat<&PartitionStats::spec_id>},
         {.field_id = kRecordCountFieldId,
@@ -272,7 +273,9 @@ Result<ArrowArrayStream> PartitionsTable::ReadRows(
                                              *context.table_metadata, context));
   std::vector<PartitionStats> partitions;
   std::unordered_map<PartitionKey, size_t, PartitionKeyHash> positions;
-  std::unordered_map<int64_t, std::shared_ptr<Snapshot>> snapshots;
+  TableMetadataCache metadata_cache(context.table_metadata.get());
+  ICEBERG_ASSIGN_OR_RAISE(auto snapshots, metadata_cache.GetSnapshotsById());
+  const auto& snapshots_by_id = snapshots.get();
   auto add_entry = [&](const ManifestEntry& entry, const PartitionSpec& spec,
                        size_t projected_fields) -> Status {
     ICEBERG_PRECHECK(entry.data_file != nullptr,
@@ -284,21 +287,15 @@ Result<ArrowArrayStream> PartitionsTable::ReadRows(
                      .projected_fields = projected_fields};
     auto [position, inserted] = positions.try_emplace(key, partitions.size());
     if (inserted) {
-      partitions.emplace_back(std::move(key.values));
+      partitions.emplace_back(std::move(key.values), spec.spec_id());
     }
     auto& partition = partitions[position->second];
     UpdateCounts(partition, *entry.data_file);
 
     if (entry.snapshot_id.has_value()) {
-      auto snapshot_iter = snapshots.find(*entry.snapshot_id);
-      if (snapshot_iter == snapshots.end()) {
-        auto file_snapshot = context.table_metadata->SnapshotById(*entry.snapshot_id);
-        if (!file_snapshot.has_value() &&
-            file_snapshot.error().kind != ErrorKind::kNotFound) {
-          return unexpected<Error>(file_snapshot.error());
-        }
-        snapshot_iter =
-            snapshots.emplace(*entry.snapshot_id, file_snapshot.value_or(nullptr)).first;
+      auto snapshot_iter = snapshots_by_id.find(*entry.snapshot_id);
+      if (snapshot_iter == snapshots_by_id.end()) {
+        return {};
       }
       const auto& file_snapshot = snapshot_iter->second;
       if (file_snapshot != nullptr &&

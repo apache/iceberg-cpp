@@ -209,6 +209,89 @@ TEST_P(PartitionsTableTest, AggregatesLiveDataAndDeleteFiles) {
   EXPECT_EQ(updated_at->Value(0), 1'000'000);  // 1000 ms in microseconds.
 }
 
+TEST_P(PartitionsTableTest, UsesManifestSpecWhenAddingSnapshotExpired) {
+  ICEBERG_UNWRAP_OR_FAIL(partitioned_spec_,
+                         PartitionSpec::Make(7, {PartitionField(2, 1000, "old_bucket",
+                                                                Transform::Bucket(16))}));
+  ICEBERG_UNWRAP_OR_FAIL(auto new_spec,
+                         PartitionSpec::Make(8, {PartitionField(2, 1000, "new_bucket",
+                                                                Transform::Bucket(16))}));
+
+  auto old_file = MakeDataFile("expired-only.parquet", PartitionValues(Literal::Int(7)),
+                               partitioned_spec_);
+  auto shared_file = MakeDataFile("expired-shared.parquet",
+                                  PartitionValues(Literal::Int(8)), partitioned_spec_);
+  if (GetParam() >= 3) {
+    old_file->first_row_id = 0;
+    shared_file->first_row_id = 1;
+  }
+  auto old_manifest =
+      WriteDataManifest(GetParam(), 10,
+                        {MakeEntry(ManifestStatus::kExisting, 5, 1, old_file),
+                         MakeEntry(ManifestStatus::kExisting, 5, 1, shared_file)},
+                        partitioned_spec_, /*first_row_id=*/2);
+  auto new_manifest = WriteDataManifest(
+      GetParam(), 10,
+      {MakeEntry(
+          ManifestStatus::kAdded, 10, 2,
+          MakeDataFile("retained.parquet", PartitionValues(Literal::Int(8)), new_spec))},
+      new_spec, /*first_row_id=*/4);
+  auto snapshot = std::make_shared<Snapshot>(
+      Snapshot{.snapshot_id = 10,
+               .parent_snapshot_id = 5,
+               .sequence_number = 2,
+               .timestamp_ms = TimePointMsFromUnixMs(1000),
+               .manifest_list =
+                   WriteManifestList(GetParam(), 10, 5, 2, {old_manifest, new_manifest},
+                                     /*first_row_id=*/2)});
+  // Snapshot 5 has expired, but its live data files remain in the current manifests.
+  auto metadata = MakeTableMetadata({snapshot}, 10, {}, new_spec);
+  metadata->partition_specs.push_back(new_spec);
+  if (GetParam() >= 3) {
+    snapshot->first_row_id = 2;
+    snapshot->added_rows = 3;
+    metadata->next_row_id = 5;
+  }
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table, Table::Make(TableIdentifier{.name = "table"}, std::move(metadata),
+                              "s3://bucket/metadata.json", file_io_, catalog_));
+  ICEBERG_UNWRAP_OR_FAIL(auto partitions, MetadataTable::Make<PartitionsTable>(table));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(partitions));
+  ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(stream)));
+  ASSERT_EQ(batches.size(), 1);
+  ASSERT_EQ(batches[0]->num_rows(), 2);
+
+  auto partition = std::static_pointer_cast<::arrow::StructArray>(
+      batches[0]->GetColumnByName("partition"));
+  auto buckets = std::static_pointer_cast<::arrow::Int32Array>(partition->field(0));
+  auto spec_ids = std::static_pointer_cast<::arrow::Int32Array>(
+      batches[0]->GetColumnByName("spec_id"));
+  auto counts = std::static_pointer_cast<::arrow::Int32Array>(
+      batches[0]->GetColumnByName("file_count"));
+  auto updated_at = std::static_pointer_cast<::arrow::TimestampArray>(
+      batches[0]->GetColumnByName("last_updated_at"));
+  auto updated_snapshot = std::static_pointer_cast<::arrow::Int64Array>(
+      batches[0]->GetColumnByName("last_updated_snapshot_id"));
+
+  EXPECT_THAT((std::vector<int32_t>{buckets->Value(0), buckets->Value(1)}),
+              ::testing::UnorderedElementsAre(7, 8));
+  for (int64_t row = 0; row < 2; ++row) {
+    if (buckets->Value(row) == 7) {
+      EXPECT_EQ(spec_ids->Value(row), 7);
+      EXPECT_EQ(counts->Value(row), 1);
+      EXPECT_TRUE(updated_at->IsNull(row));
+      EXPECT_TRUE(updated_snapshot->IsNull(row));
+    } else {
+      EXPECT_EQ(spec_ids->Value(row), 8);
+      EXPECT_EQ(counts->Value(row), 2);
+      ASSERT_FALSE(updated_at->IsNull(row));
+      ASSERT_FALSE(updated_snapshot->IsNull(row));
+      EXPECT_EQ(updated_at->Value(row), 1'000'000);
+      EXPECT_EQ(updated_snapshot->Value(row), 10);
+    }
+  }
+}
+
 TEST_P(PartitionsTableTest, DistinguishesMissingAndNullFieldsAcrossManifests) {
   auto unpartitioned = WriteDataManifest(
       GetParam(), 10,

@@ -21,7 +21,6 @@
 
 #include <memory>
 
-#include "iceberg/arrow_c_data.h"
 #include "iceberg/iceberg_export.h"
 #include "iceberg/result.h"
 #include "iceberg/row/partition_values.h"
@@ -40,13 +39,5 @@ ICEBERG_EXPORT Result<std::shared_ptr<StructType>> UnifiedPartitionType(
 ICEBERG_EXPORT Result<PartitionValues> ProjectPartitionValues(
     const StructType& partition_type, const PartitionSpec& spec,
     const PartitionValues& values);
-
-/// \brief Append a primitive partition value or decoded metric bound.
-ICEBERG_EXPORT Status AppendLiteral(ArrowArray* array, const Literal& literal);
-
-/// \brief Append partition values to an Arrow struct builder.
-ICEBERG_EXPORT Status AppendPartitionValues(ArrowArray* array,
-                                            const StructType& partition_type,
-                                            const PartitionValues& values);
 
 }  // namespace iceberg::internal

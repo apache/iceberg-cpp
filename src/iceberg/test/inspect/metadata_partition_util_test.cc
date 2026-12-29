@@ -162,7 +162,11 @@ TEST_F(MetadataPartitionTest, AppendsProjectedValuesAndRejectsWrongCounts) {
               IsError(ErrorKind::kInvalidArgument));
   EXPECT_THAT(
       AppendPartitionValues(builder.column(0), *type, PartitionValues(Literal::Long(7))),
-      IsError(ErrorKind::kInvalidArgument));
+      IsError(ErrorKind::kInvalidArrowData));
+  EXPECT_THAT(AppendPartitionValues(
+                  builder.column(0), *type,
+                  PartitionValues({Literal::String("wrong"), Literal::Null(string())})),
+              IsError(ErrorKind::kInvalidArrowData));
   ASSERT_THAT(AppendPartitionValues(builder.column(0), *type,
                                     PartitionValues(std::vector<Literal>{
                                         Literal::Long(7), Literal::Null(string())})),
