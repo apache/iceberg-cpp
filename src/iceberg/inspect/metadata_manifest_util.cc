@@ -17,8 +17,6 @@
  * under the License.
  */
 
-#include "iceberg/inspect/metadata_manifest_util_internal.h"
-
 #include <memory>
 #include <optional>
 #include <string>
@@ -27,6 +25,7 @@
 #include <vector>
 
 #include "iceberg/constants.h"
+#include "iceberg/inspect/metadata_manifest_util_internal.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/manifest/manifest_list.h"
 #include "iceberg/manifest/manifest_reader.h"
