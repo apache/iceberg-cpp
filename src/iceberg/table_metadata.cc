@@ -353,27 +353,6 @@ bool TableMetadata::HasV4Location() const {
   return format_version >= kMinFormatVersionOptionalLocation && !location.empty();
 }
 
-Result<std::string> TableMetadata::MetadataFileLocation(std::string_view filename) const {
-  auto metadata_location = properties.Get(TableProperties::kWriteMetadataLocation);
-  if (format_version >= kMinFormatVersionOptionalLocation) {
-    if (!HasV4Location()) {
-      ICEBERG_PRECHECK(
-          LocationUtil::HasScheme(metadata_location),
-          "Cannot generate a metadata file location without a table location; "
-          "provide a table location or an absolute URI in '{}'",
-          TableProperties::kWriteMetadataLocation.key());
-    } else if (!metadata_location.empty()) {
-      metadata_location = LocationUtil::ResolveLocation(location, metadata_location);
-    }
-  }
-  if (!metadata_location.empty()) {
-    return std::format("{}/{}", LocationUtil::StripTrailingSlash(metadata_location),
-                       filename);
-  } else {
-    return std::format("{}/{}/{}", location, kMetadataFolderName, filename);
-  }
-}
-
 Status TableMetadata::Validate() const {
   ICEBERG_CHECK(format_version > 1 || last_sequence_number == kInitialSequenceNumber,
                 "last-sequence-number must be 0 in v1: {}", last_sequence_number);
@@ -682,7 +661,31 @@ Result<std::string> TableMetadataUtil::NewTableMetadataFilePath(const TableMetad
 
   std::string uuid = Uuid::GenerateV7().ToString();
   std::string filename = std::format("{:05d}-{}{}", new_version, uuid, file_extension);
-  return meta.MetadataFileLocation(filename);
+  return MetadataFileLocation(meta, filename);
+}
+
+Result<std::string> TableMetadataUtil::MetadataFileLocation(const TableMetadata& metadata,
+                                                            std::string_view filename) {
+  auto metadata_location =
+      metadata.properties.Get(TableProperties::kWriteMetadataLocation);
+  if (metadata.format_version >= kMinFormatVersionOptionalLocation) {
+    if (!metadata.HasV4Location()) {
+      ICEBERG_PRECHECK(
+          LocationUtil::HasScheme(metadata_location),
+          "Cannot generate a metadata file location without a table location; "
+          "provide a table location or an absolute URI in '{}'",
+          TableProperties::kWriteMetadataLocation.key());
+    } else if (!metadata_location.empty()) {
+      metadata_location =
+          LocationUtil::ResolveLocation(metadata.location, metadata_location);
+    }
+  }
+  if (!metadata_location.empty()) {
+    return std::format("{}/{}", LocationUtil::StripTrailingSlash(metadata_location),
+                       filename);
+  } else {
+    return std::format("{}/{}/{}", metadata.location, kMetadataFolderName, filename);
+  }
 }
 
 // TableMetadataBuilder implementation

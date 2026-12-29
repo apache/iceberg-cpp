@@ -229,7 +229,7 @@ Result<std::unique_ptr<LocationProvider>> TransactionContext::NewLocationProvide
 
 Result<std::string> TransactionContext::MetadataFileLocation(
     std::string_view filename) const {
-  return current().MetadataFileLocation(filename);
+  return TableMetadataUtil::MetadataFileLocation(current(), filename);
 }
 
 // ---------------------------------------------------------------------------
