@@ -325,13 +325,9 @@ Result<ArrowArrayStream> PartitionsTable::ReadRows(
       ICEBERG_ASSIGN_OR_RAISE(auto reader,
                               ManifestReader::Make(manifest, io, schema, spec));
       ICEBERG_ASSIGN_OR_RAISE(auto entries, reader->Select(columns).LiveEntriesStream());
-      while (true) {
-        ICEBERG_ASSIGN_OR_RAISE(auto entry, entries->Next());
-        if (!entry.has_value()) {
-          break;
-        }
-        ICEBERG_RETURN_UNEXPECTED(add_entry(*entry, *spec, projected_fields));
-      }
+      ICEBERG_RETURN_UNEXPECTED(entries->ForEach([&](const ManifestEntry& entry) {
+        return add_entry(entry, *spec, projected_fields);
+      }));
     }
   }
 
