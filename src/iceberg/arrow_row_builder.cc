@@ -214,11 +214,15 @@ Status AppendPartitionValues(ArrowArray* array, const StructType& partition_type
 
   for (size_t index = 0; index < values.num_fields(); ++index) {
     ICEBERG_ASSIGN_OR_RAISE(auto value, values.ValueAt(index));
-    const auto& field = partition_type.fields()[index];
-    if (!value.get().IsNull() &&
-        value.get().type()->type_id() != field.type()->type_id()) {
-      return InvalidArrowData("Partition value has type {} but schema expects {}",
-                              value.get().type()->ToString(), field.type()->ToString());
+    if (!value.get().IsNull()) {
+      const auto& field = partition_type.fields()[index];
+      const auto actual = value.get().type()->type_id();
+      const auto expected = field.type()->type_id();
+      // DayTransform returns the day count as an int for a date partition field.
+      if (actual != expected && !(actual == TypeId::kInt && expected == TypeId::kDate)) {
+        return InvalidArrowData("Partition value has type {} but schema expects {}",
+                                value.get().type()->ToString(), field.type()->ToString());
+      }
     }
     ICEBERG_RETURN_UNEXPECTED(AppendLiteral(array->children[index], value.get()));
   }
