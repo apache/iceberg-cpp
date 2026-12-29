@@ -213,9 +213,10 @@ TEST_P(PartitionsTableTest, UsesManifestSpecWhenAddingSnapshotExpired) {
   ICEBERG_UNWRAP_OR_FAIL(partitioned_spec_,
                          PartitionSpec::Make(7, {PartitionField(2, 1000, "old_bucket",
                                                                 Transform::Bucket(16))}));
-  ICEBERG_UNWRAP_OR_FAIL(auto new_spec,
-                         PartitionSpec::Make(8, {PartitionField(2, 1000, "new_bucket",
-                                                                Transform::Bucket(16))}));
+  std::shared_ptr<PartitionSpec> new_spec;
+  ICEBERG_UNWRAP_OR_FAIL(
+      new_spec, PartitionSpec::Make(
+                    8, {PartitionField(2, 1000, "new_bucket", Transform::Bucket(16))}));
 
   auto old_file = MakeDataFile("expired-only.parquet", PartitionValues(Literal::Int(7)),
                                partitioned_spec_);
