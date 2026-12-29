@@ -63,7 +63,6 @@ class RollingFileWriter::Impl {
   }
 
   Result<WriteResult> Metadata() const {
-    ICEBERG_RETURN_UNEXPECTED(status_);
     ICEBERG_PRECHECK(closed_, "Close the rolling writer before requesting metadata");
     return result_;
   }

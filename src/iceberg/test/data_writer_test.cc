@@ -358,7 +358,7 @@ TEST_F(DataWriterTest, RollsWhenLengthReachesTarget) {
   EXPECT_EQ(result.data_files[1]->record_count, second->num_rows());
 }
 
-TEST_F(DataWriterTest, RollingWriterKeepsErrorFromSecondFile) {
+TEST_F(DataWriterTest, RollingWriterExposesCompletedFilesAfterOpenFailure) {
   auto options = MakeDefaultOptions();
   int opens = 0;
   auto factory = [&]() -> Result<std::unique_ptr<FileWriter>> {
@@ -373,9 +373,14 @@ TEST_F(DataWriterTest, RollingWriterKeepsErrorFromSecondFile) {
   for (int i = 0; i < 2; ++i) {
     EXPECT_THAT(WriteBatch(*writer, batch), HasErrorMessage("cannot open next file"));
   }
+  EXPECT_THAT(writer->Metadata(), HasErrorMessage("Close the rolling writer"));
   EXPECT_THAT(writer->Close(), HasErrorMessage("cannot open next file"));
   EXPECT_THAT(writer->Close(), HasErrorMessage("cannot open next file"));
-  EXPECT_THAT(writer->Metadata(), HasErrorMessage("cannot open next file"));
+  ICEBERG_UNWRAP_OR_FAIL(auto result, writer->Metadata());
+  ASSERT_EQ(result.data_files.size(), 1);
+  EXPECT_EQ(result.data_files.front()->file_path, options.path);
+  EXPECT_EQ(result.data_files.front()->record_count, batch->num_rows());
+  EXPECT_THAT(file_io_->DeleteFile(result.data_files.front()->file_path), IsOk());
   EXPECT_EQ(opens, 2);
 }
 
@@ -419,6 +424,9 @@ TEST_F(DataWriterTest, RejectsMissingSchemaWhenDataWriterIsCreated) {
   auto batch = ::arrow::RecordBatch::FromStructArray(CreateTestData()).ValueOrDie();
   ASSERT_THAT(WriteBatch(*writer, batch->Slice(0, 0)), IsOk());
   EXPECT_THAT(WriteBatch(*writer, batch), HasErrorMessage("Schema cannot be null"));
+  EXPECT_THAT(writer->Close(), HasErrorMessage("Schema cannot be null"));
+  ICEBERG_UNWRAP_OR_FAIL(auto metadata, writer->Metadata());
+  EXPECT_TRUE(metadata.data_files.empty());
 }
 
 TEST_P(DataWriterFormatTest, RollingWriterDefersFileIOCheckUntilFirstNonEmptyBatch) {

@@ -29,7 +29,7 @@ namespace iceberg {
 
 /// Rolls a single partition's output between non-empty record batches.
 /// The next batch starts a new file when the current length reaches or exceeds the
-/// target. Empty input produces no files. Use Metadata() after a successful Close().
+/// target. Empty input produces no files.
 class ICEBERG_DATA_EXPORT RollingFileWriter final : public FileWriter {
  public:
   using WriterFactory = std::function<Result<std::unique_ptr<FileWriter>>()>;
@@ -50,6 +50,10 @@ class ICEBERG_DATA_EXPORT RollingFileWriter final : public FileWriter {
   Status Write(ArrowArray* data) override;
   Result<int64_t> Length() const override;
   Status Close() override;
+
+  /// After Close() returns, lists files finalized successfully in write order.
+  /// If Write() or Close() failed, use these files only for cleanup. Never commit
+  /// a partial result.
   Result<WriteResult> Metadata() override;
 
  private:

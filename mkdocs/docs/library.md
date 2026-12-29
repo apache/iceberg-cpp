@@ -96,7 +96,11 @@ Each batch goes to a single file, so a large batch can push the file well
 past the target. Parquet includes an estimate of the active row group in
 the length. Compression and the file footer also affect the final size.
 
-This example writes one partition with a file size target of 256 MiB.
+If `Write()` fails, still call `Close()`. Even if `Close()` returns an error,
+`Metadata()` lists the files that were successfully finalized before the failure.
+Use this partial result only for cleanup. Track any unfinished file separately.
+
+This example shows the success path for one partition with a 256 MiB file size target.
 Register the Parquet writer before calling it. Each call to `Write` consumes
 the corresponding Arrow batch. After a successful close, `data_files` in
 the returned result lists the files in write order with their final sizes
