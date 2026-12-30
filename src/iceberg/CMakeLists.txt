@@ -19,6 +19,7 @@ set(ICEBERG_INCLUDES "$<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/src>"
                      "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>")
 
 set(ICEBERG_SOURCES
+    action/expire_snapshots.cc
     arrow_c_data_guard_internal.cc
     arrow_c_data_util.cc
     arrow_row_builder.cc
@@ -330,6 +331,7 @@ iceberg_install_all_headers(iceberg)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/version.h"
         DESTINATION "${ICEBERG_INSTALL_INCLUDEDIR}/iceberg")
 
+add_subdirectory(action)
 add_subdirectory(catalog)
 add_subdirectory(compat)
 add_subdirectory(data)

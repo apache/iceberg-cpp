@@ -24,6 +24,8 @@
 
 #pragma once
 
+#include "iceberg/action/action.h"
+#include "iceberg/action/expire_snapshots.h"
 #include "iceberg/arrow_c_data.h"
 #include "iceberg/catalog.h"
 #include "iceberg/catalog/catalog_util.h"

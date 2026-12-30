@@ -84,6 +84,8 @@ function(add_iceberg_test test_name)
   add_test(NAME ${test_name} COMMAND ${test_name})
 endfunction()
 
+add_iceberg_test(action_test SOURCES action/action_test.cc)
+
 add_iceberg_test(schema_test
                  SOURCES
                  assign_id_visitor_test.cc
@@ -317,6 +319,8 @@ if(ICEBERG_BUILD_BUNDLE)
     target_sources(scan_test PRIVATE allocation_failure.cc)
     target_compile_definitions(scan_test PRIVATE ICEBERG_TEST_ALLOCATION_FAILURE)
   endif()
+
+  add_iceberg_test(table_action_test USE_BUNDLE SOURCES action/expire_snapshots_test.cc)
 
   add_iceberg_test(table_update_test
                    USE_BUNDLE
