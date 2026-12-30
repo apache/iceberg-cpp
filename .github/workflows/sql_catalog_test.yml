@@ -106,7 +106,19 @@ jobs:
         if: ${{ startsWith(matrix.runs-on, 'windows') && steps.vcpkg-cache.outputs.cache-hit != 'true' }}
         shell: pwsh
         run: |
-          vcpkg install zlib:x64-windows nlohmann-json:x64-windows nanoarrow:x64-windows roaring:x64-windows sqlite3:x64-windows openssl:x64-windows
+          # Temporary workaround for SSL connect errors that vcpkg does not retry.
+          # https://github.com/microsoft/vcpkg-tool/issues/2216
+          $PSNativeCommandUseErrorActionPreference = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            vcpkg install zlib:x64-windows nlohmann-json:x64-windows nanoarrow:x64-windows roaring:x64-windows sqlite3:x64-windows openssl:x64-windows
+            $code = $LASTEXITCODE
+            if ($code -eq 0) { exit 0 }
+            if ($attempt -lt 3) {
+              Write-Warning "vcpkg install failed (attempt $attempt/3), retrying in 10s"
+              Start-Sleep -Seconds 10
+            }
+          }
+          exit $code
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
