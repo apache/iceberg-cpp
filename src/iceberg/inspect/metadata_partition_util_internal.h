@@ -19,7 +19,12 @@
 
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <optional>
+#include <span>
+#include <vector>
 
 #include "iceberg/iceberg_export.h"
 #include "iceberg/result.h"
@@ -35,7 +40,25 @@ namespace iceberg::internal {
 ICEBERG_EXPORT Result<std::shared_ptr<StructType>> UnifiedPartitionType(
     const TableMetadata& metadata);
 
-/// \brief Project values written with one spec into the table-wide partition type.
+/// \brief Project values from one spec into the table-wide partition type.
+/// The partition type and spec must outlive the projection.
+class ICEBERG_EXPORT PartitionProjection {
+ public:
+  PartitionProjection(const StructType& partition_type, const PartitionSpec& spec);
+
+  Result<PartitionValues> Project(const PartitionValues& values) const;
+
+  /// \brief IDs present in both the spec and the table-wide type, in output order.
+  std::span<const int32_t> field_ids() const { return field_ids_; }
+
+ private:
+  const StructType& partition_type_;
+  const PartitionSpec& spec_;
+  std::vector<std::optional<size_t>> positions_;
+  std::vector<int32_t> field_ids_;
+};
+
+/// \brief Project a single tuple. Reuse a PartitionProjection for repeated projections.
 ICEBERG_EXPORT Result<PartitionValues> ProjectPartitionValues(
     const StructType& partition_type, const PartitionSpec& spec,
     const PartitionValues& values);

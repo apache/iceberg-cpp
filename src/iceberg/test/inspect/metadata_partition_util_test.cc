@@ -46,20 +46,33 @@ TEST_F(MetadataPartitionTest, ProjectsAcrossPartitionSpecEvolution) {
       PartitionSpec::Make(1, {PartitionField(1, 1000, "old_id", Transform::Identity())}));
   ICEBERG_UNWRAP_OR_FAIL(
       auto new_spec,
-      PartitionSpec::Make(2, {PartitionField(1, 1000, "new_id", Transform::Identity()),
-                              PartitionField(2, 1001, "data", Transform::Identity())}));
+      PartitionSpec::Make(2, {PartitionField(2, 1001, "data", Transform::Identity()),
+                              PartitionField(1, 1000, "new_id", Transform::Identity())}));
   metadata_->partition_specs.clear();
   metadata_->partition_specs.push_back(std::move(old_spec));
   metadata_->partition_specs.push_back(std::move(new_spec));
   ICEBERG_UNWRAP_OR_FAIL(auto type, UnifiedPartitionType(*metadata_));
   ASSERT_EQ(type->fields().size(), 2);
   EXPECT_EQ(type->fields()[0].name(), "new_id");
+  const PartitionProjection old_projection(*type, *metadata_->partition_specs[0]);
+  EXPECT_THAT(old_projection.field_ids(), ::testing::ElementsAre(1000));
   ICEBERG_UNWRAP_OR_FAIL(auto values,
-                         ProjectPartitionValues(*type, *metadata_->partition_specs[0],
-                                                PartitionValues(Literal::Int(7))));
+                         old_projection.Project(PartitionValues(Literal::Int(7))));
   ASSERT_EQ(values.num_fields(), 2);
   EXPECT_EQ(values.values()[0], Literal::Long(7));
   EXPECT_TRUE(values.values()[1].IsNull());
+
+  const PartitionProjection new_projection(*type, *metadata_->partition_specs[1]);
+  EXPECT_THAT(new_projection.field_ids(), ::testing::ElementsAre(1000, 1001));
+  for (int id : {8, 9}) {
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto reordered, new_projection.Project(
+                            PartitionValues({Literal::String("x"), Literal::Long(id)})));
+    EXPECT_THAT(reordered.values(),
+                ::testing::ElementsAre(Literal::Long(id), Literal::String("x")));
+  }
+  EXPECT_THAT(new_projection.Project(PartitionValues(Literal::Long(7))),
+              IsError(ErrorKind::kInvalidArgument));
 }
 
 TEST_F(MetadataPartitionTest, DisambiguatesNamesReusedAcrossSpecs) {

@@ -29,6 +29,14 @@ add_iceberg_benchmark(benchmark_smoke)
 add_iceberg_benchmark(metrics_evaluator_benchmark)
 add_iceberg_benchmark(mumbling_bitmap_benchmark)
 
+if(ICEBERG_BUILD_BUNDLE)
+  add_executable(partitions_table_benchmark partitions_table_benchmark.cc)
+  target_link_libraries(partitions_table_benchmark
+                        PRIVATE "$<IF:$<TARGET_EXISTS:iceberg_bundle_static>,iceberg_bundle_static,iceberg_bundle_shared>"
+                                "$<IF:$<TARGET_EXISTS:benchmark::benchmark>,benchmark::benchmark,benchmark>"
+  )
+endif()
+
 # Reads real Parquet tables, so it needs the bundle.
 if(ICEBERG_BUILD_BUNDLE AND UNIX)
   add_executable(parallel_scan_benchmark parallel_scan_benchmark.cc)
