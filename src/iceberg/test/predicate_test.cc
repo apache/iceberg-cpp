@@ -22,6 +22,7 @@
 #include <limits>
 #include <memory>
 
+#include "iceberg/exception.h"
 #include "iceberg/expression/expressions.h"
 #include "iceberg/schema.h"
 #include "iceberg/test/matchers.h"
@@ -168,6 +169,25 @@ TEST_F(PredicateTest, SetPredicateFactory) {
   auto not_in_name_init = Expressions::NotIn("name", init_values);
   EXPECT_EQ(not_in_name_init->op(), Expression::Operation::kNotIn);
   EXPECT_EQ(not_in_name_init->reference()->name(), "name");
+}
+
+TEST_F(PredicateTest, RejectNaNLiterals) {
+  const auto nan = Literal::Double(std::numeric_limits<double>::quiet_NaN());
+  const auto neg_nan = Literal::Float(-std::numeric_limits<float>::quiet_NaN());
+  const std::vector<Literal> values{Literal::Double(1), nan};
+  EXPECT_THROW(Expressions::In("salary", {neg_nan}), ExpressionError);
+  EXPECT_THROW(Expressions::NotIn("salary", values), ExpressionError);
+  EXPECT_THROW(Expressions::Predicate(Expression::Operation::kEq, "salary", {nan}),
+               ExpressionError);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto ref, Expressions::Ref("salary")->Bind(*schema_, true));
+  EXPECT_THAT(BoundLiteralPredicate::Make(Expression::Operation::kNotEq, ref, nan),
+              IsError(ErrorKind::kInvalidExpression));
+  EXPECT_THAT(BoundSetPredicate::Make(Expression::Operation::kIn, ref, values),
+              IsError(ErrorKind::kInvalidExpression));
+  EXPECT_THAT(BoundSetPredicate::Make(Expression::Operation::kNotIn, ref,
+                                      BoundSetPredicate::LiteralSet{nan}),
+              IsError(ErrorKind::kInvalidExpression));
 }
 
 TEST_F(PredicateTest, GenericPredicateFactory) {
