@@ -20,6 +20,7 @@
 #pragma once
 
 #include <exception>
+#include <format>
 #include <string_view>
 #include <utility>
 
@@ -38,6 +39,19 @@ inline Status FinishWithCloseStatus(Status operation_status, Status close_status
     error.message += close_status.error().message;
   }
   return unexpected<Error>(std::move(error));
+}
+
+/// Return the action's Status or Result<T> unchanged. Map only thrown exceptions to Kind.
+template <ErrorKind Kind = ErrorKind::kUnknownError, typename Action>
+auto CatchExceptions(std::string_view context, Action&& action)
+    -> decltype(std::forward<Action>(action)()) {
+  try {
+    return std::forward<Action>(action)();
+  } catch (const std::exception& e) {
+    return unexpected(Error{Kind, std::format("{}: {}", context, e.what())});
+  } catch (...) {
+    return unexpected(Error{Kind, std::format("{}: unknown exception", context)});
+  }
 }
 
 template <typename Action>

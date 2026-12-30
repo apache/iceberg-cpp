@@ -21,6 +21,7 @@
 
 #include <array>
 #include <numeric>
+#include <stdexcept>
 
 #include <arrow/array.h>
 #include <arrow/array/builder_binary.h>
@@ -382,6 +383,55 @@ TEST_F(DataWriterTest, RollingWriterExposesCompletedFilesAfterOpenFailure) {
   EXPECT_EQ(result.data_files.front()->record_count, batch->num_rows());
   EXPECT_THAT(file_io_->DeleteFile(result.data_files.front()->file_path), IsOk());
   EXPECT_EQ(opens, 2);
+}
+
+TEST_F(DataWriterTest, RollingWriterPreservesFactoryException) {
+  auto options = MakeDefaultOptions();
+  auto factory = [&, opens = 0]() mutable -> Result<std::unique_ptr<FileWriter>> {
+    if (++opens == 1) return DataWriter::Make(options);
+    throw std::runtime_error("failed to write file header");
+  };
+  ICEBERG_UNWRAP_OR_FAIL(auto writer, RollingFileWriter::Make(factory, 1));
+  auto batch = ::arrow::RecordBatch::FromStructArray(CreateTestData()).ValueOrDie();
+  ASSERT_THAT(WriteBatch(*writer, batch), IsOk());
+  EXPECT_THAT(WriteBatch(*writer, batch), HasErrorMessage("failed to write file header"));
+  EXPECT_THAT(writer->Close(), HasErrorMessage("failed to write file header"));
+  ICEBERG_UNWRAP_OR_FAIL(auto result, writer->Metadata());
+  ASSERT_EQ(result.data_files.size(), 1);
+  EXPECT_EQ(result.data_files.front()->file_path, options.path);
+}
+
+TEST_F(DataWriterTest, RollingWriterPreservesFirstExceptionOnClose) {
+  struct ThrowingWriter : FileWriter {
+    explicit ThrowingWriter(bool fail_write) : fail_write_(fail_write) {}
+    Status Write(ArrowArray*) override {
+      if (fail_write_) throw std::runtime_error("write failed");
+      return {};
+    }
+    Result<int64_t> Length() const override { return 0; }
+    Status Close() override { throw std::runtime_error("close failed"); }
+    Result<WriteResult> Metadata() override { return WriteResult{}; }
+    bool fail_write_;
+  };
+
+  auto batch = ::arrow::RecordBatch::FromStructArray(CreateTestData()).ValueOrDie();
+  for (bool fail_write : {false, true}) {
+    auto factory = [fail_write]() -> Result<std::unique_ptr<FileWriter>> {
+      return std::make_unique<ThrowingWriter>(fail_write);
+    };
+    ICEBERG_UNWRAP_OR_FAIL(auto writer, RollingFileWriter::Make(factory, 1));
+    auto status = WriteBatch(*writer, batch);
+    if (fail_write) {
+      ASSERT_THAT(status, HasErrorMessage("write failed"));
+    } else {
+      ASSERT_THAT(status, IsOk());
+    }
+    const auto expected = HasErrorMessage(fail_write ? "write failed" : "close failed");
+    EXPECT_THAT(writer->Close(), expected);
+    EXPECT_THAT(writer->Close(), expected);
+    ICEBERG_UNWRAP_OR_FAIL(auto result, writer->Metadata());
+    EXPECT_TRUE(result.data_files.empty());
+  }
 }
 
 TEST_F(DataWriterTest, RollingWriterUsesDefaultTargetAndPartitionLocation) {

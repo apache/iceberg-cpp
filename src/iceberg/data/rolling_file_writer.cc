@@ -29,6 +29,7 @@
 #include "iceberg/location_provider.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/table_properties.h"
+#include "iceberg/util/error_util_internal.h"
 #include "iceberg/util/macros.h"
 #include "iceberg/util/property_util.h"
 #include "iceberg/util/uuid.h"
@@ -45,7 +46,8 @@ class RollingFileWriter::Impl {
     internal::ArrowArrayGuard guard(data);
     ICEBERG_RETURN_UNEXPECTED(status_);
     ICEBERG_PRECHECK(!closed_, "Cannot write to a closed rolling writer");
-    status_ = WriteBatch(data);
+    status_ = internal::CatchExceptions("Failed to write batch",
+                                        [&] { return WriteBatch(data); });
     return status_;
   }
 
@@ -53,9 +55,11 @@ class RollingFileWriter::Impl {
     if (!closed_) {
       closed_ = true;
       if (status_) {
-        status_ = FinishFile();
+        status_ = internal::CatchExceptions("Failed to finalize file",
+                                            [this] { return FinishFile(); });
       } else if (writer_) {
-        (void)writer_->Close();
+        internal::LogAndIgnoreFailure("Rolling writer cleanup",
+                                      [this] { return writer_->Close(); });
         writer_.reset();
       }
     }
