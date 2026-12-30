@@ -105,7 +105,7 @@ void BM_PartitionProjection(benchmark::State& state) {
   const auto& spec = *metadata->partition_specs.front();
   const auto values = MakeValues(spec, 42);
   internal::PartitionProjection projection(*type, spec);
-  for (auto _ : state) {
+  while (state.KeepRunning()) {
     auto result = projection.Project(values);
     if (!result) {
       state.SkipWithError(result.error().message.c_str());
@@ -187,7 +187,7 @@ void BM_PartitionsTableScan(benchmark::State& state) {
     return;
   }
 
-  for (auto _ : state) {
+  while (state.KeepRunning()) {
     if (auto status = Scan(**table, specs * groups); !status) {
       state.SkipWithError(status.error().message.c_str());
       break;
