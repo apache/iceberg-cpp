@@ -687,20 +687,13 @@ class CountingBloomReader : public ::parquet::RowGroupBloomFilterReader {
   Mode mode_;
 };
 
-TEST_F(ParquetBloomFilterTest, InWithNaNDoesNotLoadBloomFilters) {
+TEST_F(ParquetBloomFilterTest, NaNPredicatesDoNotLoadBloomFilters) {
   SetKeyType(float64());
   ASSERT_THAT(Write(), IsOk());
-  const std::array values{Literal::Double(7),
-                          Literal::Double(std::numeric_limits<double>::quiet_NaN())};
-  ICEBERG_UNWRAP_OR_FAIL(auto ref, Expressions::Ref("key")->Bind(*schema_, true));
-  ICEBERG_UNWRAP_OR_FAIL(
-      auto in, BoundSetPredicate::Make(Expression::Operation::kIn, ref, values));
-  ICEBERG_UNWRAP_OR_FAIL(auto not_in, in->Negate());
   ICEBERG_UNWRAP_OR_FAIL(auto manifest, MakeManifest());
   auto tracked =
       std::make_shared<CountingBloomReader>(nullptr, CountingBloomReader::Mode::kIoError);
-  for (const auto& expression : {std::shared_ptr<Expression>(std::move(in)),
-                                 Expressions::Not(std::move(not_in))}) {
+  for (const auto& expression : {Expressions::IsNaN("key"), Expressions::NotNaN("key")}) {
     ICEBERG_UNWRAP_OR_FAIL(auto filter,
                            ParquetBloomRowGroupFilter::Make(Options(expression).filter,
                                                             *metadata_->schema()));

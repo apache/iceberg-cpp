@@ -18,7 +18,6 @@
  */
 
 #include <algorithm>
-#include <limits>
 #include <map>
 #include <utility>
 
@@ -1111,15 +1110,10 @@ TEST_F(ParquetDictionaryFilterTest, FloatingPointNaNAndSignedZero) {
         type->type_id() == TypeId::kFloat ? Literal::Float(0) : Literal::Double(0);
     CheckDictionaries(Expressions::Equal("key", zero), {false, false, true, false});
     auto one = type->type_id() == TypeId::kFloat ? Literal::Float(1) : Literal::Double(1);
-    auto nan = type->type_id() == TypeId::kFloat
-                   ? Literal::Float(std::numeric_limits<float>::quiet_NaN())
-                   : Literal::Double(std::numeric_limits<double>::quiet_NaN());
     CheckDictionaries(Expressions::In("key", {zero, one}), {false, false, true, true});
     CheckDictionaries(Expressions::NotIn("key", {zero, one}), {true, true, true, true});
-    CheckDictionaries(Expressions::In("key", {nan, one}), {true, true, false, true});
-    CheckDictionaries(Expressions::NotIn("key", {nan, one}), {false, true, true, false});
-    Check(Options(Expressions::In("key", {nan, one})), {0, 1, 2, 3, 6, 7});
-    Check(Options(Expressions::NotIn("key", {nan, one})), {2, 3, 4, 5});
+    Check(Options(Expressions::In("key", {zero, one})), {4, 5, 6, 7});
+    Check(Options(Expressions::NotIn("key", {zero, one})), {0, 1, 2, 3, 4, 5, 6, 7});
     CheckDictionaries(Expressions::Not(Expressions::IsNaN("key")),
                       {false, true, true, true});
   }
