@@ -22,6 +22,7 @@
 #include <utility>
 
 #include "iceberg/constants.h"
+#include "iceberg/inspect/metadata_scan_util_internal.h"
 #include "iceberg/inspect/metadata_table_util_internal.h"
 #include "iceberg/schema.h"
 #include "iceberg/table_metadata.h"
@@ -55,20 +56,16 @@ class SnapshotMetadataScan : public MetadataScan {
 
 Result<std::unique_ptr<MetadataScan>> MakeSnapshotMetadataScan(
     MetadataScanContext context, std::shared_ptr<FileIO> io,
-    SnapshotMetadataTask::ReadRowsFunction read_rows) {
+    SnapshotMetadataTask::ReadRowsFunction read_rows,
+    std::optional<int32_t> projectable_struct_field_id) {
   ICEBERG_ASSIGN_OR_RAISE(auto task,
                           SnapshotMetadataTask::Make(context, std::move(io), read_rows));
   for (const auto& projected : context.projected_schema->fields()) {
     ICEBERG_ASSIGN_OR_RAISE(auto field,
                             context.schema->GetFieldById(projected.field_id()));
     ICEBERG_PRECHECK(field.has_value(), "Unknown metadata column: {}", projected.name());
-    if (*field->get().type() != *projected.type()) {
-      return NotSupported("Partial projection of metadata column is not supported: {}",
-                          projected.name());
-    }
-    ICEBERG_PRECHECK(!field->get().optional() || projected.optional(),
-                     "Nullable metadata column cannot be projected as required: {}",
-                     projected.name());
+    ICEBERG_RETURN_UNEXPECTED(ValidateMetadataColumnProjection(
+        field->get(), projected, projectable_struct_field_id));
   }
   ICEBERG_RETURN_UNEXPECTED(
       ResolveMetadataTableSnapshot(*context.table_metadata, context));

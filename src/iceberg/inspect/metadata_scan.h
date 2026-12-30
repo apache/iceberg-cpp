@@ -76,7 +76,9 @@ class ICEBERG_EXPORT MetadataScanBuilder : public ErrorCollector {
 
   /// \brief Project whole columns by field ID, optionally reordering them.
   ///
-  /// Types must match and nullable columns cannot become required.
+  /// Types must match and nullable columns cannot become required. The partitions
+  /// table also supports selecting or reordering the immediate fields of its
+  /// partition struct by ID.
   MetadataScanBuilder& Project(std::shared_ptr<Schema> schema);
 
   /// \brief Match column names case-sensitively; enabled by default.

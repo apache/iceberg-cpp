@@ -19,7 +19,9 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
+#include <optional>
 
 #include "iceberg/iceberg_export.h"
 #include "iceberg/inspect/metadata_scan.h"
@@ -30,7 +32,8 @@ namespace iceberg::internal {
 
 ICEBERG_EXPORT Result<std::unique_ptr<MetadataScan>> MakeSnapshotMetadataScan(
     MetadataScanContext context, std::shared_ptr<FileIO> io,
-    SnapshotMetadataTask::ReadRowsFunction read_rows);
+    SnapshotMetadataTask::ReadRowsFunction read_rows,
+    std::optional<int32_t> projectable_struct_field_id = std::nullopt);
 
 /// \brief Resolve a time-travel selection to a snapshot.
 ICEBERG_EXPORT Result<std::shared_ptr<Snapshot>> ResolveMetadataTableSnapshot(

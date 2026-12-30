@@ -54,6 +54,56 @@ struct MetadataTableColumn {
   AppendColumnFn<Row> append;
 };
 
+/// \brief Map projected struct children to their original positions by field ID.
+inline Result<std::vector<size_t>> ProjectedStructFieldPositions(
+    const StructType& type, const StructType& projected_type) {
+  const auto fields = type.fields();
+  std::vector<size_t> positions;
+  positions.reserve(projected_type.fields().size());
+  for (const auto& projected_field : projected_type.fields()) {
+    auto field =
+        std::ranges::find(fields, projected_field.field_id(), &SchemaField::field_id);
+    ICEBERG_PRECHECK(field != fields.end(), "Unknown metadata struct field: {}",
+                     projected_field.name());
+    if (*field->type() != *projected_field.type()) {
+      return NotSupported(
+          "Partial projection of metadata struct field is not supported: {}",
+          projected_field.name());
+    }
+    ICEBERG_PRECHECK(!field->optional() || projected_field.optional(),
+                     "Nullable metadata struct field cannot be projected as required: {}",
+                     projected_field.name());
+    const auto position = static_cast<size_t>(field - fields.begin());
+    ICEBERG_PRECHECK(std::ranges::find(positions, position) == positions.end(),
+                     "Duplicate projected metadata struct field: {}",
+                     projected_field.name());
+    positions.push_back(position);
+  }
+  return positions;
+}
+
+/// \brief Validate a metadata column projection, optionally allowing one struct column
+/// to project its immediate children.
+inline Status ValidateMetadataColumnProjection(
+    const SchemaField& field, const SchemaField& projected_field,
+    std::optional<int32_t> projectable_struct_field_id = std::nullopt) {
+  if (*field.type() != *projected_field.type()) {
+    if (field.field_id() != projectable_struct_field_id ||
+        field.type()->type_id() != TypeId::kStruct ||
+        projected_field.type()->type_id() != TypeId::kStruct) {
+      return NotSupported("Partial projection of metadata column is not supported: {}",
+                          projected_field.name());
+    }
+    ICEBERG_RETURN_UNEXPECTED(ProjectedStructFieldPositions(
+        static_cast<const StructType&>(*field.type()),
+        static_cast<const StructType&>(*projected_field.type())));
+  }
+  ICEBERG_PRECHECK(!field.optional() || projected_field.optional(),
+                   "Nullable metadata column cannot be projected as required: {}",
+                   projected_field.name());
+  return {};
+}
+
 /// \brief Return the append functions for the columns of a projected schema.
 ///
 /// \param schema The metadata table schema.
@@ -61,28 +111,23 @@ struct MetadataTableColumn {
 /// \param columns The columns of `schema` with their append functions.
 /// \return One append function per column of `projected_schema`, in the same order.
 /// Each projected field must select a whole column of `schema` by field id, with the
-/// same type and without tightening its nullability.
+/// same type and without tightening its nullability, unless the table explicitly
+/// supports projection of immediate struct children for that column.
 template <typename Row>
 Result<std::vector<AppendColumnFn<Row>>> SelectAppendFns(
     const Schema& schema, const Schema& projected_schema,
-    std::span<const MetadataTableColumn<Row>> columns) {
+    std::span<const MetadataTableColumn<Row>> columns,
+    std::optional<int32_t> projectable_struct_field_id = std::nullopt) {
   std::vector<AppendColumnFn<Row>> append_fns;
   append_fns.reserve(projected_schema.fields().size());
   for (const auto& projected_field : projected_schema.fields()) {
-    // Only top-level columns have append functions, so nested field ids are rejected.
+    // Only top-level columns have append functions; a struct remains one column.
     ICEBERG_ASSIGN_OR_RAISE(auto field, schema.GetFieldById(projected_field.field_id()));
     if (!field.has_value()) {
       return InvalidArgument("Unknown metadata column: {}", projected_field.name());
     }
-    if (*field->get().type() != *projected_field.type()) {
-      return NotSupported("Partial projection of metadata column is not supported: {}",
-                          projected_field.name());
-    }
-    if (field->get().optional() && !projected_field.optional()) {
-      return InvalidArgument(
-          "Nullable metadata column cannot be projected as required: {}",
-          projected_field.name());
-    }
+    ICEBERG_RETURN_UNEXPECTED(ValidateMetadataColumnProjection(
+        field->get(), projected_field, projectable_struct_field_id));
     auto column = std::ranges::find(columns, projected_field.field_id(),
                                     &MetadataTableColumn<Row>::field_id);
     if (column == columns.end()) {
@@ -170,11 +215,12 @@ Result<ArrowArrayStream> MakeMetadataBatchStream(
     const std::shared_ptr<Schema>& canonical_schema,
     const std::shared_ptr<Schema>& projected_schema,
     std::span<const MetadataTableColumn<Row>> columns, size_t num_rows,
-    int64_t batch_size, GetRow&& get_row) {
+    int64_t batch_size, GetRow&& get_row,
+    std::optional<int32_t> projectable_struct_field_id = std::nullopt) {
   ICEBERG_PRECHECK(batch_size > 0, "Batch size must be positive");
   ICEBERG_ASSIGN_OR_RAISE(
-      auto append_fns,
-      SelectAppendFns<Row>(*canonical_schema, *projected_schema, columns));
+      auto append_fns, SelectAppendFns<Row>(*canonical_schema, *projected_schema, columns,
+                                            projectable_struct_field_id));
   using Source = MetadataBatchSource<Row, std::decay_t<GetRow>>;
   return MakeArrowArrayStream(
       std::make_unique<Source>(projected_schema, std::move(append_fns), num_rows,

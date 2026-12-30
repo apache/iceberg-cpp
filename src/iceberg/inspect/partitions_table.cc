@@ -28,6 +28,7 @@
 #include <mutex>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -140,6 +141,7 @@ struct PartitionStats {
 struct PartitionRow {
   const PartitionStats& stats;
   const StructType& partition_type;
+  std::span<const size_t> projected_partition_positions;
 };
 
 template <auto Field>
@@ -153,7 +155,8 @@ constexpr std::array<internal::MetadataTableColumn<PartitionRow>, 11> kPartition
          .append =
              [](ArrowArray* array, const PartitionRow& row) {
                return AppendPartitionValues(array, row.partition_type,
-                                            row.stats.partition);
+                                            row.stats.partition,
+                                            row.projected_partition_positions);
              }},
         {.field_id = kSpecIdFieldId, .append = AppendStat<&PartitionStats::spec_id>},
         {.field_id = kRecordCountFieldId,
@@ -268,7 +271,8 @@ Result<std::shared_ptr<Schema>> PartitionsTable::SchemaForScan(
 
 Result<std::unique_ptr<MetadataScan>> PartitionsTable::MakeScan(
     internal::MetadataScanContext context, std::shared_ptr<FileIO> io) const {
-  return internal::MakeSnapshotMetadataScan(std::move(context), std::move(io), ReadRows);
+  return internal::MakeSnapshotMetadataScan(std::move(context), std::move(io), ReadRows,
+                                            kPartitionFieldId);
 }
 
 Result<ArrowArrayStream> PartitionsTable::ReadRows(
@@ -335,13 +339,34 @@ Result<ArrowArrayStream> PartitionsTable::ReadRows(
     }
   }
 
+  // Preserve the complete normalized key for grouping. The output schema may
+  // prune or reorder partition children; map it to the stored values only when
+  // materializing the result.
+  std::shared_ptr<const StructType> output_partition_type = partition_type;
+  std::vector<size_t> projected_partition_positions;
+  ICEBERG_ASSIGN_OR_RAISE(auto projected_partition,
+                          context.projected_schema->GetFieldById(kPartitionFieldId));
+  if (projected_partition.has_value()) {
+    const auto& type = projected_partition->get().type();
+    ICEBERG_PRECHECK(type->type_id() == TypeId::kStruct,
+                     "Projected partition must be a struct");
+    output_partition_type = std::static_pointer_cast<const StructType>(type);
+    ICEBERG_ASSIGN_OR_RAISE(
+        projected_partition_positions,
+        internal::ProjectedStructFieldPositions(*partition_type, *output_partition_type));
+  }
   const size_t num_rows = partitions.size();
   return internal::MakeMetadataBatchStream<PartitionRow>(
       context.schema, context.projected_schema, kPartitionColumns, num_rows, batch_size,
       [partitions = std::move(partitions),
-       partition_type = std::move(partition_type)](size_t index) -> PartitionRow {
-        return {.stats = partitions[index], .partition_type = *partition_type};
-      });
+       output_partition_type = std::move(output_partition_type),
+       projected_partition_positions =
+           std::move(projected_partition_positions)](size_t index) -> PartitionRow {
+        return {.stats = partitions[index],
+                .partition_type = *output_partition_type,
+                .projected_partition_positions = projected_partition_positions};
+      },
+      kPartitionFieldId);
 }
 
 }  // namespace iceberg
