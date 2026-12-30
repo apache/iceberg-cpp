@@ -24,6 +24,7 @@
 #include <format>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -35,6 +36,8 @@
 #include <gtest/gtest.h>
 
 #include "iceberg/constants.h"
+#include "iceberg/inspect/metadata_scan.h"
+#include "iceberg/inspect/metadata_scan_task_reader.h"
 #include "iceberg/inspect/metadata_table.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/row/partition_values.h"
@@ -306,6 +309,48 @@ TEST_P(FilesTableTest, SupportsLegacyVoidPartitionEvolution) {
   ASSERT_EQ(partition_type->fields().size(), 1);
   EXPECT_EQ(partition_type->fields()[0].name(), "new_name");
   EXPECT_EQ(partition_type->fields()[0].type()->type_id(), TypeId::kInt);
+}
+
+TEST_P(FilesTableTest, ProjectsPartitionsAcrossBatchesAndSpecChanges) {
+  auto entry = [&](int32_t bucket) {
+    auto file = MakeDataFile(std::format("bucket-{}.parquet", bucket),
+                             PartitionValues(Literal::Int(bucket)), partitioned_spec_);
+    return MakeEntry(ManifestStatus::kAdded, 10, 1, std::move(file));
+  };
+  auto first = WriteDataManifest(GetParam(), 10, {entry(7), entry(8)}, partitioned_spec_);
+  auto unpartitioned = WriteDataManifest(
+      GetParam(), 10,
+      {MakeEntry(ManifestStatus::kAdded, 10, 1, MakeDataFile("old.parquet"))});
+  auto last = WriteDataManifest(GetParam(), 10, {entry(9)}, partitioned_spec_);
+  auto snapshot = SnapshotWith({first, unpartitioned, last});
+  ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({snapshot}, 10, {}, partitioned_spec_));
+  ICEBERG_UNWRAP_OR_FAIL(auto files, FilesTable::Make(table));
+  ICEBERG_UNWRAP_OR_FAIL(auto builder, files->NewScan());
+  ICEBERG_UNWRAP_OR_FAIL(auto scan, builder->Select({"partition", "spec_id"}).Build());
+  ICEBERG_UNWRAP_OR_FAIL(auto tasks, scan->PlanTasks());
+  ASSERT_EQ(tasks.size(), 1);
+  ICEBERG_UNWRAP_OR_FAIL(auto reader, MetadataScanTaskReader::Make({.batch_size = 1}));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, reader->Open(*tasks.front()));
+  ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(stream)));
+
+  const std::vector<std::optional<int32_t>> expected{7, 8, std::nullopt, 9};
+  ASSERT_EQ(batches.size(), expected.size());
+  for (size_t i = 0; i < batches.size(); ++i) {
+    ASSERT_EQ(batches[i]->num_rows(), 1);
+    auto spec_ids = std::static_pointer_cast<::arrow::Int32Array>(
+        batches[i]->GetColumnByName("spec_id"));
+    auto partition = std::static_pointer_cast<::arrow::StructArray>(
+        batches[i]->GetColumnByName("partition"));
+    auto buckets = std::static_pointer_cast<::arrow::Int32Array>(partition->field(0));
+    if (expected[i].has_value()) {
+      EXPECT_EQ(spec_ids->Value(0), partitioned_spec_->spec_id());
+      ASSERT_TRUE(buckets->IsValid(0));
+      EXPECT_EQ(buckets->Value(0), *expected[i]);
+    } else {
+      EXPECT_EQ(spec_ids->Value(0), unpartitioned_spec_->spec_id());
+      EXPECT_TRUE(buckets->IsNull(0));
+    }
+  }
 }
 
 TEST_P(FilesTableTest, FilesScanReadsManifestsOnDemand) {

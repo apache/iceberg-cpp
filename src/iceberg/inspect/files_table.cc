@@ -29,6 +29,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -218,53 +219,6 @@ Result<std::shared_ptr<Schema>> FilesTableSchema(
   return std::make_shared<Schema>(std::move(fields));
 }
 
-Status AppendDataFile(ArrowRowBuilder& builder, const Schema& schema,
-                      const Schema& table_schema, int32_t readable_metrics_id,
-                      const PartitionSpec& spec, const DataFile& file) {
-  for (size_t index = 0; index < schema.fields().size(); ++index) {
-    const auto& field = schema.fields()[index];
-    auto* array = builder.column(index);
-    switch (field.field_id()) {
-      case DataFile::kFileFormatFieldId:
-        ICEBERG_RETURN_UNEXPECTED(
-            AppendString(array, StringUtils::ToUpper(ToString(file.file_format))));
-        break;
-      case DataFile::kSpecIdFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendInt(array, spec.spec_id()));
-        break;
-      case DataFile::kPartitionFieldId: {
-        auto partition_type = internal::checked_pointer_cast<StructType>(field.type());
-        ICEBERG_ASSIGN_OR_RAISE(
-            auto projected,
-            internal::ProjectPartitionValues(*partition_type, spec, file.partition));
-        ICEBERG_RETURN_UNEXPECTED(
-            AppendPartitionValues(array, *partition_type, projected));
-        break;
-      }
-      case DataFile::kReferencedDataFileFieldId:
-        if (file.referenced_data_file.has_value()) {
-          ICEBERG_RETURN_UNEXPECTED(AppendString(array, *file.referenced_data_file));
-        } else {
-          ICEBERG_RETURN_UNEXPECTED(AppendNull(array));
-        }
-        break;
-      default:
-        if (field.field_id() == readable_metrics_id) {
-          auto readable_type = internal::checked_pointer_cast<StructType>(field.type());
-          ICEBERG_RETURN_UNEXPECTED(
-              AppendReadableMetrics(array, *readable_type, table_schema, file));
-        } else {
-          ICEBERG_ASSIGN_OR_RAISE(bool appended, internal::AppendDataFileField(
-                                                     array, field.field_id(), file));
-          if (!appended) {
-            return InvalidSchema("Unsupported files metadata field {}", field.field_id());
-          }
-        }
-    }
-  }
-  return builder.FinishRow();
-}
-
 // Each open task has its own cursor. Only open the next manifest when a batch
 // needs more rows, including when the previous manifest ended on a batch boundary.
 class FilesBatchSource final : public Stream<ArrowArray> {
@@ -277,11 +231,17 @@ class FilesBatchSource final : public Stream<ArrowArray> {
     ICEBERG_PRECHECK(batch_size_ > 0, "Batch size must be positive");
     const auto& metadata = *context_.table_metadata;
     ICEBERG_ASSIGN_OR_RAISE(table_schema_, metadata.Schema());
+    const auto fields = context_.projected_schema->fields();
+    auto partition =
+        std::ranges::find(fields, DataFile::kPartitionFieldId, &SchemaField::field_id);
+    if (partition != fields.end()) {
+      partition_type_ = internal::checked_pointer_cast<StructType>(partition->type());
+    }
     if (context_.projected_schema == context_.schema) {
       columns_.emplace_back(iceberg::Schema::kAllColumns);
     } else {
       // ManifestReader selects by name. A projection may rename columns by ID.
-      for (const auto& field : context_.projected_schema->fields()) {
+      for (const auto& field : fields) {
         if (field.field_id() == readable_metrics_id_) {
           columns_ = ManifestReader::WithStatsColumns(columns_);
         } else if (field.field_id() != DataFile::kSpecIdFieldId) {
@@ -315,8 +275,8 @@ class FilesBatchSource final : public Stream<ArrowArray> {
 
  protected:
   Result<std::optional<ArrowArray>> NextImpl() override {
-    const auto& schema = *context_.projected_schema;
-    ICEBERG_ASSIGN_OR_RAISE(auto builder, ArrowRowBuilder::Make(schema));
+    ICEBERG_ASSIGN_OR_RAISE(auto builder,
+                            ArrowRowBuilder::Make(*context_.projected_schema));
     while (builder.num_rows() < batch_size_) {
       if (entries_ == nullptr) {
         if (manifests_.empty()) {
@@ -325,6 +285,11 @@ class FilesBatchSource final : public Stream<ArrowArray> {
         const auto& manifest = manifests_.front();
         ICEBERG_ASSIGN_OR_RAISE(spec_, context_.table_metadata->PartitionSpecById(
                                            manifest.partition_spec_id));
+        if (partition_type_ != nullptr) {
+          auto [projection, _] =
+              projections_.try_emplace(spec_->spec_id(), *partition_type_, *spec_);
+          projection_ = &projection->second;
+        }
         ICEBERG_ASSIGN_OR_RAISE(
             auto reader, ManifestReader::Make(manifest, io_, table_schema_, spec_));
         ICEBERG_ASSIGN_OR_RAISE(entries_, reader->Select(columns_).LiveEntriesStream());
@@ -334,9 +299,7 @@ class FilesBatchSource final : public Stream<ArrowArray> {
       if (entry.has_value()) {
         ICEBERG_PRECHECK(entry->data_file != nullptr,
                          "Manifest contains an entry with no data file");
-        ICEBERG_RETURN_UNEXPECTED(AppendDataFile(builder, schema, *table_schema_,
-                                                 readable_metrics_id_, *spec_,
-                                                 *entry->data_file));
+        ICEBERG_RETURN_UNEXPECTED(AppendDataFile(builder, *entry->data_file));
       } else {
         entries_.reset();
       }
@@ -350,6 +313,8 @@ class FilesBatchSource final : public Stream<ArrowArray> {
   }
 
  private:
+  Status AppendDataFile(ArrowRowBuilder& builder, const DataFile& file) const;
+
   const internal::MetadataScanContext context_;
   const std::shared_ptr<FileIO> io_;
   const int64_t batch_size_;
@@ -359,9 +324,57 @@ class FilesBatchSource final : public Stream<ArrowArray> {
   // The captured metadata owns the snapshot, and the reader owns the manifest list.
   std::optional<SnapshotReader> snapshot_reader_;
   std::span<const ManifestFile> manifests_;
+  // Projections borrow the projected partition type and specs owned by the scan.
+  std::shared_ptr<StructType> partition_type_;
+  std::unordered_map<int32_t, internal::PartitionProjection> projections_;
+  const internal::PartitionProjection* projection_ = nullptr;
   std::shared_ptr<PartitionSpec> spec_;
   ManifestEntryStreamPtr entries_;
 };
+
+Status FilesBatchSource::AppendDataFile(ArrowRowBuilder& builder,
+                                        const DataFile& file) const {
+  const auto& schema = *context_.projected_schema;
+  for (size_t index = 0; index < schema.fields().size(); ++index) {
+    const auto& field = schema.fields()[index];
+    auto* array = builder.column(index);
+    switch (field.field_id()) {
+      case DataFile::kFileFormatFieldId:
+        ICEBERG_RETURN_UNEXPECTED(
+            AppendString(array, StringUtils::ToUpper(ToString(file.file_format))));
+        break;
+      case DataFile::kSpecIdFieldId:
+        ICEBERG_RETURN_UNEXPECTED(AppendInt(array, spec_->spec_id()));
+        break;
+      case DataFile::kPartitionFieldId: {
+        ICEBERG_ASSIGN_OR_RAISE(auto projected, projection_->Project(file.partition));
+        ICEBERG_RETURN_UNEXPECTED(
+            AppendPartitionValues(array, *partition_type_, projected));
+        break;
+      }
+      case DataFile::kReferencedDataFileFieldId:
+        if (file.referenced_data_file.has_value()) {
+          ICEBERG_RETURN_UNEXPECTED(AppendString(array, *file.referenced_data_file));
+        } else {
+          ICEBERG_RETURN_UNEXPECTED(AppendNull(array));
+        }
+        break;
+      default:
+        if (field.field_id() == readable_metrics_id_) {
+          auto readable_type = internal::checked_pointer_cast<StructType>(field.type());
+          ICEBERG_RETURN_UNEXPECTED(
+              AppendReadableMetrics(array, *readable_type, *table_schema_, file));
+        } else {
+          ICEBERG_ASSIGN_OR_RAISE(bool appended, internal::AppendDataFileField(
+                                                     array, field.field_id(), file));
+          if (!appended) {
+            return InvalidSchema("Unsupported files metadata field {}", field.field_id());
+          }
+        }
+    }
+  }
+  return builder.FinishRow();
+}
 
 }  // namespace
 
