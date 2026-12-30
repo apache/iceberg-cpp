@@ -19,6 +19,7 @@
 
 #include "iceberg/expression/inclusive_metrics_evaluator.h"
 
+#include <algorithm>
 #include <ranges>
 #include <string_view>
 #include <utility>
@@ -258,7 +259,21 @@ class InclusiveMetricsVisitor : public BoundVisitor<bool> {
     }
 
     ICEBERG_ASSIGN_OR_RAISE(auto lower, LowerBound(expr));
-    if (!lower.has_value() || lower->IsNull() || lower->IsNaN()) {
+    if (!lower.has_value() || lower->IsNull()) {
+      auto ref = dynamic_cast<const BoundReference*>(expr.get());
+      if (ref == nullptr) {
+        return kRowsMightMatch;
+      }
+      ICEBERG_ASSIGN_OR_RAISE(auto upper, ParseUpperBound(*ref));
+      if (!upper.has_value() || upper->IsNull() || upper->IsNaN()) {
+        return kRowsMightMatch;
+      }
+      // Bounds exclude NaNs, so they cannot rule out a NaN literal.
+      auto above_upper = [&](const Literal& lit) { return !lit.IsNaN() && lit > *upper; };
+      return std::ranges::all_of(literal_set, above_upper) ? kRowCannotMatch
+                                                           : kRowsMightMatch;
+    }
+    if (lower->IsNaN()) {
       // NaN indicates unreliable bounds. See the InclusiveMetricsEvaluator docs for more.
       return kRowsMightMatch;
     }

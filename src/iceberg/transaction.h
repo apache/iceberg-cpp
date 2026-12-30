@@ -77,8 +77,9 @@ class ICEBERG_EXPORT Transaction : public std::enable_shared_from_this<Transacti
   /// \brief Return the location of the metadata file with the given filename
   ///
   /// \param filename the name of the metadata file
-  /// \return the location of the metadata file
-  std::string MetadataFileLocation(std::string_view filename) const;
+  /// \return The file location, or an error if a v4+ table has neither a location
+  /// nor a configured write.metadata.path.
+  Result<std::string> MetadataFileLocation(std::string_view filename) const;
 
   /// \brief Apply the pending changes from all actions and commit.
   ///
@@ -223,7 +224,7 @@ class ICEBERG_EXPORT TransactionContext {
 
   const TableMetadata* base() const;
   const TableMetadata& current() const;
-  std::string MetadataFileLocation(std::string_view filename) const;
+  Result<std::string> MetadataFileLocation(std::string_view filename) const;
   Result<std::unique_ptr<LocationProvider>> NewLocationProvider() const;
 
   std::shared_ptr<Table> table;

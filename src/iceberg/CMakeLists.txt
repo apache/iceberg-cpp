@@ -64,11 +64,13 @@ set(ICEBERG_SOURCES
     incremental_changelog_scan.cc
     inspect/history_table.cc
     inspect/manifests_table.cc
+    inspect/metadata_partition_util.cc
     inspect/metadata_scan.cc
     inspect/metadata_table.cc
     inspect/metadata_scan_task.cc
     inspect/metadata_scan_task_reader.cc
     inspect/metadata_table_util.cc
+    inspect/partitions_table.cc
     inspect/refs_table.cc
     inspect/snapshots_table.cc
     inheritable_metadata.cc

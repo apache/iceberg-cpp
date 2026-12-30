@@ -20,7 +20,6 @@
 #include "iceberg/inspect/manifests_table.h"
 
 #include <cstdint>
-#include <format>
 #include <memory>
 #include <optional>
 #include <string>
@@ -28,15 +27,11 @@
 #include <vector>
 
 #include <arrow/array.h>
-#include <arrow/c/bridge.h>
 #include <arrow/record_batch.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
-#include "iceberg/arrow/arrow_io_util.h"
 #include "iceberg/constants.h"
-#include "iceberg/inspect/metadata_scan.h"
-#include "iceberg/inspect/metadata_scan_task_reader.h"
 #include "iceberg/inspect/metadata_table.h"
 #include "iceberg/logging/logger.h"
 #include "iceberg/manifest/manifest_entry.h"
@@ -49,10 +44,9 @@
 #include "iceberg/table.h"
 #include "iceberg/table_identifier.h"
 #include "iceberg/table_metadata.h"
+#include "iceberg/test/inspect/metadata_table_scan_test_base.h"
 #include "iceberg/test/logging_test_helpers.h"
 #include "iceberg/test/matchers.h"
-#include "iceberg/test/mock_catalog.h"
-#include "iceberg/test/scan_test_base.h"
 #include "iceberg/transform.h"
 #include "iceberg/type.h"
 #include "iceberg/util/macros.h"
@@ -61,82 +55,17 @@
 namespace iceberg {
 namespace {
 
-class ManifestsTableTest : public ScanTestBase {
- protected:
-  Result<std::shared_ptr<Table>> MakeTable(
-      const std::vector<std::shared_ptr<Snapshot>>& snapshots,
-      int64_t current_snapshot_id, std::shared_ptr<PartitionSpec> spec = nullptr) {
-    auto metadata =
-        MakeTableMetadata(snapshots, current_snapshot_id, {}, std::move(spec));
-    return Table::Make(
-        TableIdentifier{.ns = Namespace{.levels = {"db"}}, .name = "table"},
-        std::move(metadata), "s3://bucket/metadata.json", file_io_, catalog_);
-  }
-
-  static Result<ArrowArrayStream> Scan(const MetadataTable& table) {
-    ICEBERG_ASSIGN_OR_RAISE(auto builder, table.NewScan());
-    ICEBERG_ASSIGN_OR_RAISE(auto scan, builder->Build());
-    return scan->ToArrowArrayStream();
-  }
-
-  static Result<std::vector<std::shared_ptr<::arrow::RecordBatch>>> ReadAllBatches(
-      ArrowArrayStream&& stream) {
-    auto reader = ::arrow::ImportRecordBatchReader(&stream);
-    if (!reader.ok()) {
-      return InvalidArrowData(reader.status().ToString());
-    }
-    auto batches = reader.ValueUnsafe()->ToRecordBatches();
-    if (!batches.ok()) {
-      return InvalidArrowData(batches.status().ToString());
-    }
-    return std::move(batches).MoveValueUnsafe();
-  }
-
-  Status RefreshTableSchemaAndPartitionSpec(const std::shared_ptr<Table>& table,
-                                            const std::shared_ptr<Snapshot>& first) {
-    auto old_schema = schema_;
-    schema_ = std::make_shared<Schema>(
-        std::vector<SchemaField>{SchemaField::MakeRequired(1, "id", int32()),
-                                 SchemaField::MakeRequired(2, "data", string()),
-                                 SchemaField::MakeOptional(3, "extra", int64())},
-        1);
-    std::shared_ptr<PartitionSpec> new_spec;
-    ICEBERG_ASSIGN_OR_RAISE(
-        new_spec,
-        PartitionSpec::Make(
-            2, {PartitionField(2, 1000, "data_bucket_16_2", Transform::Bucket(16)),
-                PartitionField(1, 1001, "id", Transform::Identity())}));
-    auto second = MakeAppendSnapshotWithPartitionValues(
-        GetParam(), 20, 10, 2,
-        {{"one.parquet", PartitionValues({Literal::Int(7), Literal::Int(1)})},
-         {"two.parquet", PartitionValues({Literal::Int(7), Literal::Int(2)})}},
-        new_spec);
-    auto metadata = MakeTableMetadata({first, second}, 20, {}, new_spec);
-    metadata->schemas.insert(metadata->schemas.begin(), old_schema);
-    metadata->partition_specs.push_back(new_spec);
-    metadata->last_column_id = 3;
-    metadata->last_partition_id = 1001;
-    ICEBERG_ASSIGN_OR_RAISE(
-        auto refreshed,
-        Table::Make(table->name(), std::move(metadata), "s3://bucket/refreshed.json",
-                    arrow::MakeMockFileIO(), catalog_));
-    EXPECT_CALL(*catalog_, LoadTable(::testing::_))
-        .WillOnce(::testing::Return(refreshed));
-    return table->Refresh();
-  }
-
-  const std::shared_ptr<MockCatalog> catalog_ = std::make_shared<MockCatalog>();
-};
+class ManifestsTableTest : public MetadataTableScanTestBase {};
 
 TEST_P(ManifestsTableTest, Scan) {
   auto snapshot = MakeAppendSnapshotWithPartitionValues(
       GetParam(), 10, std::nullopt, 1,
       {{"s3://bucket/data.parquet", PartitionValues(Literal::Int(7))}},
       partitioned_spec_);
-  ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({snapshot}, 10, partitioned_spec_));
+  ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({snapshot}, 10, {}, partitioned_spec_));
 
   ICEBERG_UNWRAP_OR_FAIL(auto manifests, MetadataTable::Make<ManifestsTable>(table));
-  ICEBERG_UNWRAP_OR_FAIL(auto manifests_stream, Scan(*manifests));
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests_stream, Scan(manifests));
   ICEBERG_UNWRAP_OR_FAIL(auto manifests_batches,
                          ReadAllBatches(std::move(manifests_stream)));
   ASSERT_EQ(manifests_batches.size(), 1);
@@ -168,7 +97,7 @@ TEST_P(ManifestsTableTest, CountsMatchManifestContent) {
   });
   ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({snapshot}, 10));
   ICEBERG_UNWRAP_OR_FAIL(auto manifests, ManifestsTable::Make(table));
-  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(*manifests));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(manifests));
   ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(stream)));
   ASSERT_EQ(batches.size(), 1);
   const auto& batch = batches.front();
@@ -201,7 +130,7 @@ TEST_P(ManifestsTableTest, PreservesUnknownManifestCounts) {
   });
   ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({snapshot}, 10));
   ICEBERG_UNWRAP_OR_FAIL(auto manifests, MetadataTable::Make<ManifestsTable>(table));
-  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(*manifests));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(manifests));
   ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(stream)));
   ASSERT_EQ(batches.size(), 1);
   ASSERT_EQ(batches[0]->num_rows(), 2);
@@ -227,9 +156,9 @@ TEST_P(ManifestsTableTest, ManifestNullBoundsUseJavaRendering) {
   auto snapshot = MakeAppendSnapshotWithPartitionValues(
       GetParam(), 10, std::nullopt, 1,
       {{"null.parquet", PartitionValues(Literal::Null(int32()))}}, partitioned_spec_);
-  ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({snapshot}, 10, partitioned_spec_));
+  ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({snapshot}, 10, {}, partitioned_spec_));
   ICEBERG_UNWRAP_OR_FAIL(auto manifests, MetadataTable::Make<ManifestsTable>(table));
-  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(*manifests));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(manifests));
   ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(stream)));
   ASSERT_EQ(batches.size(), 1);
   auto summaries = std::static_pointer_cast<::arrow::ListArray>(
@@ -263,7 +192,7 @@ TEST_P(ManifestsTableTest, FloatingPointBoundsRoundTrip) {
       auto table, Table::Make(TableIdentifier{.name = "table"}, std::move(metadata),
                               "s3://bucket/metadata.json", file_io_, catalog_));
   ICEBERG_UNWRAP_OR_FAIL(auto manifests, ManifestsTable::Make(table));
-  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(*manifests));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(manifests));
   ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(stream)));
   ASSERT_EQ(batches.size(), 1);
   auto summaries = std::static_pointer_cast<::arrow::ListArray>(
@@ -290,7 +219,7 @@ TEST_P(ManifestsTableTest, ManifestBoundsSurviveDroppedBucketSource) {
       auto table, Table::Make(TableIdentifier{.name = "table"}, std::move(metadata),
                               "s3://bucket/metadata.json", file_io_, catalog_));
   ICEBERG_UNWRAP_OR_FAIL(auto manifests, MetadataTable::Make<ManifestsTable>(table));
-  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(*manifests));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(manifests));
   ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(stream)));
   ASSERT_EQ(batches.size(), 1);
   auto summaries = std::static_pointer_cast<::arrow::ListArray>(
@@ -341,7 +270,7 @@ TEST_P(ManifestsTableTest, ManifestBoundsUsePromotedType) {
       auto table, Table::Make(TableIdentifier{.name = "table"}, std::move(metadata),
                               "s3://bucket/metadata.json", file_io_, catalog_));
   ICEBERG_UNWRAP_OR_FAIL(auto manifests, ManifestsTable::Make(table));
-  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(*manifests));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(manifests));
   ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(stream)));
   ASSERT_EQ(batches.size(), 1);
   auto summaries = std::static_pointer_cast<::arrow::ListArray>(
@@ -383,7 +312,7 @@ TEST_P(ManifestsTableTest, ManifestBoundsWithDroppedSourceUseJavaRendering) {
   auto logger = std::make_shared<CapturingLogger>();
   logger->SetLevel(LogLevel::kWarn);
   ScopedLogger bind(logger);
-  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(*manifests));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(manifests));
   ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(stream)));
   ASSERT_EQ(batches.size(), 1);
   auto summaries = std::static_pointer_cast<::arrow::ListArray>(
@@ -408,80 +337,13 @@ TEST_P(ManifestsTableTest, ManifestBoundsWithDroppedSourceUseJavaRendering) {
 TEST_P(ManifestsTableTest, ScanEmpty) {
   ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({}, kInvalidSnapshotId));
   ICEBERG_UNWRAP_OR_FAIL(auto metadata_table, MetadataTable::Make<ManifestsTable>(table));
-  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(*metadata_table));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(metadata_table));
   ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(stream)));
   EXPECT_TRUE(batches.empty());
 }
 
 TEST_P(ManifestsTableTest, TasksRetainProjectionAndMetadataWithCustomBatchSize) {
-  std::vector<ManifestFile> manifests;
-  for (int32_t index = 0; index < 3; ++index) {
-    manifests.push_back(WriteDataManifest(
-        GetParam(), 10,
-        {MakeEntry(
-            ManifestStatus::kAdded, 10, 1,
-            MakeDataFile(std::format("file-{}.parquet", index),
-                         PartitionValues(Literal::Int(index)), partitioned_spec_))},
-        partitioned_spec_));
-  }
-  auto first = std::make_shared<Snapshot>(
-      Snapshot{.snapshot_id = 10,
-               .sequence_number = 1,
-               .timestamp_ms = TimePointMsFromUnixMs(1000),
-               .manifest_list = WriteManifestList(GetParam(), 10, 0, 1, manifests)});
-  ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({first}, 10, partitioned_spec_));
-  ICEBERG_UNWRAP_OR_FAIL(auto metadata_table,
-                         table->Inspect(MetadataTableKind::kManifests));
-  const auto canonical_schema = metadata_table->schema();
-  const auto& fields = canonical_schema->fields();
-  auto projection =
-      std::make_shared<Schema>(std::vector<SchemaField>{fields[1], fields[0]});
-  const std::string first_column(projection->fields()[0].name());
-  const std::string second_column(projection->fields()[1].name());
-  ICEBERG_UNWRAP_OR_FAIL(auto builder, metadata_table->NewScan());
-  ICEBERG_UNWRAP_OR_FAIL(auto empty_builder, metadata_table->NewScan());
-  ICEBERG_UNWRAP_OR_FAIL(auto invalid_builder, metadata_table->NewScan());
-  auto invalid_projection = std::make_shared<Schema>(std::vector<SchemaField>{
-      SchemaField::MakeRequired(fields[0].field_id(), "wrong_type", int64())});
-  EXPECT_FALSE(invalid_builder->Project(invalid_projection).Build().has_value());
-
-  // Builders retain metadata even when the source refreshes before Build().
-  ASSERT_THAT(RefreshTableSchemaAndPartitionSpec(table, first), IsOk());
-  ICEBERG_UNWRAP_OR_FAIL(auto scan, builder->Project(projection).Build());
-  ICEBERG_UNWRAP_OR_FAIL(auto empty_scan, empty_builder->Select({}).Build());
-  ICEBERG_UNWRAP_OR_FAIL(auto tasks, scan->PlanTasks());
-  ICEBERG_UNWRAP_OR_FAIL(auto empty_tasks, empty_scan->PlanTasks());
-  ASSERT_EQ(tasks.size(), 1);
-  ASSERT_EQ(empty_tasks.size(), 1);
-  builder.reset();
-  empty_builder.reset();
-  invalid_builder.reset();
-  scan.reset();
-  empty_scan.reset();
-  metadata_table.reset();
-  table.reset();
-
-  ICEBERG_UNWRAP_OR_FAIL(auto reader, MetadataScanTaskReader::Make({.batch_size = 2}));
-  ICEBERG_UNWRAP_OR_FAIL(auto stream, reader->Open(*tasks[0]));
-  ICEBERG_UNWRAP_OR_FAIL(auto repeat_stream, reader->Open(*tasks[0]));
-  ICEBERG_UNWRAP_OR_FAIL(auto empty_stream, reader->Open(*empty_tasks[0]));
-  reader.reset();
-  tasks.clear();
-  empty_tasks.clear();
-  for (auto* output : {&stream, &repeat_stream}) {
-    ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(*output)));
-    ASSERT_EQ(batches.size(), 2);
-    EXPECT_EQ(batches[0]->num_rows(), 2);
-    EXPECT_EQ(batches[1]->num_rows(), 1);
-    ASSERT_EQ(batches[0]->num_columns(), 2);
-    EXPECT_EQ(batches[0]->schema()->field(0)->name(), first_column);
-    EXPECT_EQ(batches[0]->schema()->field(1)->name(), second_column);
-  }
-  ICEBERG_UNWRAP_OR_FAIL(auto empty_batches, ReadAllBatches(std::move(empty_stream)));
-  ASSERT_EQ(empty_batches.size(), 2);
-  EXPECT_EQ(empty_batches[0]->num_rows(), 2);
-  EXPECT_EQ(empty_batches[1]->num_rows(), 1);
-  EXPECT_EQ(empty_batches[0]->num_columns(), 0);
+  CheckTaskProjectionAndLifetime(MetadataTableKind::kManifests);
 }
 
 INSTANTIATE_TEST_SUITE_P(FormatVersions, ManifestsTableTest, ::testing::Values(2, 3));

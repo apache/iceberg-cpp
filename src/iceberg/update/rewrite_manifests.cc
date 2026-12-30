@@ -371,8 +371,9 @@ Result<ManifestFile> RewriteManifests::CopyManifest(const ManifestFile& manifest
   ICEBERG_ASSIGN_OR_RAISE(auto schema, base().Schema());
   ICEBERG_ASSIGN_OR_RAISE(auto spec,
                           base().PartitionSpecById(manifest.partition_spec_id));
+  ICEBERG_ASSIGN_OR_RAISE(auto path, ManifestPath());
   return CopyRewriteManifest(manifest, ctx_->table->io(), schema, spec, SnapshotId(),
-                             ManifestPath(), base().format_version);
+                             path, base().format_version);
 }
 
 Status RewriteManifests::AppendEntry(const ManifestEntry& entry,
@@ -402,7 +403,8 @@ Result<RewriteManifests::WriterWrapper*> RewriteManifests::GetWriter(
 Result<std::unique_ptr<ManifestWriter>> RewriteManifests::NewManifestWriter(
     const std::shared_ptr<PartitionSpec>& spec) {
   ICEBERG_ASSIGN_OR_RAISE(auto schema, base().Schema());
-  return ManifestWriter::MakeWriter(base().format_version, SnapshotId(), ManifestPath(),
+  ICEBERG_ASSIGN_OR_RAISE(auto path, ManifestPath());
+  return ManifestWriter::MakeWriter(base().format_version, SnapshotId(), path,
                                     ctx_->table->io(), spec, schema,
                                     ManifestContent::kData);
 }
