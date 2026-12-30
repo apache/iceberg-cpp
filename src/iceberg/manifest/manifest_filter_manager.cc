@@ -19,6 +19,10 @@
 
 #include "iceberg/manifest/manifest_filter_manager.h"
 
+#include <algorithm>
+#include <compare>
+#include <optional>
+#include <ranges>
 #include <string>
 #include <tuple>
 #include <unordered_set>
@@ -27,6 +31,7 @@
 #include "iceberg/expression/expression.h"
 #include "iceberg/expression/expressions.h"
 #include "iceberg/expression/inclusive_metrics_evaluator.h"
+#include "iceberg/expression/literal.h"
 #include "iceberg/expression/manifest_evaluator.h"
 #include "iceberg/expression/residual_evaluator.h"
 #include "iceberg/expression/strict_metrics_evaluator.h"
@@ -38,7 +43,9 @@
 #include "iceberg/result.h"
 #include "iceberg/snapshot.h"
 #include "iceberg/table_metadata.h"
+#include "iceberg/type.h"
 #include "iceberg/util/macros.h"
+#include "iceberg/util/type_util.h"
 
 namespace iceberg {
 
@@ -57,6 +64,125 @@ Result<std::shared_ptr<PartitionSpec>> PartitionSpecById(
     return NotFound("Partition spec with ID {} is not found", spec_id);
   }
   return iter->second;
+}
+
+enum class PartitionMatch { kDropPartition, kDeleteFile };
+
+class FieldSummary {
+ public:
+  FieldSummary(const PartitionFieldSummary& summary, const std::shared_ptr<Type>& type)
+      : summary_(summary), type_id_(type->type_id()) {
+    if (!type->is_primitive() || type_id_ == TypeId::kUnknown || !summary.lower_bound ||
+        !summary.upper_bound) {
+      return;
+    }
+    auto primitive = std::static_pointer_cast<PrimitiveType>(type);
+    // Undecodable bounds leave this field unconstrained for range pruning.
+    auto lower = Literal::Deserialize(*summary.lower_bound, primitive);
+    auto upper = Literal::Deserialize(*summary.upper_bound, primitive);
+    if (lower && upper && !lower->IsNaN() && !upper->IsNaN() && *lower <= *upper) {
+      lower_ = std::move(*lower);
+      upper_ = std::move(*upper);
+    }
+  }
+
+  bool CanContain(const Literal& value, PartitionMatch match) const {
+    if (value.IsNull()) {
+      return summary_.contains_null;
+    }
+    if (value.IsNaN()) {
+      return summary_.contains_nan.value_or(true);
+    }
+    if (type_id_ == TypeId::kUnknown) {
+      return true;
+    }
+
+    const auto value_type = value.type()->type_id();
+    // Date and int literals can represent the same partition value.
+    if (value_type != type_id_ &&
+        !(value_type == TypeId::kDate && type_id_ == TypeId::kInt) &&
+        !(value_type == TypeId::kInt && type_id_ == TypeId::kDate)) {
+      if (match == PartitionMatch::kDropPartition) {
+        return false;
+      }
+
+      // Explicit deletes match by file identity. A partition value read before a
+      // schema change can still identify the same file.
+      if (!lower_ || !IsPromotionAllowed(value.type(), lower_->type())) {
+        return true;
+      }
+      auto promoted = value.CastTo(lower_->type());
+      return !promoted || CanContainWithinBounds(*promoted);
+    }
+
+    return CanContainWithinBounds(value);
+  }
+
+ private:
+  bool CanContainWithinBounds(const Literal& value) const {
+    // Without a lower bound there are no ordinary (non-null, non-NaN) values.
+    if (!summary_.lower_bound) {
+      return false;
+    }
+    // Missing upper bounds and malformed bounds cannot prove disjointness.
+    if (!lower_ || !upper_) {
+      return true;
+    }
+    const auto lower_cmp = value <=> *lower_;
+    const auto upper_cmp = value <=> *upper_;
+    return lower_cmp == std::partial_ordering::unordered ||
+           upper_cmp == std::partial_ordering::unordered ||
+           (lower_cmp >= 0 && upper_cmp <= 0);
+  }
+
+  const PartitionFieldSummary& summary_;
+  TypeId type_id_;
+  std::optional<Literal> lower_;
+  std::optional<Literal> upper_;
+};
+
+Result<bool> CanContainAny(const ManifestFile& manifest, const PartitionSet& partitions,
+                           const Schema& schema, const PartitionSpecsById& specs_by_id,
+                           PartitionMatch match) {
+  const auto spec_id = manifest.partition_spec_id;
+  auto first = std::ranges::find(partitions, spec_id, &PartitionKey::first);
+  if (first == partitions.end()) {
+    return false;
+  }
+  if (manifest.partitions.empty()) {
+    return true;
+  }
+
+  ICEBERG_ASSIGN_OR_RAISE(auto spec, PartitionSpecById(specs_by_id, spec_id));
+  ICEBERG_ASSIGN_OR_RAISE(auto partition_type, spec->PartitionType(schema));
+  auto fields = partition_type->fields();
+  if (fields.size() != manifest.partitions.size()) {
+    return true;
+  }
+
+  std::vector<FieldSummary> summaries;
+  summaries.reserve(fields.size());
+  for (size_t i = 0; i < fields.size(); ++i) {
+    summaries.emplace_back(manifest.partitions[i], fields[i].type());
+  }
+
+  return std::ranges::any_of(
+      std::ranges::subrange(first, partitions.end()), [&](const PartitionKey& key) {
+        if (key.first != spec_id) {
+          return false;
+        }
+        auto values = key.second.values();
+        // Java's summary check rejects incomplete tuples. For object deletes,
+        // scan to match by file identity.
+        if (values.size() != summaries.size()) {
+          return match == PartitionMatch::kDeleteFile;
+        }
+        return std::ranges::equal(
+            values, summaries,
+            [match](const Literal& value, const FieldSummary& summary) {
+              return summary.CanContain(value, match);
+            });
+      });
 }
 
 Result<std::string> FormatPartitionPath(const PartitionSpecsById& specs_by_id,
@@ -156,6 +282,11 @@ Status ManifestFilterManager::DeleteFile(std::string_view path) {
 Status ManifestFilterManager::DeleteFile(std::shared_ptr<DataFile> file) {
   ICEBERG_PRECHECK(file != nullptr, "Cannot delete file: null");
   ICEBERG_RETURN_UNEXPECTED(InvalidateFilteredCache());
+  if (file->partition_spec_id) {
+    delete_file_partitions_.add(*file->partition_spec_id, file->partition);
+  } else {
+    has_object_delete_without_spec_id_ = true;
+  }
   if (manifest_content_ == ManifestContent::kData) {
     data_files_.insert(file);
     data_files_to_delete_.insert(std::move(file));
@@ -230,25 +361,34 @@ void ManifestFilterManager::RemoveDanglingDeletesFor(const DataFileSet& deleted_
   removed_data_file_paths_ = std::move(removed_data_file_paths);
 }
 
-Result<bool> ManifestFilterManager::CanContainDroppedFiles(const ManifestFile&) const {
-  // TODO(Guotao): prune object deletes by partition once manifest partition
-  // summary checks are available.
-  return !delete_paths_.empty() || !data_files_to_delete_.empty() ||
-         !delete_files_to_delete_.empty() || !removed_data_file_paths_.empty();
+Result<bool> ManifestFilterManager::CanContainDroppedFiles(
+    const ManifestFile& manifest, const Schema& schema,
+    const PartitionSpecsById& specs_by_id) const {
+  if (!delete_paths_.empty() || has_object_delete_without_spec_id_) {
+    return true;
+  }
+
+  // With explicit object deletes, clean up dangling DVs only in manifests
+  // selected for scanning. Otherwise their referenced paths require a full scan.
+  if (delete_file_partitions_.empty()) {
+    return !removed_data_file_paths_.empty();
+  }
+
+  // Keep the sequence cleanup that would have run during an object-delete scan.
+  // A minimum sequence number below the threshold cannot rule out old entries.
+  if (manifest_content_ == ManifestContent::kDeletes && min_sequence_number_ > 0 &&
+      manifest.min_sequence_number < min_sequence_number_) {
+    return true;
+  }
+  return CanContainAny(manifest, delete_file_partitions_, schema, specs_by_id,
+                       PartitionMatch::kDeleteFile);
 }
 
 Result<bool> ManifestFilterManager::CanContainDroppedPartitions(
-    const ManifestFile& manifest) const {
-  if (drop_partitions_.empty()) return false;
-  // TODO(Guotao): Use partition_summaries bounds to skip manifests that cannot
-  // contain any dropped partition, instead of only matching partition spec IDs.
-  // Only manifests whose partition spec matches a registered drop can contain
-  // entries for that partition.  PartitionKey is pair<spec_id, values>.
-  int32_t spec_id = manifest.partition_spec_id;
-  for (const auto& key : drop_partitions_) {
-    if (key.first == spec_id) return true;
-  }
-  return false;
+    const ManifestFile& manifest, const Schema& schema,
+    const PartitionSpecsById& specs_by_id) const {
+  return CanContainAny(manifest, drop_partitions_, schema, specs_by_id,
+                       PartitionMatch::kDropPartition);
 }
 
 Result<bool> ManifestFilterManager::CanContainExpressionDeletes(
@@ -278,14 +418,16 @@ Result<bool> ManifestFilterManager::CanContainDeletedFiles(
   }
 
   ICEBERG_ASSIGN_OR_RAISE(auto can_contain_dropped_files,
-                          CanContainDroppedFiles(manifest));
-  if (can_contain_dropped_files) return true;
+                          CanContainDroppedFiles(manifest, *schema, specs_by_id));
+  if (can_contain_dropped_files) {
+    return true;
+  }
 
   ICEBERG_ASSIGN_OR_RAISE(auto can_contain_expression_deletes,
                           CanContainExpressionDeletes(manifest, schema, specs_by_id));
   if (can_contain_expression_deletes) return true;
 
-  return CanContainDroppedPartitions(manifest);
+  return CanContainDroppedPartitions(manifest, *schema, specs_by_id);
 }
 
 Result<ManifestEvaluator*> ManifestFilterManager::GetManifestEvaluator(

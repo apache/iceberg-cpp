@@ -20,9 +20,11 @@
 #include "iceberg/manifest/manifest_filter_manager.h"
 
 #include <array>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -31,6 +33,7 @@
 #include "iceberg/avro/avro_register.h"
 #include "iceberg/expression/expression.h"
 #include "iceberg/expression/expressions.h"
+#include "iceberg/file_io.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/manifest/manifest_reader.h"
 #include "iceberg/manifest/manifest_writer.h"
@@ -38,11 +41,15 @@
 #include "iceberg/result.h"
 #include "iceberg/row/partition_values.h"
 #include "iceberg/schema.h"
+#include "iceberg/sort_order.h"
 #include "iceberg/table.h"
 #include "iceberg/table_metadata.h"
 #include "iceberg/test/matchers.h"
 #include "iceberg/test/update_test_base.h"
+#include "iceberg/transform.h"
+#include "iceberg/update/delete_files.h"
 #include "iceberg/update/fast_append.h"
+#include "iceberg/update/update_schema.h"
 #include "iceberg/util/data_file_set.h"
 #include "iceberg/util/macros.h"
 
@@ -83,6 +90,12 @@ class ManifestFilterManagerTest : public MinimalUpdateTestBase {
     ICEBERG_RETURN_UNEXPECTED(fa->Commit());
     ICEBERG_RETURN_UNEXPECTED(table_->Refresh());
     return table_->current_snapshot();
+  }
+
+  Result<std::vector<ManifestFile>> ReadManifests(const Snapshot& snapshot) {
+    ICEBERG_ASSIGN_OR_RAISE(auto reader,
+                            ManifestListReader::Make(snapshot.manifest_list, file_io_));
+    return reader->Files();
   }
 
   ManifestWriterFactory MakeWriterFactory(const TableMetadata& metadata) {
@@ -245,31 +258,96 @@ TEST_F(ManifestFilterManagerTest, NoConditionsReturnsManifestsUnchanged) {
   }
 }
 
-TEST_F(ManifestFilterManagerTest, DeleteFileByPath) {
-  ICEBERG_UNWRAP_OR_FAIL(auto snap, CommitFiles({file_a_, file_b_}));
-  auto* metadata = table_->metadata().get();
-  auto factory = MakeWriterFactory(*metadata);
+TEST_F(ManifestFilterManagerTest, DeleteByPathMatchesObject) {
+  auto neighbor = MakeDataFile("/data/neighbor.parquet", 1L);
+  ASSERT_THAT(CommitFiles({file_a_, neighbor}), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, CommitFiles({file_b_}));
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests, ReadManifests(*snapshot));
+  ASSERT_EQ(manifests.size(), 2);
 
-  ICEBERG_UNWRAP_OR_FAIL(auto mgr,
+  const auto& metadata = *table_->metadata();
+  auto specs = SpecsById(metadata);
+  auto factory = MakeWriterFactory(metadata);
+  ICEBERG_UNWRAP_OR_FAIL(auto by_path,
                          ManifestFilterManager::Make(ManifestContent::kData, file_io_));
-  ASSERT_THAT(mgr->DeleteFile(file_a_->file_path), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto by_object,
+                         ManifestFilterManager::Make(ManifestContent::kData, file_io_));
+  ASSERT_THAT(by_path->DeleteFile(file_a_->file_path), IsOk());
+  ASSERT_THAT(by_object->DeleteFile(file_a_), IsOk());
 
-  ICEBERG_UNWRAP_OR_FAIL(auto result, mgr->FilterManifests(*metadata, snap, factory));
-
-  ICEBERG_UNWRAP_OR_FAIL(auto entries, ReadAllEntries(result, *metadata));
-  int deleted_count = 0;
-  int live_count = 0;
-  for (const auto& e : entries) {
-    if (e.status == ManifestStatus::kDeleted) {
-      ++deleted_count;
-      ASSERT_NE(e.data_file, nullptr);
-      EXPECT_EQ(e.data_file->file_path, file_a_->file_path);
-    } else {
-      ++live_count;
-    }
+  ICEBERG_UNWRAP_OR_FAIL(auto exhaustive,
+                         by_path->FilterManifests(metadata, snapshot, factory));
+  ICEBERG_UNWRAP_OR_FAIL(auto pruned,
+                         by_object->FilterManifests(schema_, specs, manifests, factory));
+  ASSERT_EQ(exhaustive.size(), manifests.size());
+  ASSERT_EQ(pruned.size(), manifests.size());
+  for (size_t i = 0; i < manifests.size(); ++i) {
+    EXPECT_EQ(pruned[i] == manifests[i], exhaustive[i] == manifests[i]);
   }
-  EXPECT_EQ(deleted_count, 1);
-  EXPECT_EQ(live_count, 1);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto exhaustive_entries, ReadAllEntries(exhaustive, metadata));
+  ICEBERG_UNWRAP_OR_FAIL(auto pruned_entries, ReadAllEntries(pruned, metadata));
+  EXPECT_EQ(pruned_entries, exhaustive_entries);
+  std::vector<std::pair<std::string, ManifestStatus>> file_statuses;
+  for (const auto& entry : exhaustive_entries) {
+    ASSERT_NE(entry.data_file, nullptr);
+    file_statuses.emplace_back(entry.data_file->file_path, entry.status);
+  }
+  EXPECT_THAT(file_statuses,
+              ::testing::UnorderedElementsAre(
+                  std::pair{file_a_->file_path, ManifestStatus::kDeleted},
+                  std::pair{neighbor->file_path, ManifestStatus::kExisting},
+                  std::pair{file_b_->file_path, ManifestStatus::kAdded}));
+  EXPECT_EQ(by_object->DuplicateDeletesCount(), by_path->DuplicateDeletesCount());
+  EXPECT_EQ(by_object->ReplacedManifestsCount(), 1);
+  EXPECT_EQ(by_path->ReplacedManifestsCount(), 1);
+  ICEBERG_UNWRAP_OR_FAIL(auto exhaustive_summary,
+                         by_path->BuildSummary(exhaustive, specs));
+  ICEBERG_UNWRAP_OR_FAIL(auto pruned_summary, by_object->BuildSummary(pruned, specs));
+  EXPECT_EQ(pruned_summary.Build(), exhaustive_summary.Build());
+}
+
+TEST_F(ManifestFilterManagerTest, DeleteObjectAfterPromotion) {
+  ASSERT_THAT(catalog_->DropTable(table_ident_, /*purge=*/false), IsOk());
+  auto int_schema = std::make_shared<Schema>(std::vector<SchemaField>{
+      SchemaField::MakeOptional(spec_->fields()[0].source_id(), "x", int32())});
+  ICEBERG_UNWRAP_OR_FAIL(
+      table_, catalog_->CreateTable(table_ident_, int_schema, spec_,
+                                    SortOrder::Unsorted(), table_location_, {}));
+  ICEBERG_UNWRAP_OR_FAIL(spec_, table_->spec());
+  auto file = MakeDataFile("/data/before-promotion.parquet", 42);
+  file->partition = PartitionValues(Literal::Int(42));
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, CommitFiles({file}));
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests, ReadManifests(*snapshot));
+  ICEBERG_UNWRAP_OR_FAIL(auto entries, ReadAllEntries(manifests, *table_->metadata()));
+  ASSERT_EQ(entries.size(), 1);
+  auto original_file = entries[0].data_file;
+  ASSERT_NE(original_file, nullptr);
+  ASSERT_EQ(original_file->partition.num_fields(), 1);
+  ASSERT_EQ(original_file->partition.values()[0].type()->type_id(), TypeId::kInt);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto update, table_->NewUpdateSchema());
+  ASSERT_THAT(update->UpdateColumn("x", int64()).Commit(), IsOk());
+  ASSERT_THAT(table_->Refresh(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto deletes, table_->NewDeleteFiles());
+  ASSERT_THAT(deletes->DeleteFile(original_file).ValidateFilesExist().Commit(), IsOk());
+  ASSERT_THAT(table_->Refresh(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto deleted, table_->current_snapshot());
+  EXPECT_EQ(deleted->summary.at(SnapshotSummaryFields::kDeletedDataFiles), "1");
+}
+
+TEST_F(ManifestFilterManagerTest, DeleteObjectWithoutPartition) {
+  ASSERT_THAT(CommitFiles({file_a_}), IsOk());
+  auto file_identity = std::make_shared<DataFile>();
+  file_identity->file_path = file_a_->file_path;
+  file_identity->partition_spec_id = file_a_->partition_spec_id;
+
+  ICEBERG_UNWRAP_OR_FAIL(auto deletes, table_->NewDeleteFiles());
+  ASSERT_THAT(deletes->DeleteFile(file_identity).ValidateFilesExist().Commit(), IsOk());
+  ASSERT_THAT(table_->Refresh(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto deleted, table_->current_snapshot());
+  EXPECT_EQ(deleted->summary.at(SnapshotSummaryFields::kDeletedDataFiles), "1");
 }
 
 TEST_F(ManifestFilterManagerTest, FilterManifestsCachesFilteredManifestAcrossRetries) {
@@ -492,30 +570,138 @@ TEST_F(ManifestFilterManagerTest, RowFilterUsesPartitionResiduals) {
 }
 
 TEST_F(ManifestFilterManagerTest, DropPartition) {
-  ICEBERG_UNWRAP_OR_FAIL(auto snap, CommitFiles({file_a_, file_b_}));
-  auto* metadata = table_->metadata().get();
-  auto factory = MakeWriterFactory(*metadata);
+  auto file_c = MakeDataFile("/data/file_c.parquet", 3L);
+  ASSERT_THAT(CommitFiles({file_a_, file_b_}), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, CommitFiles({file_c}));
+  const auto& metadata = *table_->metadata();
 
-  // Drop partition of file_a (partition_x = 1)
   ICEBERG_UNWRAP_OR_FAIL(auto mgr,
                          ManifestFilterManager::Make(ManifestContent::kData, file_io_));
-  ASSERT_THAT(
-      mgr->DropPartition(spec_->spec_id(),
-                         PartitionValues(std::vector<Literal>{Literal::Long(1L)})),
-      IsOk());
+  ASSERT_THAT(mgr->DropPartition(spec_->spec_id(), file_a_->partition), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto filtered,
+      mgr->FilterManifests(metadata, snapshot, MakeWriterFactory(metadata)));
+  ASSERT_EQ(filtered.size(), 2);
 
-  ICEBERG_UNWRAP_OR_FAIL(auto result, mgr->FilterManifests(*metadata, snap, factory));
-
-  ICEBERG_UNWRAP_OR_FAIL(auto entries, ReadAllEntries(result, *metadata));
-  int deleted_count = 0;
-  for (const auto& e : entries) {
-    if (e.status == ManifestStatus::kDeleted) {
-      ++deleted_count;
-      ASSERT_TRUE(e.data_file != nullptr);
-      EXPECT_EQ(e.data_file->file_path, file_a_->file_path);
-    }
+  ICEBERG_UNWRAP_OR_FAIL(auto entries, ReadAllEntries(filtered, metadata));
+  std::vector<std::pair<std::string, ManifestStatus>> file_statuses;
+  for (const auto& entry : entries) {
+    ASSERT_NE(entry.data_file, nullptr);
+    file_statuses.emplace_back(entry.data_file->file_path, entry.status);
   }
-  EXPECT_EQ(deleted_count, 1);
+  EXPECT_THAT(file_statuses, ::testing::UnorderedElementsAre(
+                                 std::pair{file_a_->file_path, ManifestStatus::kDeleted},
+                                 std::pair{file_b_->file_path, ManifestStatus::kExisting},
+                                 std::pair{file_c->file_path, ManifestStatus::kAdded}));
+}
+
+TEST_F(ManifestFilterManagerTest, PartitionSummaryPruning) {
+  int32_t spec_id = spec_->spec_id();
+  auto specs = SpecsById(*table_->metadata());
+  auto double_schema = std::make_shared<Schema>(std::vector<SchemaField>{
+      SchemaField::MakeOptional(spec_->fields()[0].source_id(), "x", float64())});
+  auto int_schema = std::make_shared<Schema>(std::vector<SchemaField>{
+      SchemaField::MakeOptional(spec_->fields()[0].source_id(), "x", int32())});
+  ICEBERG_UNWRAP_OR_FAIL(auto lower, Literal::Long(1).Serialize());
+  ICEBERG_UNWRAP_OR_FAIL(auto upper, Literal::Long(3).Serialize());
+  ICEBERG_UNWRAP_OR_FAIL(auto int_bound, Literal::Int(1).Serialize());
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto unordered, Literal::Long(std::numeric_limits<int64_t>::max()).CastTo(int32()));
+  PartitionFieldSummary bounds{
+      .contains_null = false, .lower_bound = lower, .upper_bound = upper};
+  PartitionFieldSummary no_upper{.lower_bound = lower};
+  PartitionFieldSummary malformed{.lower_bound = std::vector<uint8_t>{0},
+                                  .upper_bound = upper};
+  PartitionFieldSummary int_bounds{.lower_bound = int_bound, .upper_bound = int_bound};
+  const auto null_value = Literal::Null(int64());
+  const auto nan = Literal::Double(std::numeric_limits<double>::quiet_NaN());
+
+  auto check_scan = [&](std::string_view name,
+                        std::vector<PartitionFieldSummary> summaries,
+                        std::vector<Literal> values,
+                        const std::shared_ptr<Schema>& schema, bool expect_scan) {
+    SCOPED_TRACE(name);
+    // Reader construction rejects a descriptor without a snapshot ID.
+    ManifestFile manifest{.manifest_path = table_location_ + "/absent.avro",
+                          .partition_spec_id = spec_id,
+                          .partitions = std::move(summaries)};
+    ICEBERG_UNWRAP_OR_FAIL(auto mgr,
+                           ManifestFilterManager::Make(ManifestContent::kData, file_io_));
+    ASSERT_THAT(mgr->DropPartition(spec_id, PartitionValues(std::move(values))), IsOk());
+    auto filtered = mgr->FilterManifests(schema, specs, std::span{&manifest, 1}, {});
+    if (expect_scan) {
+      EXPECT_THAT(filtered, IsError(ErrorKind::kInvalidManifest));
+      EXPECT_THAT(filtered, HasErrorMessage("has no snapshot ID"));
+    } else {
+      ASSERT_THAT(filtered, IsOk());
+      EXPECT_THAT(*filtered, ::testing::ElementsAre(manifest));
+    }
+  };
+
+  check_scan("below", {bounds}, {Literal::Long(0)}, schema_, false);
+  check_scan("lower endpoint", {bounds}, {Literal::Long(1)}, schema_, true);
+  check_scan("upper endpoint", {bounds}, {Literal::Long(3)}, schema_, true);
+  check_scan("above", {bounds}, {Literal::Long(4)}, schema_, false);
+  check_scan("null absent", {bounds}, {null_value}, schema_, false);
+  check_scan("null present", {{.contains_null = true}}, {null_value}, schema_, true);
+  check_scan("NaN absent", {{.contains_nan = false}}, {nan}, double_schema, false);
+  check_scan("NaN present", {{.contains_nan = true}}, {nan}, double_schema, true);
+  check_scan("NaN unknown", {{}}, {nan}, double_schema, true);
+  check_scan("missing summaries", {}, {Literal::Long(4)}, schema_, true);
+  check_scan("summary count mismatch", {bounds, bounds}, {Literal::Long(4)}, schema_,
+             true);
+  check_scan("target field count mismatch", {bounds}, {}, schema_, false);
+  check_scan("missing lower bound", {{}}, {Literal::Long(1)}, schema_, false);
+  check_scan("missing upper bound", {no_upper}, {Literal::Long(0)}, schema_, true);
+  check_scan("malformed bound", {malformed}, {Literal::Long(4)}, schema_, true);
+  check_scan("type mismatch", {bounds}, {Literal::String("1")}, schema_, false);
+  check_scan("unknown type", {{}}, {Literal::Long(1)}, Schema::EmptySchema(), true);
+  check_scan("unordered", {int_bounds}, {unordered}, int_schema, true);
+}
+
+TEST_F(ManifestFilterManagerTest, PruneByManifestSpec) {
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, CommitFiles({file_a_}));
+  ICEBERG_UNWRAP_OR_FAIL(auto old_manifests, ReadManifests(*snapshot));
+  ASSERT_EQ(old_manifests.size(), 1);
+
+  const auto& metadata = *table_->metadata();
+  auto specs = SpecsById(metadata);
+  const auto target_spec_id = spec_->spec_id();
+  const auto bucket_spec_id = target_spec_id + 1;
+  const auto unpartitioned_spec_id = target_spec_id + 2;
+  const auto& field = spec_->fields()[0];
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto bucket_spec,
+      PartitionSpec::Make(bucket_spec_id,
+                          {PartitionField(field.source_id(), field.field_id() + 1,
+                                          "bucket_x", Transform::Bucket(8))}));
+  specs.emplace(bucket_spec_id, std::move(bucket_spec));
+  ICEBERG_UNWRAP_OR_FAIL(auto unpartitioned_spec,
+                         PartitionSpec::Make(unpartitioned_spec_id, {}));
+  specs.emplace(unpartitioned_spec_id, std::move(unpartitioned_spec));
+
+  // Both other specs have descriptors without snapshot IDs and must be skipped.
+  ICEBERG_UNWRAP_OR_FAIL(auto int_bound, Literal::Int(1).Serialize());
+  const ManifestFile bucket_manifest{
+      .manifest_path = table_location_ + "/bucket.avro",
+      .partition_spec_id = bucket_spec_id,
+      .partitions = {{.lower_bound = int_bound, .upper_bound = int_bound}}};
+  const ManifestFile unpartitioned_manifest{
+      .manifest_path = table_location_ + "/unpartitioned.avro",
+      .partition_spec_id = unpartitioned_spec_id};
+  const auto& target_manifest = old_manifests.front();
+  const std::array manifests{bucket_manifest, unpartitioned_manifest, target_manifest};
+  ICEBERG_UNWRAP_OR_FAIL(auto mgr,
+                         ManifestFilterManager::Make(ManifestContent::kData, file_io_));
+  ASSERT_THAT(mgr->DropPartition(target_spec_id, file_a_->partition), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto filtered,
+      mgr->FilterManifests(schema_, specs, manifests, MakeWriterFactory(metadata)));
+  ASSERT_EQ(filtered.size(), 3);
+  EXPECT_EQ(filtered[0], bucket_manifest);
+  EXPECT_EQ(filtered[1], unpartitioned_manifest);
+  EXPECT_NE(filtered[2], target_manifest);
+  EXPECT_EQ(filtered[2].deleted_files_count, 1);
 }
 
 TEST_F(ManifestFilterManagerTest, FailMissingDeletePathsReturnsError) {
@@ -562,21 +748,52 @@ TEST_F(ManifestFilterManagerTest, FailAnyDeleteReportsPartitionPath) {
 }
 
 TEST_F(ManifestFilterManagerTest, MultipleConditionsOrCombined) {
-  ICEBERG_UNWRAP_OR_FAIL(auto snap, CommitFiles({file_a_, file_b_}));
-  auto* metadata = table_->metadata().get();
-  auto factory = MakeWriterFactory(*metadata);
+  ASSERT_THAT(CommitFiles({file_a_}), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, CommitFiles({file_b_}));
+  const auto& metadata = *table_->metadata();
+  auto factory = MakeWriterFactory(metadata);
 
-  // Both files should be deleted: file_a by path, file_b by AlwaysTrue expression
-  ICEBERG_UNWRAP_OR_FAIL(auto mgr,
-                         ManifestFilterManager::Make(ManifestContent::kData, file_io_));
-  ASSERT_THAT(mgr->DeleteFile(file_a_->file_path), IsOk());
-  ASSERT_THAT(mgr->DeleteByRowFilter(Expressions::AlwaysTrue()), IsOk());
+  auto file_without_spec = std::make_shared<DataFile>(*file_b_);
+  file_without_spec->partition_spec_id.reset();
+  file_without_spec->partition = PartitionValues{};
 
-  ICEBERG_UNWRAP_OR_FAIL(auto result, mgr->FilterManifests(*metadata, snap, factory));
+  enum class DeleteMode { kPath, kRowFilter, kObjectWithoutSpec };
+  constexpr std::array cases{
+      std::pair{true, DeleteMode::kRowFilter},
+      std::pair{false, DeleteMode::kPath},
+      std::pair{false, DeleteMode::kRowFilter},
+      std::pair{false, DeleteMode::kObjectWithoutSpec},
+  };
+  for (const auto& [first_by_path, second_mode] : cases) {
+    SCOPED_TRACE(first_by_path);
+    SCOPED_TRACE(static_cast<int>(second_mode));
+    ICEBERG_UNWRAP_OR_FAIL(auto mgr,
+                           ManifestFilterManager::Make(ManifestContent::kData, file_io_));
+    if (first_by_path) {
+      ASSERT_THAT(mgr->DeleteFile(file_a_->file_path), IsOk());
+    } else {
+      ASSERT_THAT(mgr->DeleteFile(file_a_), IsOk());
+    }
+    switch (second_mode) {
+      case DeleteMode::kPath:
+        ASSERT_THAT(mgr->DeleteFile(file_b_->file_path), IsOk());
+        break;
+      case DeleteMode::kRowFilter:
+        ASSERT_THAT(mgr->DeleteByRowFilter(Expressions::Equal("x", Literal::Long(2L))),
+                    IsOk());
+        break;
+      case DeleteMode::kObjectWithoutSpec:
+        ASSERT_THAT(mgr->DeleteFile(file_without_spec), IsOk());
+        break;
+    }
 
-  ICEBERG_UNWRAP_OR_FAIL(auto entries, ReadAllEntries(result, *metadata));
-  for (const auto& e : entries) {
-    EXPECT_EQ(e.status, ManifestStatus::kDeleted);
+    ICEBERG_UNWRAP_OR_FAIL(auto filtered,
+                           mgr->FilterManifests(metadata, snapshot, factory));
+    ICEBERG_UNWRAP_OR_FAIL(auto entries, ReadAllEntries(filtered, metadata));
+    ASSERT_EQ(entries.size(), 2);
+    for (const auto& entry : entries) {
+      EXPECT_EQ(entry.status, ManifestStatus::kDeleted);
+    }
   }
 }
 
@@ -831,54 +1048,60 @@ TEST_F(ManifestFilterManagerTest, FailAnyDeleteFailsOnDanglingDeletionVector) {
 }
 
 TEST_F(ManifestFilterManagerTest, RemoveDanglingDeletesForFiltersDanglingDV) {
-  auto* metadata = table_->metadata().get();
-  auto factory = MakeWriterFactory(*metadata);
+  auto make_dv = [&](const char* name, const DataFile& referenced_file) {
+    auto dv = std::make_shared<DataFile>(referenced_file);
+    dv->content = DataFile::Content::kPositionDeletes;
+    dv->file_path = std::format("{}/delete/{}.puffin", table_location_, name);
+    dv->file_format = FileFormatType::kPuffin;
+    dv->referenced_data_file = referenced_file.file_path;
+    dv->content_offset = 0;
+    dv->content_size_in_bytes = 10;
+    return dv;
+  };
+  auto explicit_dv = make_dv("explicit", *file_a_);
+  auto dangling_dv = make_dv("dangling", *file_b_);
+  DataFileSet removed;
+  removed.insert(file_b_);
 
-  const std::string data_file_path = table_location_ + "/data/referenced.parquet";
+  constexpr std::array cases{
+      std::pair{2, false},
+      std::pair{3, false},
+      std::pair{3, true},
+  };
+  for (const auto& [format_version, delete_by_object] : cases) {
+    SCOPED_TRACE(format_version);
+    SCOPED_TRACE(delete_by_object);
+    auto metadata = *table_->metadata();
+    metadata.format_version = static_cast<int8_t>(format_version);
+    auto factory = MakeWriterFactory(metadata);
+    auto specs = SpecsById(metadata);
+    auto manifest_path = [&](const char* name) {
+      return std::format("{}/metadata/{}-{}.avro", table_location_, name,
+                         manifest_counter_++);
+    };
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto manifest_a,
+        WriteDeleteManifest(explicit_dv, 3L, file_io_, metadata, manifest_path("dv-a")));
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto manifest_b,
+        WriteDeleteManifest(dangling_dv, 3L, file_io_, metadata, manifest_path("dv-b")));
+    const std::array manifests{manifest_a, manifest_b};
 
-  // Create a DV (position-delete, puffin format) referencing the data file.
-  auto dv_file = std::make_shared<DataFile>();
-  dv_file->content = DataFile::Content::kPositionDeletes;
-  dv_file->file_path = table_location_ + "/delete/dv.puffin";
-  dv_file->file_format = FileFormatType::kPuffin;
-  dv_file->referenced_data_file = data_file_path;
-  dv_file->partition = PartitionValues(std::vector<Literal>{Literal::Long(1L)});
-  dv_file->file_size_in_bytes = 256;
-  dv_file->record_count = 5;
-  dv_file->partition_spec_id = spec_->spec_id();
-
-  auto manifest_path = std::format("{}/metadata/dv-manifest-{}.avro", table_location_,
-                                   manifest_counter_++);
-  ICEBERG_UNWRAP_OR_FAIL(
-      auto dv_manifest,
-      WriteDeleteManifest(dv_file, /*data_seq=*/3L, file_io_, *metadata, manifest_path));
-
-  // Register the referenced data file as deleted.
-  auto deleted_data_file = std::make_shared<DataFile>();
-  deleted_data_file->content = DataFile::Content::kData;
-  deleted_data_file->file_path = data_file_path;
-  deleted_data_file->partition = PartitionValues(std::vector<Literal>{Literal::Long(1L)});
-  deleted_data_file->file_size_in_bytes = 1024;
-  deleted_data_file->record_count = 50;
-  deleted_data_file->partition_spec_id = spec_->spec_id();
-
-  DataFileSet deleted_files;
-  deleted_files.insert(deleted_data_file);
-
-  ICEBERG_UNWRAP_OR_FAIL(
-      auto mgr, ManifestFilterManager::Make(ManifestContent::kDeletes, file_io_));
-  mgr->RemoveDanglingDeletesFor(deleted_files);
-
-  auto manifests = std::span{&dv_manifest, 1};
-  auto specs = SpecsById(*metadata);
-  ICEBERG_UNWRAP_OR_FAIL(auto schema, metadata->Schema());
-
-  ICEBERG_UNWRAP_OR_FAIL(auto result,
-                         mgr->FilterManifests(schema, specs, manifests, factory));
-
-  ICEBERG_UNWRAP_OR_FAIL(auto entries, ReadAllEntries(result, *metadata));
-  ASSERT_EQ(entries.size(), 1U);
-  EXPECT_EQ(entries[0].status, ManifestStatus::kDeleted);
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto mgr, ManifestFilterManager::Make(ManifestContent::kDeletes, file_io_));
+    if (delete_by_object) {
+      ASSERT_THAT(mgr->DeleteFile(explicit_dv), IsOk());
+    }
+    mgr->RemoveDanglingDeletesFor(removed);
+    ICEBERG_UNWRAP_OR_FAIL(auto filtered,
+                           mgr->FilterManifests(schema_, specs, manifests, factory));
+    ICEBERG_UNWRAP_OR_FAIL(auto entries, ReadAllEntries(filtered, metadata));
+    ASSERT_EQ(entries.size(), 2);
+    EXPECT_EQ(entries[0].status,
+              delete_by_object ? ManifestStatus::kDeleted : ManifestStatus::kAdded);
+    EXPECT_EQ(entries[1].status,
+              delete_by_object ? ManifestStatus::kAdded : ManifestStatus::kDeleted);
+  }
 }
 
 TEST_F(ManifestFilterManagerTest, RemoveDanglingDeletesForKeepsNonDanglingDeletes) {

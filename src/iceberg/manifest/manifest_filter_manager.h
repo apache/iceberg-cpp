@@ -86,8 +86,8 @@ class ICEBERG_EXPORT ManifestFilterManager {
 
   /// \brief Register a file object for deletion.
   ///
-  /// Any manifest entry whose file_path matches file->file_path will be marked
-  /// DELETED. Duplicate registrations (same path) are silently ignored.
+  /// Matching file identities are marked DELETED. A known spec ID and comparable
+  /// partition values can be used to prune manifests.
   ///
   /// \param file The data/delete file to delete (must not be null)
   Status DeleteFile(std::shared_ptr<DataFile> file);
@@ -151,9 +151,10 @@ class ICEBERG_EXPORT ManifestFilterManager {
   /// \brief Register data files that have been removed so their dangling DVs
   ///        can be cleaned up.
   ///
-  /// Only valid for ManifestContent::kDeletes managers.  For each DV whose
-  /// referenced_data_file path appears in deleted_files, the DV entry is
-  /// marked DELETED because the data file it targets no longer exists.
+  /// Only valid for ManifestContent::kDeletes managers. In scanned manifests,
+  /// mark DVs that reference a file in deleted_files as DELETED. When explicit
+  /// file objects are registered for deletion, this cleanup does not expand
+  /// the set of manifests scanned.
   ///
   /// \param deleted_files set of data files that have been marked for deletion
   void RemoveDanglingDeletesFor(const DataFileSet& deleted_files);
@@ -208,15 +209,14 @@ class ICEBERG_EXPORT ManifestFilterManager {
                                            const std::shared_ptr<Schema>& schema,
                                            const PartitionSpecsById& specs_by_id);
 
-  /// \brief Returns true if the manifest might contain files in a dropped partition.
-  ///
-  /// Checks whether the manifest's partition_spec_id matches any spec_id registered
-  /// via DropPartition().  Manifests from a different spec cannot contain the dropped
-  /// partition values.
-  Result<bool> CanContainDroppedPartitions(const ManifestFile& manifest) const;
+  /// \brief Returns true if the manifest might contain files deleted by path or object.
+  Result<bool> CanContainDroppedFiles(const ManifestFile& manifest, const Schema& schema,
+                                      const PartitionSpecsById& specs_by_id) const;
 
-  /// \brief Returns true if the manifest might contain path-deleted files.
-  Result<bool> CanContainDroppedFiles(const ManifestFile& manifest) const;
+  /// \brief Returns true if the manifest might contain files in a dropped partition.
+  Result<bool> CanContainDroppedPartitions(const ManifestFile& manifest,
+                                           const Schema& schema,
+                                           const PartitionSpecsById& specs_by_id) const;
 
   /// \brief Returns true if the manifest possibly contains any deleted file.
   Result<bool> CanContainDeletedFiles(const ManifestFile& manifest,
@@ -274,6 +274,9 @@ class ICEBERG_EXPORT ManifestFilterManager {
 
   std::shared_ptr<Expression> delete_expr_;
   std::unordered_set<std::string> delete_paths_;
+  PartitionSet delete_file_partitions_;
+  // An object can be registered with identity alone, without a spec ID.
+  bool has_object_delete_without_spec_id_{false};
   // Delete files explicitly registered for deletion by object identity.
   DeleteFileSet delete_files_to_delete_;
   // Data files explicitly registered for deletion by object identity.
