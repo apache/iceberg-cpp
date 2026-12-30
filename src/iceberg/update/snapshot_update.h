@@ -289,8 +289,8 @@ class ICEBERG_EXPORT SnapshotUpdate : public PendingUpdate {
   /// Track a cleanup path and mark content files for later live-reference checks.
   void RegisterStagedFile(const std::string& path, bool is_content = false);
 
-  std::string ManifestPath();
-  std::string ManifestListPath();
+  Result<std::string> ManifestPath();
+  Result<std::string> ManifestListPath();
   OptionalExecutor plan_executor() const { return plan_executor_; }
   SnapshotSummaryBuilder& summary_builder() { return summary_; }
   SnapshotSummaryBuilder BuildManifestCountSummary(

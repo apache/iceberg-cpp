@@ -727,7 +727,7 @@ Result<ManifestFile> MergingSnapshotUpdate::CopyManifest(const ManifestFile& man
   ICEBERG_ASSIGN_OR_RAISE(auto schema, SnapshotUtil::SchemaFor(current, target_branch()));
   ICEBERG_ASSIGN_OR_RAISE(auto spec,
                           current.PartitionSpecById(manifest.partition_spec_id));
-  std::string path = ManifestPath();
+  ICEBERG_ASSIGN_OR_RAISE(auto path, ManifestPath());
   // A failed copy must not leave partial counts in the cached summary.
   SnapshotSummaryBuilder summary;
   ICEBERG_ASSIGN_OR_RAISE(
@@ -780,7 +780,7 @@ ManifestWriterFactory MergingSnapshotUpdate::MakeWriterFactory(
                      ManifestContent content) -> Result<std::unique_ptr<ManifestWriter>> {
         const TableMetadata& meta = base();
         ICEBERG_ASSIGN_OR_RAISE(auto spec, meta.PartitionSpecById(spec_id));
-        std::string path = ManifestPath();
+        ICEBERG_ASSIGN_OR_RAISE(auto path, ManifestPath());
         return ManifestWriter::MakeWriter(meta.format_version, SnapshotId(),
                                           std::move(path), ctx_->table->io(),
                                           std::move(spec), schema, content);

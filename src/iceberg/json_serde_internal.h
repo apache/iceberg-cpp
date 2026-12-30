@@ -328,6 +328,10 @@ ICEBERG_EXPORT Result<nlohmann::json> ToJson(const TableMetadata& table_metadata
 /// \return A JSON string of the `TableMetadata`.
 ICEBERG_EXPORT Result<std::string> ToJsonString(const TableMetadata& table_metadata);
 
+/// \brief Read the table location, treating an omitted or null v4+ field as absent.
+ICEBERG_EXPORT Result<std::string> TableLocationFromJson(const nlohmann::json& json,
+                                                         int8_t format_version);
+
 /// \brief Deserializes a JSON object into a `TableMetadata` object.
 ///
 /// \param json The JSON object representing a `TableMetadata`.

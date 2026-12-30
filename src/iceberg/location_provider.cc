@@ -19,7 +19,9 @@
 
 #include "iceberg/location_provider.h"
 
+#include "iceberg/constants.h"
 #include "iceberg/partition_spec.h"
+#include "iceberg/table_metadata.h"
 #include "iceberg/table_properties.h"
 #include "iceberg/util/location_util.h"
 #include "iceberg/util/murmurhash3_internal.h"
@@ -200,6 +202,29 @@ Result<std::unique_ptr<LocationProvider>> LocationProvider::Make(
   } else {
     return std::make_unique<DefaultLocationProvider>(location, properties);
   }
+}
+
+Result<std::unique_ptr<LocationProvider>> LocationProvider::MakeForTable(
+    const TableMetadata& metadata) {
+  if (metadata.format_version >= kMinFormatVersionOptionalLocation) {
+    const auto data_location =
+        metadata.properties.Get(TableProperties::kWriteDataLocation);
+    if (metadata.location.empty()) {
+      ICEBERG_PRECHECK(!metadata.properties.Get(TableProperties::kObjectStoreEnabled),
+                       "Object-store location provider requires a table location");
+      ICEBERG_PRECHECK(LocationUtil::HasScheme(data_location),
+                       "Default location provider requires a table location or an "
+                       "absolute URI in '{}'",
+                       TableProperties::kWriteDataLocation.key());
+    } else if (!data_location.empty() && !LocationUtil::HasScheme(data_location)) {
+      // Resolve the override for the provider without modifying the stored property.
+      auto properties = metadata.properties;
+      properties.Set(TableProperties::kWriteDataLocation,
+                     LocationUtil::ResolveLocation(metadata.location, data_location));
+      return Make(metadata.location, properties);
+    }
+  }
+  return Make(metadata.location, metadata.properties);
 }
 
 }  // namespace iceberg

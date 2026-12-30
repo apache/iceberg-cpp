@@ -42,6 +42,7 @@
 #include "iceberg/table_properties.h"
 #include "iceberg/table_update.h"
 #include "iceberg/test/matchers.h"
+#include "iceberg/test/mock_io.h"
 #include "iceberg/transform.h"
 #include "iceberg/type.h"
 #include "iceberg/util/timepoint.h"
@@ -112,6 +113,100 @@ std::shared_ptr<Snapshot> CreateRootManifestSnapshot() {
 }
 
 }  // namespace
+
+TEST(TableMetadataTest, MetadataWritePathWithEmptyTableLocation) {
+  auto metadata = CreateBaseMetadata();
+  metadata->location.clear();
+  testing::StrictMock<MockFileIO> io;
+
+  EXPECT_CALL(io, WriteFile(testing::StartsWith("/metadata/"), testing::_))
+      .Times(3)
+      .WillRepeatedly(testing::Return(Status{}));
+  for (int version : {1, 2, 3}) {
+    SCOPED_TRACE(version);
+    metadata->format_version = version;
+    EXPECT_THAT(TableMetadataUtil::Write(io, nullptr, "", *metadata), IsOk());
+  }
+
+  // Preserve scheme-less metadata paths in earlier format versions.
+  metadata->properties.Set(TableProperties::kWriteMetadataLocation,
+                           std::string("/custom/metadata"));
+  EXPECT_CALL(io, WriteFile(testing::StartsWith("/custom/metadata/"), testing::_))
+      .Times(3)
+      .WillRepeatedly(testing::Return(Status{}));
+  for (int version : {1, 2, 3}) {
+    SCOPED_TRACE(version);
+    metadata->format_version = version;
+    EXPECT_THAT(TableMetadataUtil::Write(io, nullptr, "", *metadata), IsOk());
+  }
+
+  metadata->format_version = 4;
+  for (const auto* metadata_path : {"", "metadata", "/custom/metadata"}) {
+    SCOPED_TRACE(metadata_path);
+    metadata->properties.Set(TableProperties::kWriteMetadataLocation,
+                             std::string(metadata_path));
+    auto result = TableMetadataUtil::Write(io, nullptr, "", *metadata);
+    EXPECT_THAT(result, IsError(ErrorKind::kInvalidArgument));
+    EXPECT_THAT(result, HasErrorMessage("absolute URI in 'write.metadata.path'"));
+  }
+
+  for (const std::string metadata_path :
+       {"file:///custom/metadata", "s3://bucket/metadata"}) {
+    SCOPED_TRACE(metadata_path);
+    metadata->properties.Set(TableProperties::kWriteMetadataLocation, metadata_path);
+    EXPECT_CALL(io, WriteFile(testing::StartsWith(metadata_path + "/"), testing::_))
+        .WillOnce(testing::Return(Status{}));
+    ICEBERG_UNWRAP_OR_FAIL(auto path,
+                           TableMetadataUtil::Write(io, nullptr, "", *metadata));
+    EXPECT_THAT(path, testing::StartsWith(metadata_path + "/"));
+  }
+}
+
+TEST(TableMetadataTest, MetadataWritePathWithTableLocation) {
+  auto metadata = CreateBaseMetadata();
+  metadata->location = "s3://bucket/db/table";
+  testing::StrictMock<MockFileIO> io;
+
+  struct PathCase {
+    std::string path;
+    std::string legacy_base;
+    std::string v4_base;
+  };
+  const std::vector<PathCase> cases = {
+      {.path = "",
+       .legacy_base = "s3://bucket/db/table/metadata",
+       .v4_base = "s3://bucket/db/table/metadata"},
+      {.path = "custom/metadata",
+       .legacy_base = "custom/metadata",
+       .v4_base = "s3://bucket/db/table/custom/metadata"},
+      {.path = "/custom/metadata",
+       .legacy_base = "/custom/metadata",
+       .v4_base = "s3://bucket/db/table//custom/metadata"},
+      {.path = "s3://other/metadata",
+       .legacy_base = "s3://other/metadata",
+       .v4_base = "s3://other/metadata"},
+      {.path = "file:///custom/metadata",
+       .legacy_base = "file:///custom/metadata",
+       .v4_base = "file:///custom/metadata"},
+  };
+  for (int version : {1, 2, 3, 4}) {
+    SCOPED_TRACE(version);
+    metadata->format_version = version;
+    for (const auto& test_case : cases) {
+      SCOPED_TRACE(test_case.path);
+      metadata->properties.Set(TableProperties::kWriteMetadataLocation, test_case.path);
+      const auto& expected_base =
+          version == 4 ? test_case.v4_base : test_case.legacy_base;
+      EXPECT_CALL(io, WriteFile(testing::StartsWith(expected_base + "/"), testing::_))
+          .WillOnce(testing::Return(Status{}));
+      ICEBERG_UNWRAP_OR_FAIL(auto path,
+                             TableMetadataUtil::Write(io, nullptr, "", *metadata));
+      EXPECT_THAT(path, testing::StartsWith(expected_base + "/"));
+      EXPECT_EQ(metadata->properties.Get(TableProperties::kWriteMetadataLocation),
+                test_case.path);
+    }
+  }
+}
 
 // test for TableMetadata
 TEST(TableMetadataTest, Make) {
@@ -776,11 +871,16 @@ TEST(TableMetadataBuilderTest, V4RejectsRelativeLocation) {
               HasErrorMessage("location must be absolute"));
 }
 
-TEST(TableMetadataBuilderTest, V4RequiresLocationUntilSupported) {
+TEST(TableMetadataBuilderTest, V4OptionalLocation) {
   auto metadata = CreateBaseMetadata();
   metadata->format_version = 4;
   metadata->location.clear();
-  EXPECT_THAT(metadata->Validate(), IsError(ErrorKind::kNotSupported));
+  auto builder = TableMetadataBuilder::BuildFrom(metadata.get());
+  EXPECT_TRUE(builder->current().location.empty());
+  EXPECT_THAT(builder->current().Validate(), IsOk());
+  builder->SetLocation("s3://catalog/table");
+  EXPECT_EQ(builder->current().location, "s3://catalog/table");
+  EXPECT_THAT(builder->current().Validate(), IsOk());
 }
 
 // Test AddSortOrder

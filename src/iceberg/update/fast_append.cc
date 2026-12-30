@@ -179,7 +179,7 @@ Result<ManifestFile> FastAppend::CopyManifest(const ManifestFile& manifest) {
                           current.PartitionSpecById(manifest.partition_spec_id));
 
   // Generate a unique manifest path using the transaction's metadata location
-  std::string new_manifest_path = ManifestPath();
+  ICEBERG_ASSIGN_OR_RAISE(auto new_manifest_path, ManifestPath());
   int64_t snapshot_id = SnapshotId();
 
   // A failed copy must not leave partial counts in the cached summary.

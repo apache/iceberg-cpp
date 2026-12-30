@@ -1418,7 +1418,10 @@ Result<nlohmann::json> ToJson(const TableMetadata& table_metadata) {
 
   json[kFormatVersion] = table_metadata.format_version;
   json[kTableUuid] = table_metadata.table_uuid;
-  json[kLocation] = table_metadata.location;
+  if (table_metadata.format_version < kMinFormatVersionOptionalLocation ||
+      table_metadata.HasV4Location()) {
+    json[kLocation] = table_metadata.location;
+  }
   if (table_metadata.format_version > 1) {
     json[kLastSequenceNumber] = table_metadata.last_sequence_number;
   }
@@ -1647,6 +1650,20 @@ Status ParseSortOrders(const nlohmann::json& json, int8_t format_version,
 
 }  // namespace
 
+Result<std::string> TableLocationFromJson(const nlohmann::json& json,
+                                          int8_t format_version) {
+  if (format_version < kMinFormatVersionOptionalLocation) {
+    return GetJsonValue<std::string>(json, kLocation);
+  } else {
+    ICEBERG_ASSIGN_OR_RAISE(auto location,
+                            GetJsonValueOptional<std::string>(json, kLocation));
+    if (location && location->empty()) {
+      return JsonParseError("V{} table location must not be empty", format_version);
+    }
+    return std::move(location).value_or("");
+  }
+}
+
 Result<std::unique_ptr<TableMetadata>> TableMetadataFromJson(const nlohmann::json& json) {
   if (!json.is_object()) {
     return JsonParseError(
@@ -1679,9 +1696,7 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataFromJson(const nlohmann::jso
     }
   }
   ICEBERG_ASSIGN_OR_RAISE(table_metadata->location,
-                          format_version >= kMinFormatVersionOptionalLocation
-                              ? GetJsonValueOrDefault<std::string>(json, kLocation)
-                              : GetJsonValue<std::string>(json, kLocation));
+                          TableLocationFromJson(json, format_version));
 
   if (table_metadata->format_version > 1) {
     ICEBERG_ASSIGN_OR_RAISE(table_metadata->last_sequence_number,

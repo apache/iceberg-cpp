@@ -23,6 +23,7 @@
 #include <gtest/gtest.h>
 
 #include "iceberg/labels.h"
+#include "iceberg/location_provider.h"
 #include "iceberg/schema.h"
 #include "iceberg/schema_field.h"
 #include "iceberg/table_metadata.h"
@@ -260,6 +261,26 @@ TEST(StaticTableTest, NewMutatingOperationsAreNotSupported) {
   EXPECT_THAT(table->NewRewriteFiles(), IsError(ErrorKind::kNotSupported));
   EXPECT_THAT(table->NewReplacePartitions(), IsError(ErrorKind::kNotSupported));
   EXPECT_THAT(table->NewSnapshotManager(), IsError(ErrorKind::kNotSupported));
+}
+
+TEST(TableTest, LocationProviderWithEmptyTableLocation) {
+  auto make_table = [](int8_t version) {
+    auto metadata = std::make_shared<TableMetadata>();
+    metadata->format_version = version;
+    TableIdentifier ident{.ns = Namespace{{"db"}}, .name = "unlocated"};
+    return Table::Make(ident, std::move(metadata), "s3://bucket/meta.json",
+                       std::make_shared<MockFileIO>(), std::make_shared<MockCatalog>());
+  };
+
+  for (int version : {1, 2, 3}) {
+    SCOPED_TRACE(version);
+    ICEBERG_UNWRAP_OR_FAIL(auto table, make_table(version));
+    ICEBERG_UNWRAP_OR_FAIL(auto provider, table->location_provider());
+    EXPECT_EQ(provider->NewDataLocation("f.parquet"), "/data/f.parquet");
+  }
+
+  ICEBERG_UNWRAP_OR_FAIL(auto table, make_table(4));
+  EXPECT_THAT(table->location_provider(), IsError(ErrorKind::kInvalidArgument));
 }
 
 }  // namespace iceberg
