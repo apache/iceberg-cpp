@@ -26,6 +26,7 @@
 
 #include "iceberg/expression/literal.h"
 #include "iceberg/test/matchers.h"
+#include "iceberg/util/timepoint.h"
 
 namespace iceberg {
 
@@ -270,5 +271,17 @@ INSTANTIATE_TEST_SUITE_P(
     [](const ::testing::TestParamInfo<ParseTimeErrorParam>& info) {
       return info.param.name;
     });
+
+TEST(TemporalUtilTest, FormatTimePointMsAcrossUnixEpoch) {
+  EXPECT_EQ(FormatTimePointMs(TimePointMsFromUnixMs(-9223372036854)),
+            "1677-09-21 00:12:43.146 UTC");
+  EXPECT_EQ(FormatTimePointMs(TimePointMsFromUnixMs(-43200001)),
+            "1969-12-31 11:59:59.999 UTC");
+  EXPECT_EQ(FormatTimePointMs(TimePointMsFromUnixMs(-1001)),
+            "1969-12-31 23:59:58.999 UTC");
+  EXPECT_EQ(FormatTimePointMs(TimePointMsFromUnixMs(-1)), "1969-12-31 23:59:59.999 UTC");
+  EXPECT_EQ(FormatTimePointMs(TimePointMsFromUnixMs(0)), "1970-01-01 00:00:00.000 UTC");
+  EXPECT_EQ(FormatTimePointMs(TimePointMsFromUnixMs(1)), "1970-01-01 00:00:00.001 UTC");
+}
 
 }  // namespace iceberg
