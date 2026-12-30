@@ -31,6 +31,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -138,9 +139,10 @@ ICEBERG_EXPORT Status AppendBytes(ArrowArray* array, std::span<const uint8_t> va
 ICEBERG_EXPORT Status AppendLiteral(ArrowArray* array, const Literal& literal);
 
 /// \brief Append partition values to an Arrow struct builder.
-ICEBERG_EXPORT Status AppendPartitionValues(ArrowArray* array,
-                                            const StructType& partition_type,
-                                            const PartitionValues& values);
+/// If provided, value_positions maps output fields to positions in the full values.
+ICEBERG_EXPORT Status AppendPartitionValues(
+    ArrowArray* array, const StructType& partition_type, const PartitionValues& values,
+    std::optional<std::span<const size_t>> value_positions = std::nullopt);
 
 /// \brief Append a list of int32 values to a nanoarrow list array builder.
 ICEBERG_EXPORT Status AppendIntList(ArrowArray* array,

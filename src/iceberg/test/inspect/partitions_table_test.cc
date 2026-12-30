@@ -30,6 +30,7 @@
 
 #include <arrow/array.h>
 #include <arrow/c/bridge.h>
+#include <arrow/json/from_string.h>
 #include <arrow/record_batch.h>
 #include <gtest/gtest.h>
 
@@ -39,6 +40,7 @@
 #include "iceberg/manifest/manifest_list.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/row/partition_values.h"
+#include "iceberg/schema_internal.h"
 #include "iceberg/snapshot.h"
 #include "iceberg/table.h"
 #include "iceberg/test/inspect/metadata_table_scan_test_base.h"
@@ -513,6 +515,140 @@ TEST_P(PartitionsTableTest, ScansDecimalPartitions) {
   for (size_t index = 0; index < values.size(); ++index) {
     ICEBERG_UNWRAP_OR_FAIL(auto expected, Decimal(values[index]).ToString(2));
     EXPECT_EQ(partition_amounts->FormatValue(index), expected);
+  }
+}
+
+TEST_P(PartitionsTableTest, ProjectsPartitionChildrenWithoutChangingGroups) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      partitioned_spec_,
+      PartitionSpec::Make(1, {PartitionField(1, 1000, "id", Transform::Identity()),
+                              PartitionField(2, 1001, "region", Transform::Identity())}));
+  auto make_file = [&](const std::string& path, int32_t id, int64_t record_count,
+                       int64_t first_row_id) {
+    auto file =
+        MakeDataFile(path, PartitionValues({Literal::Int(id), Literal::String("east")}),
+                     partitioned_spec_, record_count);
+    if (GetParam() >= 3) {
+      file->first_row_id = first_row_id;
+    }
+    return file;
+  };
+  auto manifest = WriteDataManifest(
+      GetParam(), 10,
+      {MakeEntry(ManifestStatus::kAdded, 10, 1, make_file("a.parquet", 1, 3, 0)),
+       MakeEntry(ManifestStatus::kAdded, 10, 1, make_file("b.parquet", 1, 4, 3)),
+       MakeEntry(ManifestStatus::kAdded, 10, 1, make_file("c.parquet", 2, 5, 7))},
+      partitioned_spec_);
+  auto snapshot = SnapshotWith({manifest});
+  auto metadata = MakeTableMetadata({snapshot}, 10, {}, partitioned_spec_);
+  metadata->last_partition_id = 1001;
+  if (GetParam() >= 3) {
+    snapshot->first_row_id = 0;
+    snapshot->added_rows = 12;
+    metadata->next_row_id = 12;
+  }
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table, Table::Make(TableIdentifier{.name = "table"}, std::move(metadata),
+                              "s3://bucket/metadata.json", file_io_, catalog_));
+  ICEBERG_UNWRAP_OR_FAIL(auto partitions, MetadataTable::Make<PartitionsTable>(table));
+
+  auto check = [&](MetadataScanBuilder& builder, std::vector<SchemaField> fields,
+                   const char* expected_rows) {
+    ICEBERG_UNWRAP_OR_FAIL(auto scan, builder.Build());
+    ICEBERG_UNWRAP_OR_FAIL(auto stream, scan->ToArrowArrayStream());
+    ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(stream)));
+    ASSERT_EQ(batches.size(), 1);
+    ASSERT_EQ(batches[0]->num_rows(), 2);
+
+    // Compare Arrow schemas with metadata, including the nested field IDs.
+    ArrowSchema schema{};
+    ASSERT_THAT(ToArrowSchema(Schema(std::move(fields)), &schema), IsOk());
+    auto expected_schema = ::arrow::ImportSchema(&schema).ValueOrDie();
+    ASSERT_TRUE(batches[0]->schema()->Equals(*expected_schema, /*check_metadata=*/true))
+        << batches[0]->schema()->ToString();
+    auto actual = batches[0]->ToStructArray().ValueOrDie();
+    auto expected = ::arrow::json::ArrayFromJSONString(
+                        ::arrow::struct_(expected_schema->fields()), expected_rows)
+                        .ValueOrDie();
+    ASSERT_EQ(expected->length(), 2);
+    // The metadata table does not guarantee row order.
+    EXPECT_TRUE(actual->Equals(expected) || (actual->RangeEquals(0, 1, 1, *expected) &&
+                                             actual->RangeEquals(1, 2, 0, *expected)))
+        << actual->ToString();
+  };
+
+  const auto id = SchemaField::MakeOptional(1000, "id", int32());
+  const auto region = SchemaField::MakeOptional(1001, "region", string());
+  auto partition_field = [](std::vector<SchemaField> fields) {
+    return SchemaField::MakeRequired(1, "partition",
+                                     std::make_shared<StructType>(std::move(fields)));
+  };
+  const auto region_projection = partition_field({region});
+  const auto full_partition = partition_field({id, region});
+  const auto reversed_partition = partition_field({region, id});
+  const auto record_count = SchemaField::MakeRequired(2, "record_count", int64());
+  const auto file_count = SchemaField::MakeRequired(3, "file_count", int32());
+
+  // Selecting a single nested field keeps one row per complete partition,
+  // even when the output struct values are identical.
+  ICEBERG_UNWRAP_OR_FAIL(auto builder, partitions->NewScan());
+  check(builder->Select({"partition.region"}), {region_projection},
+        R"([{"partition":{"region":"east"}},{"partition":{"region":"east"}}])");
+
+  ICEBERG_UNWRAP_OR_FAIL(auto count_builder, partitions->NewScan());
+  check(count_builder->Select({"partition.region", "file_count", "record_count"}),
+        {region_projection, record_count, file_count},
+        R"([{"partition":{"region":"east"},"record_count":7,"file_count":2},
+             {"partition":{"region":"east"},"record_count":5,"file_count":1}])");
+
+  ICEBERG_UNWRAP_OR_FAIL(auto whole_builder, partitions->NewScan());
+  check(whole_builder->Select({"partition", "file_count"}), {full_partition, file_count},
+        R"([{"partition":{"id":1,"region":"east"},"file_count":2},
+             {"partition":{"id":2,"region":"east"},"file_count":1}])");
+
+  // Project() also supports reordering the children and top-level columns by ID.
+  auto reversed_schema =
+      std::make_shared<Schema>(std::vector<SchemaField>{file_count, reversed_partition});
+  ICEBERG_UNWRAP_OR_FAIL(auto reordered_builder, partitions->NewScan());
+  check(reordered_builder->Project(reversed_schema), {file_count, reversed_partition},
+        R"([{"file_count":2,"partition":{"region":"east","id":1}},
+             {"file_count":1,"partition":{"region":"east","id":2}}])");
+
+  ICEBERG_UNWRAP_OR_FAIL(auto counts_only_builder, partitions->NewScan());
+  check(counts_only_builder->Select({"file_count"}), {file_count},
+        R"([{"file_count":2},{"file_count":1}])");
+}
+
+TEST_P(PartitionsTableTest, RejectsInvalidPartitionChildProjection) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      partitioned_spec_,
+      PartitionSpec::Make(1, {PartitionField(1, 1000, "id", Transform::Identity()),
+                              PartitionField(2, 1001, "region", Transform::Identity())}));
+  auto metadata = MakeTableMetadata({}, kInvalidSnapshotId, {}, partitioned_spec_);
+  metadata->last_partition_id = 1001;
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table, Table::Make(TableIdentifier{.name = "table"}, std::move(metadata),
+                              "s3://bucket/metadata.json", file_io_, catalog_));
+  ICEBERG_UNWRAP_OR_FAIL(auto partitions, MetadataTable::Make<PartitionsTable>(table));
+  const auto partition = partitions->schema()->fields()[0];
+  struct InvalidProjection {
+    SchemaField field;
+    ErrorKind error_kind;
+  };
+  for (const auto& test : std::vector<InvalidProjection>{
+           {.field = SchemaField::MakeOptional(999, "missing", string()),
+            .error_kind = ErrorKind::kInvalidArgument},
+           {.field = SchemaField::MakeOptional(1001, "region", int32()),
+            .error_kind = ErrorKind::kNotSupported},
+           {.field = SchemaField::MakeRequired(1001, "region", string()),
+            .error_kind = ErrorKind::kInvalidArgument}}) {
+    SCOPED_TRACE(test.field.ToString());
+    auto projected_type =
+        std::make_shared<StructType>(std::vector<SchemaField>{test.field});
+    auto projection = std::make_shared<Schema>(
+        std::vector<SchemaField>{partition.WithType(projected_type)});
+    ICEBERG_UNWRAP_OR_FAIL(auto builder, partitions->NewScan());
+    EXPECT_THAT(builder->Project(projection).Build(), IsError(test.error_kind));
   }
 }
 

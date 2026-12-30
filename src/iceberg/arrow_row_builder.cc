@@ -201,19 +201,23 @@ Status AppendLiteral(ArrowArray* array, const Literal& literal) {
 }
 
 Status AppendPartitionValues(ArrowArray* array, const StructType& partition_type,
-                             const PartitionValues& values) {
+                             const PartitionValues& values,
+                             std::optional<std::span<const size_t>> value_positions) {
   ICEBERG_PRECHECK(array != nullptr, "Partition Arrow array cannot be null");
   if (std::cmp_not_equal(array->n_children, partition_type.fields().size())) {
     return InvalidArrowData("Partition Arrow array has {} fields but schema has {}",
                             array->n_children, partition_type.fields().size());
   }
-  if (values.num_fields() != partition_type.fields().size()) {
+  const size_t value_count =
+      value_positions ? value_positions->size() : values.num_fields();
+  if (value_count != partition_type.fields().size()) {
     return InvalidArrowData("Partition has {} values but schema has {} fields",
-                            values.num_fields(), partition_type.fields().size());
+                            value_count, partition_type.fields().size());
   }
 
-  for (size_t index = 0; index < values.num_fields(); ++index) {
-    ICEBERG_ASSIGN_OR_RAISE(auto value, values.ValueAt(index));
+  for (size_t index = 0; index < value_count; ++index) {
+    const size_t value_index = value_positions ? (*value_positions)[index] : index;
+    ICEBERG_ASSIGN_OR_RAISE(auto value, values.ValueAt(value_index));
     if (!value.get().IsNull()) {
       const auto& field = partition_type.fields()[index];
       const auto actual = value.get().type()->type_id();
