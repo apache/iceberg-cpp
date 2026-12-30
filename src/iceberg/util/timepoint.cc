@@ -20,8 +20,7 @@
 #include "iceberg/util/timepoint.h"
 
 #include <chrono>
-#include <iomanip>
-#include <sstream>
+#include <format>
 
 namespace iceberg {
 
@@ -46,21 +45,7 @@ int64_t UnixNsFromTimePointNs(TimePointNs time_point_ns) {
 }
 
 std::string FormatTimePointMs(TimePointMs time_point_ms) {
-  auto unix_ms = UnixMsFromTimePointMs(time_point_ms);
-  // to_time_t truncates toward zero, so floor to seconds first to keep the second
-  // component consistent with the milliseconds for timestamps before the Unix epoch.
-  auto secs = std::chrono::floor<std::chrono::seconds>(time_point_ms);
-  auto time_t = std::chrono::system_clock::to_time_t(secs);
-
-  // Format as ISO 8601-like string: YYYY-MM-DD HH:MM:SS
-  std::ostringstream oss;
-  oss << std::put_time(std::gmtime(&time_t), "%Y-%m-%d %H:%M:%S");
-
-  // Add milliseconds
-  auto ms = (unix_ms % 1000 + 1000) % 1000;
-  oss << "." << std::setfill('0') << std::setw(3) << ms << " UTC";
-
-  return oss.str();
+  return std::format("{:%F %T} UTC", time_point_ms);
 }
 
 TimePointMs CurrentTimePointMs() {
