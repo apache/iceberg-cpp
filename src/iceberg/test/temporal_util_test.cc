@@ -271,7 +271,6 @@ INSTANTIATE_TEST_SUITE_P(
 
 TEST(TemporalUtilTest, ParseDayRejectsInvalidYears) {
   for (const auto* str : {
-           "12345-01-01",         // more than 4 digits needs a sign
            "999-01-01",           // fewer than 4 digits
            "+999-01-01",          // fewer than 4 digits
            "+12345678901-01-01",  // more than 10 digits
@@ -287,8 +286,13 @@ TEST(TemporalUtilTest, ParseDayRejectsInvalidYears) {
     EXPECT_THAT(TemporalUtils::ParseDay(str), IsError(ErrorKind::kInvalidArgument))
         << str;
   }
-  EXPECT_THAT(TemporalUtils::ParseTimestamp("12345-01-01T00:00:00"),
-              IsError(ErrorKind::kInvalidArgument));
+}
+
+TEST(TemporalUtilTest, ParseDayAcceptsUnsignedExtendedYears) {
+  EXPECT_THAT(TemporalUtils::ParseDay("12345-01-01"), HasValue(::testing::Eq(3789391)));
+  EXPECT_THAT(TemporalUtils::ParseDay("10000-01-01"), HasValue(::testing::Eq(2932897)));
+  EXPECT_THAT(TemporalUtils::ParseTimestamp("10000-01-01T00:00:00"),
+              HasValue(::testing::Eq(253402300800000000LL)));
 }
 
 TEST(TemporalUtilTest, FormatDay) {

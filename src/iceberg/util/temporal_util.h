@@ -63,8 +63,8 @@ class ICEBERG_EXPORT TemporalUtils {
 
   /// \brief Parses a date string in "[+-]yyyy-MM-dd" format into days since epoch.
   ///
-  /// Like Java's ISO_LOCAL_DATE, the year has at least 4 digits and a year with more
-  /// than 4 digits must carry a '+' or '-' sign.
+  /// The year has at least 4 digits. Unlike Java's ISO_LOCAL_DATE, a year with more
+  /// than 4 digits may omit its '+' sign, which the spec allows readers to accept.
   ///
   /// \param str The date string to parse.
   /// \return The number of days since 1970-01-01, or an error.

@@ -295,8 +295,8 @@ Result<int64_t> TemporalUtils::MicrosToNanos(int64_t micros) {
 }
 
 Result<int32_t> TemporalUtils::ParseDay(std::string_view str) {
-  // Like Java's ISO_LOCAL_DATE, the year has at least 4 digits and a year with more
-  // than 4 digits must carry a sign.
+  // The year has at least 4 digits. Writers sign years outside 0000-9999, but the
+  // spec lets readers accept an unsigned year with more than 4 digits, so do that.
   const bool has_sign = !str.empty() && (str[0] == '-' || str[0] == '+');
   const size_t year_start = has_sign ? 1 : 0;
   const auto dash1 = str.find('-', year_start);
@@ -305,8 +305,7 @@ Result<int32_t> TemporalUtils::ParseDay(std::string_view str) {
     return InvalidArgument("Invalid date string: '{}'", str);
   }
   const auto year_str = str.substr(year_start, dash1 - year_start);
-  if (year_str.size() < 4 || year_str.size() > 10 || (!has_sign && year_str.size() > 4))
-      [[unlikely]] {
+  if (year_str.size() < 4 || year_str.size() > 10) [[unlikely]] {
     return InvalidArgument("Invalid date string: '{}'", str);
   }
   ICEBERG_ASSIGN_OR_RAISE(auto year_digits, StringUtils::ParseNumber<uint64_t>(year_str));

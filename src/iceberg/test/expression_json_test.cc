@@ -429,7 +429,10 @@ TEST(LiteralJsonTest, ExtendedYearsRoundTrip) {
     ICEBERG_UNWRAP_OR_FAIL(auto parsed, LiteralFromJson(json, literal.type().get()));
     EXPECT_EQ(parsed, literal) << expected;
   }
-  EXPECT_FALSE(LiteralFromJson(nlohmann::json("12345-01-01"), date().get()).has_value());
+  // Readers accept an unsigned year with more than 4 digits; writers sign it.
+  ICEBERG_UNWRAP_OR_FAIL(auto unsigned_year,
+                         LiteralFromJson(nlohmann::json("12345-01-01"), date().get()));
+  EXPECT_EQ(unsigned_year, Literal::Date(3789391));
 }
 
 // --- LiteralFromJson(json, type) type-aware tests ---
