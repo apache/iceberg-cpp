@@ -19,6 +19,7 @@
 
 #include "iceberg/util/task_group.h"
 
+#include <exception>
 #include <format>
 #include <future>
 #include <string>
@@ -55,7 +56,13 @@ Result<std::future<Status>> SubmitTask(Executor& executor, FnOnce<Status()> task
         promise.set_value(std::move(task)());
       });
 
-  ICEBERG_RETURN_UNEXPECTED(executor.Submit(std::move(executor_task)));
+  try {
+    ICEBERG_RETURN_UNEXPECTED(executor.Submit(std::move(executor_task)));
+  } catch (const std::exception& e) {
+    return UnknownError("Executor::Submit threw: {}", e.what());
+  } catch (...) {
+    return UnknownError("Executor::Submit threw a non-standard exception");
+  }
 
   return future;
 }
@@ -76,6 +83,18 @@ Status RunTasksSingleThreaded(std::vector<FnOnce<Status()>> tasks) {
 Status RunTasksParallel(Executor& executor, std::vector<FnOnce<Status()>> tasks) {
   std::vector<std::future<Status>> futures;
   futures.reserve(tasks.size());
+
+  // Accepted tasks may reference caller-owned state even if we unwind before get().
+  struct TaskGuard {
+    std::vector<std::future<Status>>& futures;
+    ~TaskGuard() {
+      for (auto& future : futures) {
+        if (future.valid()) {
+          future.wait();
+        }
+      }
+    }
+  } guard{futures};
 
   std::vector<Error> errors;
   for (auto& task : tasks) {
