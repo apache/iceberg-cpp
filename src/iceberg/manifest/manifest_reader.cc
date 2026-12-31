@@ -495,8 +495,7 @@ Status ParsePartitionValues(ArrowArrayView* view, int64_t row_idx,
 }
 
 Status ParseDataFile(const std::shared_ptr<StructType>& data_file_schema,
-                     ArrowArrayView* view, std::optional<int64_t>& first_row_id,
-                     bool is_committed, std::vector<ManifestEntry>& manifest_entries) {
+                     ArrowArrayView* view, std::vector<ManifestEntry>& manifest_entries) {
   ICEBERG_RETURN_UNEXPECTED(
       AssertViewTypeAndChildren(view, ArrowType::NANOARROW_TYPE_STRUCT,
                                 data_file_schema->fields().size(), "data_file"));
@@ -613,28 +612,11 @@ Status ParseDataFile(const std::shared_ptr<StructType>& data_file_schema,
             field_view, manifest_entries, proj_data_file(&DataFile::sort_order_id),
             field_name, required));
         break;
-      case DataFile::kFirstRowIdFieldId: {
+      case DataFile::kFirstRowIdFieldId:
         ICEBERG_RETURN_UNEXPECTED(ParseIntegerField(
             field_view, manifest_entries, proj_data_file(&DataFile::first_row_id),
             field_name, required));
-        if (first_row_id.has_value()) {
-          std::ranges::for_each(manifest_entries, [&first_row_id](ManifestEntry& entry) {
-            if (entry.status != ManifestStatus::kDeleted &&
-                !entry.data_file->first_row_id.has_value()) {
-              entry.data_file->first_row_id = first_row_id.value();
-              first_row_id = first_row_id.value() + entry.data_file->record_count;
-            }
-          });
-        } else if (is_committed) {
-          // data file's first_row_id is null when the manifest's first_row_id is null
-          std::ranges::for_each(
-              manifest_entries, [](auto& row_id) { row_id = std::nullopt; },
-              proj_data_file(&DataFile::first_row_id));
-        }
-        // Preserve firstRowId for entries in uncommitted manifests, including EXISTING
-        // entries that may be merged later
         break;
-      }
       case DataFile::kReferencedDataFileFieldId:
         ICEBERG_RETURN_UNEXPECTED(ParseStringField(
             field_view, manifest_entries, proj_data_file(&DataFile::referenced_data_file),
@@ -715,12 +697,29 @@ Result<std::vector<ManifestEntry>> ParseManifestEntry(
       case ManifestEntry::kDataFileFieldId: {
         auto data_file_schema =
             internal::checked_pointer_cast<StructType>(field->get().type());
-        ICEBERG_RETURN_UNEXPECTED(ParseDataFile(
-            data_file_schema, field_view, first_row_id, is_committed, manifest_entries));
+        ICEBERG_RETURN_UNEXPECTED(
+            ParseDataFile(data_file_schema, field_view, manifest_entries));
         break;
       }
       default:
         return InvalidManifest("Unsupported field: {} in manifest entry.", field_name);
+    }
+  }
+
+  // A projection can place record_count after first_row_id. Inherit row IDs only
+  // once the entry status and all data file fields have been parsed.
+  if (first_row_id.has_value()) {
+    for (auto& entry : manifest_entries) {
+      auto& file = *entry.data_file;
+      if (entry.IsAlive() && !file.first_row_id.has_value()) {
+        file.first_row_id = *first_row_id;
+        *first_row_id += file.record_count;
+      }
+    }
+  } else if (is_committed) {
+    // Uncommitted manifests may carry explicit row IDs for a later merge.
+    for (auto& entry : manifest_entries) {
+      entry.data_file->first_row_id.reset();
     }
   }
   return manifest_entries;
