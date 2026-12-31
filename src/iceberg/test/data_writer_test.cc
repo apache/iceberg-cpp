@@ -457,9 +457,15 @@ TEST_F(DataWriterTest, RollingWriterPreservesFirstExceptionOnClose) {
     } else {
       ASSERT_THAT(status, IsOk());
     }
-    const auto expected = HasErrorMessage(fail_write ? "write failed" : "close failed");
-    EXPECT_THAT(writer->Close(), expected);
-    EXPECT_THAT(writer->Close(), expected);
+    const auto expected = fail_write
+                              ? "Failed to write batch: write failed; close also failed: "
+                                "Failed to finalize file: close failed"
+                              : "Failed to finalize file: close failed";
+    for (int i = 0; i < 2; ++i) {
+      auto close_status = writer->Close();
+      ASSERT_THAT(close_status, IsError(ErrorKind::kUnknownError));
+      EXPECT_EQ(close_status.error().message, expected);
+    }
     ICEBERG_UNWRAP_OR_FAIL(auto result, writer->Metadata());
     EXPECT_TRUE(result.data_files.empty());
   }

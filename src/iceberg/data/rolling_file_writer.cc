@@ -54,13 +54,10 @@ class RollingFileWriter::Impl {
   Status Close() {
     if (!closed_) {
       closed_ = true;
-      if (status_) {
-        status_ = internal::CatchExceptions("Failed to finalize file",
-                                            [this] { return FinishFile(); });
-      } else if (writer_) {
-        internal::LogAndIgnoreFailure("Rolling writer cleanup",
-                                      [this] { return FinishFile(); });
-      }
+      auto close_status = internal::CatchExceptions("Failed to finalize file",
+                                                    [this] { return FinishFile(); });
+      status_ =
+          internal::FinishWithCloseStatus(std::move(status_), std::move(close_status));
     }
     return status_;
   }
