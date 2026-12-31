@@ -48,9 +48,11 @@ auto CatchExceptions(std::string_view context, Action&& action)
   try {
     return std::forward<Action>(action)();
   } catch (const std::exception& e) {
-    return unexpected(Error{Kind, std::format("{}: {}", context, e.what())});
+    return unexpected(
+        Error{.kind = Kind, .message = std::format("{}: {}", context, e.what())});
   } catch (...) {
-    return unexpected(Error{Kind, std::format("{}: unknown exception", context)});
+    return unexpected(
+        Error{.kind = Kind, .message = std::format("{}: unknown exception", context)});
   }
 }
 
