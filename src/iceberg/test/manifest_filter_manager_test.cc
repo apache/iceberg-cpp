@@ -52,6 +52,7 @@
 #include "iceberg/update/update_schema.h"
 #include "iceberg/util/data_file_set.h"
 #include "iceberg/util/macros.h"
+#include "iceberg/util/uuid.h"
 
 namespace iceberg {
 
@@ -657,6 +658,30 @@ TEST_F(ManifestFilterManagerTest, PartitionSummaryPruning) {
   check_scan("type mismatch", {bounds}, {Literal::String("1")}, schema_, false);
   check_scan("unknown type", {{}}, {Literal::Long(1)}, Schema::EmptySchema(), true);
   check_scan("unordered", {int_bounds}, {unordered}, int_schema, true);
+
+  auto uuid_schema = std::make_shared<Schema>(std::vector<SchemaField>{
+      SchemaField::MakeOptional(spec_->fields()[0].source_id(), "x", uuid())});
+  auto uuid_lower =
+      Literal::UUID(Uuid::FromString("11111111-1111-4111-8000-000000000001").value());
+  auto uuid_target =
+      Literal::UUID(Uuid::FromString("11111111-1111-4111-0000-000000000001").value());
+  auto uuid_upper =
+      Literal::UUID(Uuid::FromString("22222222-2222-4222-8000-000000000001").value());
+  ICEBERG_UNWRAP_OR_FAIL(auto uuid_lower_bound, uuid_lower.Serialize());
+  ICEBERG_UNWRAP_OR_FAIL(auto uuid_upper_bound, uuid_upper.Serialize());
+  ManifestFile uuid_manifest{
+      .manifest_path = table_location_ + "/uuid-absent.avro",
+      .partition_spec_id = spec_id,
+      .partitions = {{.lower_bound = uuid_lower_bound, .upper_bound = uuid_upper_bound}}};
+  auto uuid_file = std::make_shared<DataFile>(*file_a_);
+  uuid_file->partition = PartitionValues(std::vector<Literal>{uuid_target});
+  ICEBERG_UNWRAP_OR_FAIL(auto mgr,
+                         ManifestFilterManager::Make(ManifestContent::kData, file_io_));
+  ASSERT_THAT(mgr->DeleteFile(uuid_file), IsOk());
+  auto filtered =
+      mgr->FilterManifests(uuid_schema, specs, std::span{&uuid_manifest, 1}, {});
+  EXPECT_THAT(filtered, IsError(ErrorKind::kInvalidManifest));
+  EXPECT_THAT(filtered, HasErrorMessage("has no snapshot ID"));
 }
 
 TEST_F(ManifestFilterManagerTest, PruneByManifestSpec) {

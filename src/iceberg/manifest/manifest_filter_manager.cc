@@ -76,6 +76,10 @@ class FieldSummary {
         !summary.upper_bound) {
       return;
     }
+    if (type_id_ == TypeId::kUuid) {
+      // TODO(wzhuo): Enable UUID bounds after Java follows the expression spec.
+      return;
+    }
     auto primitive = std::static_pointer_cast<PrimitiveType>(type);
     // Undecodable bounds leave this field unconstrained for range pruning.
     auto lower = Literal::Deserialize(*summary.lower_bound, primitive);
