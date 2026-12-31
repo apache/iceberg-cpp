@@ -236,12 +236,12 @@ Result<std::optional<int32_t>> ParseCodecLevel(const WriterProperties& propertie
 
 // Arrow's RecordBatch writer owns the row group. Observe the groups it opens so we
 // can measure encoder buffers while Arrow handles nested columns and their levels.
-class BufferedFileContents final : public ::parquet::ParquetFileWriter::Contents {
+class RowGroupTrackingContents final : public ::parquet::ParquetFileWriter::Contents {
  public:
-  BufferedFileContents(std::shared_ptr<::arrow::io::OutputStream> output,
-                       std::shared_ptr<::parquet::schema::GroupNode> schema,
-                       std::shared_ptr<::parquet::WriterProperties> properties,
-                       std::shared_ptr<const ::arrow::KeyValueMetadata> metadata)
+  RowGroupTrackingContents(std::shared_ptr<::arrow::io::OutputStream> output,
+                           std::shared_ptr<::parquet::schema::GroupNode> schema,
+                           std::shared_ptr<::parquet::WriterProperties> properties,
+                           std::shared_ptr<const ::arrow::KeyValueMetadata> metadata)
       : Contents(schema, metadata),
         writer_(::parquet::ParquetFileWriter::Open(std::move(output), std::move(schema),
                                                    std::move(properties),
@@ -324,7 +324,7 @@ class ParquetWriter::Impl {
 
     ICEBERG_ASSIGN_OR_RAISE(output_stream_, OpenOutputStream(options));
     auto file_writer = std::make_unique<::parquet::ParquetFileWriter>();
-    auto contents = std::make_unique<BufferedFileContents>(
+    auto contents = std::make_unique<RowGroupTrackingContents>(
         output_stream_, std::move(schema_node), std::move(writer_properties),
         std::make_shared<::arrow::KeyValueMetadata>(options.metadata));
     contents_ = contents.get();
@@ -394,7 +394,7 @@ class ParquetWriter::Impl {
   }
 
  private:
-  BufferedFileContents* contents_ = nullptr;  // Owned by writer_.
+  RowGroupTrackingContents* contents_ = nullptr;  // Owned by writer_.
   // TODO(gangwu): make memory pool configurable
   ::arrow::MemoryPool* pool_ = ::arrow::default_memory_pool();
   // Schema to write from the Iceberg table.
