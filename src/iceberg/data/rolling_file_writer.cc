@@ -59,8 +59,7 @@ class RollingFileWriter::Impl {
                                             [this] { return FinishFile(); });
       } else if (writer_) {
         internal::LogAndIgnoreFailure("Rolling writer cleanup",
-                                      [this] { return writer_->Close(); });
-        writer_.reset();
+                                      [this] { return FinishFile(); });
       }
     }
     return status_;

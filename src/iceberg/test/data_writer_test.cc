@@ -385,6 +385,37 @@ TEST_F(DataWriterTest, RollingWriterExposesCompletedFilesAfterOpenFailure) {
   EXPECT_EQ(opens, 2);
 }
 
+TEST_F(DataWriterTest, RollingWriterExposesCurrentFileForCleanupAfterWriteFailure) {
+  auto batch = ::arrow::RecordBatch::FromStructArray(CreateTestData()).ValueOrDie();
+  // Drop a column so the write fails after the file has been opened.
+  auto invalid = batch->SelectColumns({0}).ValueOrDie();
+  for (bool roll : {true, false}) {
+    SCOPED_TRACE(roll);
+    auto options = MakeDefaultOptions();
+    if (roll) {
+      options.properties["write.target-file-size-bytes"] = "1";
+    }
+    ICEBERG_UNWRAP_OR_FAIL(auto writer, MakeRollingWriter(std::move(options)));
+    ASSERT_THAT(WriteBatch(*writer, batch), IsOk());
+    auto status = WriteBatch(*writer, invalid);
+    ASSERT_FALSE(status.has_value());
+    EXPECT_THAT(writer->Close(), HasErrorMessage(status.error().message));
+    EXPECT_THAT(writer->Close(), HasErrorMessage(status.error().message));
+
+    ICEBERG_UNWRAP_OR_FAIL(auto result, writer->Metadata());
+    ASSERT_EQ(result.data_files.size(), roll ? 2U : 1U);
+    EXPECT_EQ(result.data_files.front()->record_count, batch->num_rows());
+    if (roll) {
+      EXPECT_EQ(result.data_files.back()->record_count, 0);
+      EXPECT_NE(result.data_files.front()->file_path,
+                result.data_files.back()->file_path);
+    }
+    for (const auto& file : result.data_files) {
+      EXPECT_THAT(file_io_->DeleteFile(file->file_path), IsOk());
+    }
+  }
+}
+
 TEST_F(DataWriterTest, RollingWriterPreservesFactoryException) {
   auto options = MakeDefaultOptions();
   auto factory = [&, opens = 0]() mutable -> Result<std::unique_ptr<FileWriter>> {
