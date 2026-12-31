@@ -221,6 +221,10 @@ class ICEBERG_EXPORT BoundTransform : public BoundTerm {
 
   Result<Literal> Evaluate(const StructLike& data) const override;
 
+  /// \brief Apply the bound transform to a source value.
+  /// \param value A literal whose type matches the referenced column's type.
+  Result<Literal> Apply(const Literal& value) const;
+
   std::shared_ptr<const BoundReference> reference() const override { return ref_; }
 
   std::shared_ptr<Type> type() const override;

@@ -180,7 +180,11 @@ std::string BoundTransform::ToString() const {
 
 Result<Literal> BoundTransform::Evaluate(const StructLike& data) const {
   ICEBERG_ASSIGN_OR_RAISE(auto literal, ref_->Evaluate(data));
-  return transform_func_->Transform(literal);
+  return Apply(literal);
+}
+
+Result<Literal> BoundTransform::Apply(const Literal& value) const {
+  return transform_func_->Transform(value);
 }
 
 bool BoundTransform::MayProduceNull() const {

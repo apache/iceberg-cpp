@@ -30,6 +30,7 @@
 #include "iceberg/schema.h"
 #include "iceberg/test/matchers.h"
 #include "iceberg/transform.h"
+#include "iceberg/transform_function.h"
 #include "iceberg/type.h"
 #include "iceberg/util/temporal_util.h"
 
@@ -329,6 +330,35 @@ TEST(AggregateTest, AggregatesFromDataFileWithTransform) {
   EXPECT_EQ(std::get<int32_t>(results[0].value()), 20);
   EXPECT_EQ(std::get<int32_t>(results[1].value()), 0);
   EXPECT_TRUE(evaluator->AllAggregatorsValid());
+}
+
+TEST(AggregateTest, RowsAndFileBoundsReuseBoundTransform) {
+  struct CountingIdentity : IdentityTransform {
+    using IdentityTransform::IdentityTransform;
+
+    Result<Literal> Transform(const Literal& value) override {
+      ++calls;
+      return IdentityTransform::Transform(value);
+    }
+
+    int calls = 0;
+  };
+
+  Schema schema({SchemaField::MakeRequired(1, "id", int32())});
+  ICEBERG_UNWRAP_OR_FAIL(auto ref, Expressions::Ref("id")->Bind(schema, true));
+  auto func = std::make_shared<CountingIdentity>(int32());
+  ICEBERG_UNWRAP_OR_FAIL(auto term,
+                         BoundTransform::Make(ref, Transform::Identity(), func));
+  ICEBERG_UNWRAP_OR_FAIL(auto agg, MaxAggregate::Make(std::move(term)));
+  ICEBERG_UNWRAP_OR_FAIL(auto upper, Literal::Int(42).Serialize());
+  DataFile file{.record_count = 1, .upper_bounds = {{1, upper}}};
+
+  auto accumulator = agg->NewAggregator();
+  ASSERT_THAT(accumulator->Update(VectorStructLike({Scalar{int32_t{7}}})), IsOk());
+  ASSERT_THAT(accumulator->Update(file), IsOk());
+  ASSERT_TRUE(accumulator->IsValid());
+  EXPECT_EQ(accumulator->GetResult(), Literal::Int(42));
+  EXPECT_EQ(func->calls, 2);
 }
 
 TEST(AggregateTest, BucketDoesNotUseFileBounds) {

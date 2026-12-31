@@ -90,8 +90,7 @@ inline Result<std::optional<Literal>> EvaluateFileBound(const DataFile& file,
     }
   }
 
-  ICEBERG_ASSIGN_OR_RAISE(auto transform_func, transform->Bind(ref->type()));
-  return transform_func->Transform(*bound);
+  return transformed->Apply(*bound);
 }
 
 }  // namespace iceberg::internal
