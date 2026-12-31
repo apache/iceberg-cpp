@@ -20,12 +20,14 @@
 /// Reading tables encrypted by Java.
 
 #include <filesystem>
+#include <memory>
 
 #include <gtest/gtest.h>
 
 #include "iceberg/avro/avro_register.h"
 #include "iceberg/encryption/encryption_register.h"
 #include "iceberg/encryption/standard_key_metadata.h"
+#include "iceberg/manifest/manifest_filter_manager.h"
 #include "iceberg/manifest/manifest_list.h"
 #include "iceberg/manifest/manifest_reader.h"
 #include "iceberg/snapshot.h"
@@ -40,20 +42,28 @@ class EncryptionReadTest : public ::testing::Test {
     avro::RegisterAll();
     encryption::RegisterAll();
   }
+
+  void SetUp() override {
+    ICEBERG_UNWRAP_OR_FAIL(fixture_, JavaEncryptedTableFixture::Load());
+    ICEBERG_UNWRAP_OR_FAIL(current_, fixture_.metadata->Snapshot());
+  }
+
+  JavaEncryptedTableFixture fixture_;
+  std::shared_ptr<Snapshot> current_;
 };
 
 TEST_F(EncryptionReadTest, ReadsManifestLists) {
-  ICEBERG_UNWRAP_OR_FAIL(auto fixture, JavaEncryptedTableFixture::Load(5));
-  ASSERT_EQ(fixture.metadata->snapshots.size(), 4);
+  ASSERT_EQ(fixture_.metadata->snapshots.size(), 4);
 
-  for (const auto& snapshot : fixture.metadata->snapshots) {
-    ICEBERG_UNWRAP_OR_FAIL(auto reader, ManifestListReader::Make(*snapshot, fixture.io));
+  for (const auto& snapshot : fixture_.metadata->snapshots) {
+    SCOPED_TRACE(snapshot->manifest_list);
+    ICEBERG_UNWRAP_OR_FAIL(auto reader, ManifestListReader::Make(*snapshot, fixture_.io));
     ICEBERG_UNWRAP_OR_FAIL(auto manifests, reader->Files());
-    ASSERT_FALSE(manifests.empty());
+    // Each commit in this fixture adds one manifest and retains the previous ones.
+    EXPECT_EQ(manifests.size(), snapshot->sequence_number);
     for (const auto& manifest : manifests) {
       // Manifests are encrypted: their key metadata includes the stored length, which
       // is also the recorded manifest length.
-      ASSERT_FALSE(manifest.key_metadata.empty());
       ICEBERG_UNWRAP_OR_FAIL(auto key_metadata,
                              StandardKeyMetadata::Parse(manifest.key_metadata));
       auto name = std::filesystem::path(manifest.manifest_path).filename().string();
@@ -66,21 +76,35 @@ TEST_F(EncryptionReadTest, ReadsManifestLists) {
   }
 
   // The latest snapshot sees all four manifests (3 data, 1 delete)
-  SnapshotReader reader(fixture.metadata->snapshots.back().get());
-  ICEBERG_UNWRAP_OR_FAIL(auto data_manifests, reader.DataManifests(fixture.io));
-  ICEBERG_UNWRAP_OR_FAIL(auto delete_manifests, reader.DeleteManifests(fixture.io));
+  SnapshotReader reader(current_.get());
+  ICEBERG_UNWRAP_OR_FAIL(auto data_manifests, reader.DataManifests(fixture_.io));
+  ICEBERG_UNWRAP_OR_FAIL(auto delete_manifests, reader.DeleteManifests(fixture_.io));
   EXPECT_EQ(data_manifests.size(), 3);
   EXPECT_EQ(delete_manifests.size(), 1);
 }
 
+TEST_F(EncryptionReadTest, FiltersEncryptedManifestList) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto manager, ManifestFilterManager::Make(ManifestContent::kData, fixture_.io));
+  // No delete conditions, so filtering only needs to open the manifest list.
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests,
+                         manager->FilterManifests(*fixture_.metadata, current_, {}));
+  EXPECT_EQ(manifests.size(), 3);
+}
+
+TEST_F(EncryptionReadTest, PropagatesMissingManifestListKey) {
+  current_->key_id = "missing-key";
+  EXPECT_THAT(
+      ManifestListReader::Make(*current_, fixture_.io),
+      testing::AllOf(IsError(ErrorKind::kInvalid), HasErrorMessage("missing-key")));
+}
+
 TEST_F(EncryptionReadTest, ManifestListNeedsEncryption) {
-  ICEBERG_UNWRAP_OR_FAIL(auto fixture, JavaEncryptedTableFixture::Load(5));
-  const auto& snapshot = *fixture.metadata->snapshots.front();
   // Without the encryption manager the manifest list cannot be read
-  EXPECT_THAT(ManifestListReader::Make(snapshot, fixture.plain_io),
+  EXPECT_THAT(ManifestListReader::Make(*current_, fixture_.plain_io),
               IsError(ErrorKind::kNotSupported));
   // Reading the AGS1 bytes as Avro fails cleanly
-  EXPECT_THAT(ManifestListReader::Make(snapshot.manifest_list, fixture.plain_io),
+  EXPECT_THAT(ManifestListReader::Make(current_->manifest_list, fixture_.plain_io),
               IsError(ErrorKind::kInvalid));
 }
 

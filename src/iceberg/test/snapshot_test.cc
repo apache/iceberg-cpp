@@ -136,10 +136,18 @@ TEST_F(SnapshotTest, ReadingRootManifestsIsNotSupported) {
                     .added_rows = 10,
                     .root_manifest = "metadata/root.avro",
                     .root_size_in_bytes = 4096};
-  EXPECT_THAT(ManifestListReader::Make(snapshot, nullptr),
+  EXPECT_THAT(ManifestListReader::Make(snapshot, std::make_shared<MockFileIO>()),
               IsError(ErrorKind::kNotSupported));
-  EXPECT_THAT(SnapshotReader(&snapshot).Manifests(std::make_shared<MockFileIO>()),
+  EXPECT_THAT(SnapshotReader(&snapshot).Manifests(nullptr),
               IsError(ErrorKind::kNotSupported));
+}
+
+TEST_F(SnapshotTest, ReadingManifestListRequiresSnapshotAndFileIO) {
+  EXPECT_THAT(SnapshotReader(nullptr).Manifests(std::make_shared<MockFileIO>()),
+              IsError(ErrorKind::kInvalidArgument));
+  Snapshot snapshot{.manifest_list = "metadata/list.avro"};
+  EXPECT_THAT(SnapshotReader(&snapshot).Manifests(nullptr),
+              IsError(ErrorKind::kInvalidArgument));
 }
 
 }  // namespace iceberg

@@ -174,6 +174,9 @@ class ICEBERG_EXPORT ManifestListReader {
   virtual Result<std::unordered_map<std::string, std::string>> Metadata() const = 0;
 
   /// \brief Creates a reader for the manifest list.
+  ///
+  /// This overload does not resolve a snapshot's encryption key ID. Use the
+  /// snapshot overload to read an encrypted manifest list.
   /// \param manifest_list_location Path to the manifest list file.
   /// \param file_io File IO implementation to use.
   /// \return A Result containing the reader or an error.

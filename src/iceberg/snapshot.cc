@@ -238,12 +238,9 @@ Result<std::unique_ptr<Snapshot>> Snapshot::Make(
 
 Result<SnapshotReader::ManifestsCache> SnapshotReader::InitManifestsCache(
     const Snapshot* snapshot, std::shared_ptr<FileIO> file_io) {
-  if (file_io == nullptr) {
-    return InvalidArgument("Cannot cache manifests: FileIO is null");
-  }
-
-  // Read manifest list
-  ICEBERG_ASSIGN_OR_RAISE(auto reader, ManifestListReader::Make(*snapshot, file_io));
+  ICEBERG_PRECHECK(snapshot != nullptr, "Cannot cache manifests: snapshot is null");
+  ICEBERG_ASSIGN_OR_RAISE(auto reader,
+                          ManifestListReader::Make(*snapshot, std::move(file_io)));
   ICEBERG_ASSIGN_OR_RAISE(auto manifest_files, reader->Files());
 
   std::vector<ManifestFile> manifests;

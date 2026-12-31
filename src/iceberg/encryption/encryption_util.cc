@@ -22,7 +22,6 @@
 #include <utility>
 
 #include "iceberg/encryption/encryption_manager.h"
-#include "iceberg/encryption/standard_encryption_manager.h"
 #include "iceberg/table_properties.h"
 #include "iceberg/util/macros.h"
 

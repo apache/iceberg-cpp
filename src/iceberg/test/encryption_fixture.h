@@ -24,11 +24,11 @@
 ///
 /// The fixture was written by Java's EncryptedTableFixtureGenerator at
 /// /tmp/iceberg-cpp-encryption-fixture/encrypted_table, with master key "keyA" of
-/// Java's UnitestKMS. Metadata versions:
-/// - v2: Parquet append, ids 0-4 (data-0.parquet)
-/// - v3: Parquet append, ids 100-104
-/// - v4: Avro append, ids 200-202
-/// - v5: deletion vector deleting id 1 (position 1 of data-0.parquet)
+/// Java's UnitestKMS. The Iceberg format v3 table contains four snapshots:
+/// - Appended Parquet rows with IDs 0-4 (data-0.parquet).
+/// - Appended Parquet rows with IDs 100-104.
+/// - Appended Avro rows with IDs 200-202.
+/// - Deleted ID 1 (position 1 in data-0.parquet) using a deletion vector.
 
 #include <memory>
 #include <string>
@@ -75,39 +75,30 @@ class PrefixMappingFileIO : public FileIO {
   std::string to_;
 };
 
-/// \brief The Java fixture table: metadata, the KMS and an EncryptingFileIO over it.
+/// \brief The Java fixture table and its plain and decrypting FileIOs.
 struct JavaEncryptedTableFixture {
-  static constexpr std::string_view kLocation =
-      "/tmp/iceberg-cpp-encryption-fixture/encrypted_table";
-
   std::shared_ptr<TableMetadata> metadata;
-  std::string metadata_location;
-  std::shared_ptr<KeyManagementClient> kms;
   /// Maps fixture paths to the test resources; no encryption.
   std::shared_ptr<FileIO> plain_io;
   /// plain_io with the table's encryption manager.
   std::shared_ptr<FileIO> io;
 
-  static Result<JavaEncryptedTableFixture> Load(int version) {
+  static Result<JavaEncryptedTableFixture> Load() {
     JavaEncryptedTableFixture fixture;
-    fixture.metadata_location = std::string(kLocation) + "/metadata/v" +
-                                std::to_string(version) + ".metadata.json";
     ICEBERG_ASSIGN_OR_RAISE(
-        auto metadata,
-        ReadTableMetadataFromResource("encryption/table/metadata/v" +
-                                      std::to_string(version) + ".metadata.json"));
-    fixture.metadata = std::move(metadata);
+        fixture.metadata,
+        ReadTableMetadataFromResource("encryption/table/metadata/v5.metadata.json"));
     // The master key for "keyA" used by the Java fixture
     const std::vector<uint8_t> master_key_a = {'0', '1', '2', '3', '4', '5', '6', '7',
                                                '8', '9', '0', '1', '2', '3', '4', '5'};
     ICEBERG_ASSIGN_OR_RAISE(auto kms, InMemoryKms::Make({{"keyA", master_key_a}}));
-    fixture.kms = std::move(kms);
     fixture.plain_io = std::make_shared<PrefixMappingFileIO>(
-        std::shared_ptr<FileIO>(arrow::MakeLocalFileIO()), std::string(kLocation),
+        arrow::MakeLocalFileIO(), fixture.metadata->location,
         GetResourcePath("encryption/table"));
-    ICEBERG_ASSIGN_OR_RAISE(auto manager, EncryptionUtil::MakeEncryptionManager(
-                                              fixture.metadata->encryption_keys,
-                                              fixture.metadata->properties, fixture.kms));
+    ICEBERG_ASSIGN_OR_RAISE(
+        auto manager, EncryptionUtil::MakeEncryptionManager(
+                          fixture.metadata->encryption_keys, fixture.metadata->properties,
+                          std::move(kms)));
     ICEBERG_ASSIGN_OR_RAISE(
         fixture.io, EncryptingFileIO::Combine(fixture.plain_io, std::move(manager)));
     return fixture;

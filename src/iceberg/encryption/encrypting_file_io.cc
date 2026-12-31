@@ -212,7 +212,7 @@ Result<std::shared_ptr<FileIO>> FileIOForFile(
 }
 
 Result<std::shared_ptr<FileIO>> FileIOForManifestList(
-    const std::shared_ptr<FileIO>& io, std::string manifest_list_location,
+    const std::shared_ptr<FileIO>& io, const std::string& manifest_list_location,
     const std::optional<std::string>& key_id) {
   if (!key_id.has_value()) {
     return io;
@@ -227,8 +227,8 @@ Result<std::shared_ptr<FileIO>> FileIOForManifestList(
   ICEBERG_ASSIGN_OR_RAISE(
       auto key_metadata,
       encrypting_io->encryption_manager()->DecryptManifestListKeyMetadata(*key_id));
-  return FileIOForFile(io, std::move(manifest_list_location),
-                       std::span<const uint8_t>(key_metadata));
+  return std::make_shared<SingleFileDecryptingIO>(
+      std::move(encrypting_io), manifest_list_location, std::move(key_metadata));
 }
 
 }  // namespace internal
