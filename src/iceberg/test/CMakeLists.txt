@@ -378,7 +378,7 @@ if(ICEBERG_BUILD_KMS)
                    aws_key_management_client_test.cc)
   target_link_libraries(aws_key_management_client_test
                         PRIVATE "$<IF:$<TARGET_EXISTS:iceberg_kms_static>,iceberg_kms_static,iceberg_kms_shared>"
-  )
+                                aws-cpp-sdk-core)
 endif()
 
 if(ICEBERG_BUILD_REST)

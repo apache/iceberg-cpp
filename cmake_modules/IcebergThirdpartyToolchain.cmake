@@ -71,7 +71,23 @@ function(resolve_aws_sdk_dependency)
   if(NOT ICEBERG_AWSSDK_COMPONENTS)
     return()
   endif()
-  find_package(AWSSDK REQUIRED COMPONENTS ${ICEBERG_AWSSDK_COMPONENTS})
+  set(aws_sdk_args COMPONENTS ${ICEBERG_AWSSDK_COMPONENTS})
+  if(ICEBERG_BUILD_KMS)
+    # KMS shares the SDK with other users. InitAPI/ShutdownAPI started
+    # counting references in 1.11.179.
+    list(PREPEND aws_sdk_args 1.11.179)
+    # AWSSDKConfig skips new components if the parent already found the SDK.
+    unset(AWSSDK_FOUND)
+  endif()
+  find_package(AWSSDK ${aws_sdk_args} REQUIRED)
+  # Only static KMS consumers need to link the SDK. S3 and SigV4 have their own
+  # public AWS dependencies.
+  if(ICEBERG_BUILD_KMS AND NOT ICEBERG_BUILD_STATIC)
+    if(NOT ICEBERG_S3 AND NOT ICEBERG_SIGV4)
+      return()
+    endif()
+    list(REMOVE_ITEM aws_sdk_args kms)
+  endif()
   list(APPEND ICEBERG_SYSTEM_DEPENDENCIES AWSSDK)
   set(ICEBERG_SYSTEM_DEPENDENCIES
       ${ICEBERG_SYSTEM_DEPENDENCIES}
@@ -79,7 +95,7 @@ function(resolve_aws_sdk_dependency)
   # Forwarded to find_dependency(AWSSDK ...) in iceberg-config.cmake.in so
   # downstream installed builds load the same AWS SDK targets.
   set(ICEBERG_FIND_EXTRA_ARGS_AWSSDK
-      "COMPONENTS;${ICEBERG_AWSSDK_COMPONENTS}"
+      "${aws_sdk_args}"
       PARENT_SCOPE)
 endfunction()
 

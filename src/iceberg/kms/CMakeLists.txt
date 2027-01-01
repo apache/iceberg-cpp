@@ -17,44 +17,24 @@
 
 # The AWS KMS client links the system AWS SDK's kms component. The AWS SDK that
 # Arrow bundles for S3 does not include it.
-set(ICEBERG_KMS_SOURCES aws_key_management_client.cc)
-
-set(ICEBERG_KMS_STATIC_BUILD_INTERFACE_LIBS)
-set(ICEBERG_KMS_SHARED_BUILD_INTERFACE_LIBS)
-set(ICEBERG_KMS_STATIC_INSTALL_INTERFACE_LIBS)
-set(ICEBERG_KMS_SHARED_INSTALL_INTERFACE_LIBS)
-
-list(APPEND
-     ICEBERG_KMS_STATIC_BUILD_INTERFACE_LIBS
-     "$<IF:$<TARGET_EXISTS:iceberg_static>,iceberg_static,iceberg_shared>"
-     aws-cpp-sdk-kms
-     aws-cpp-sdk-core)
-list(APPEND
-     ICEBERG_KMS_SHARED_BUILD_INTERFACE_LIBS
-     "$<IF:$<TARGET_EXISTS:iceberg_shared>,iceberg_shared,iceberg_static>"
-     aws-cpp-sdk-kms
-     aws-cpp-sdk-core)
-list(APPEND
-     ICEBERG_KMS_STATIC_INSTALL_INTERFACE_LIBS
-     "$<IF:$<TARGET_EXISTS:iceberg::iceberg_static>,iceberg::iceberg_static,iceberg::iceberg_shared>"
-     aws-cpp-sdk-kms
-     aws-cpp-sdk-core)
-list(APPEND
-     ICEBERG_KMS_SHARED_INSTALL_INTERFACE_LIBS
-     "$<IF:$<TARGET_EXISTS:iceberg::iceberg_shared>,iceberg::iceberg_shared,iceberg::iceberg_static>"
-     aws-cpp-sdk-kms
-     aws-cpp-sdk-core)
+set(ICEBERG_KMS_AWS_LIBS aws-cpp-sdk-kms aws-cpp-sdk-core)
 
 add_iceberg_lib(iceberg_kms
                 SOURCES
-                ${ICEBERG_KMS_SOURCES}
+                aws_key_management_client.cc
                 SHARED_LINK_LIBS
-                ${ICEBERG_KMS_SHARED_BUILD_INTERFACE_LIBS}
+                iceberg_shared
+                SHARED_PRIVATE_LINK_LIBS
+                ${ICEBERG_KMS_AWS_LIBS}
                 STATIC_LINK_LIBS
-                ${ICEBERG_KMS_STATIC_BUILD_INTERFACE_LIBS}
+                iceberg_static
                 STATIC_INSTALL_INTERFACE_LIBS
-                ${ICEBERG_KMS_STATIC_INSTALL_INTERFACE_LIBS}
+                iceberg::iceberg_static
                 SHARED_INSTALL_INTERFACE_LIBS
-                ${ICEBERG_KMS_SHARED_INSTALL_INTERFACE_LIBS})
+                iceberg::iceberg_shared)
+
+if(TARGET iceberg_kms_static)
+  target_link_libraries(iceberg_kms_static PRIVATE ${ICEBERG_KMS_AWS_LIBS})
+endif()
 
 iceberg_install_all_headers(iceberg/kms)

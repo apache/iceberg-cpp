@@ -84,9 +84,8 @@ class ICEBERG_EXPORT KeyManagementClient {
 /// - `encryption.kms-type`: a built-in client, `aws`, `gcp` or `azure`;
 /// - `encryption.kms-impl`: the name a custom client was registered under.
 ///
-/// Java has no built-in clients yet and rejects every `encryption.kms-type`
-/// (EncryptionUtil.createKmsClient); here the type names resolve through the same
-/// registry, so a client registered under one of them is used.
+/// Both properties resolve through this registry. The optional iceberg_kms library
+/// provides the AWS client. Applications can register other clients by name.
 ///
 /// Built-in clients register themselves when their library is linked and initialized;
 /// applications register custom clients before creating catalogs.

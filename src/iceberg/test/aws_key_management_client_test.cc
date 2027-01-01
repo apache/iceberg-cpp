@@ -19,16 +19,17 @@
 
 #include "iceberg/kms/aws_key_management_client.h"
 
+#include <cstdlib>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
 
-#include <aws/core/Aws.h>
-#include <aws/core/auth/AWSCredentialsProvider.h>
 #include <aws/core/http/HttpClient.h>
 #include <aws/core/http/HttpClientFactory.h>
+#include <aws/core/http/URI.h>
 #include <aws/core/http/standard/StandardHttpRequest.h>
 #include <aws/core/http/standard/StandardHttpResponse.h>
 #include <aws/core/utils/HashingUtils.h>
@@ -37,6 +38,7 @@
 #include <nlohmann/json.hpp>
 
 #include "iceberg/test/matchers.h"
+#include "iceberg/util/macros.h"
 
 namespace iceberg::kms {
 
@@ -74,7 +76,7 @@ class FakeHttpClient : public Aws::Http::HttpClient {
     }
 
     std::lock_guard lock(mutex_);
-    requests_.push_back(std::move(recorded));
+    last_request_ = std::move(recorded);
     auto response = std::make_shared<Aws::Http::Standard::StandardHttpResponse>(request);
     response->SetResponseCode(status_);
     response->AddHeader("content-type", "application/x-amz-json-1.1");
@@ -90,17 +92,18 @@ class FakeHttpClient : public Aws::Http::HttpClient {
 
   RecordedRequest LastRequest() const {
     std::lock_guard lock(mutex_);
-    return requests_.back();
+    EXPECT_TRUE(last_request_.has_value());
+    return last_request_.value_or(RecordedRequest{});
   }
 
-  size_t RequestCount() const {
+  bool HasRequest() const {
     std::lock_guard lock(mutex_);
-    return requests_.size();
+    return last_request_.has_value();
   }
 
  private:
   mutable std::mutex mutex_;
-  mutable std::vector<RecordedRequest> requests_;
+  mutable std::optional<RecordedRequest> last_request_;
   Aws::Http::HttpResponseCode status_ = Aws::Http::HttpResponseCode::OK;
   std::string body_ = "{}";
 };
@@ -145,23 +148,51 @@ const std::vector<uint8_t> kKey256(32, 0xA5);
 const std::vector<uint8_t> kWrapped{0xFF, 0xFE, 0x3E, 0x3F, 42};
 constexpr std::string_view kKeyId = "arn:aws:kms:eu-west-1:111122223333:key/k1";
 
+class AwsTestEnvironment : public ::testing::Environment {
+ public:
+  void SetUp() override {
+    // Isolate the SDK's default chain and endpoint resolution from the host.
+    auto set_env = [](const char* name, const char* value) {
+#ifdef _WIN32
+      return _putenv_s(name, value);
+#else
+      return ::setenv(name, value, 1);
+#endif
+    };
+    ASSERT_EQ(set_env("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "true"), 0);
+    ASSERT_EQ(set_env("AWS_EC2_METADATA_DISABLED", "true"), 0);
+    ASSERT_EQ(set_env("AWS_ACCESS_KEY_ID", "AKIDENV"), 0);
+    ASSERT_EQ(set_env("AWS_SECRET_ACCESS_KEY", "TESTSECRET"), 0);
+    ASSERT_EQ(set_env("AWS_SESSION_TOKEN", "ENVTOKEN"), 0);
+  }
+
+  void TearDown() override { EXPECT_THAT(FinalizeAwsSdk(), IsOk()); }
+};
+
+// Finalization is terminal, so do it once after all test repetitions.
+[[maybe_unused]] auto* const kAwsEnvironment =
+    ::testing::AddGlobalTestEnvironment(new AwsTestEnvironment);
+
 class AwsKeyManagementClientTest : public ::testing::Test {
  protected:
+  static void SetUpTestSuite() {
+    // Verify automatic registration and SDK initialization before any explicit calls.
+    ASSERT_THAT(KmsRegistry::Load("aws", {{"client.region", "eu-west-1"}}), IsOk());
+    ASSERT_THAT(InitializeAwsSdk(), IsError(ErrorKind::kInvalid));
+  }
+
   void SetUp() override {
-    client_ = std::make_unique<AwsKeyManagementClient>(
-        std::make_shared<Aws::Auth::SimpleAWSCredentialsProvider>("AKIDTEST", "SECRET",
-                                                                  "SESSIONTOKEN"));
-    // The client constructor initializes the AWS SDK; route its HTTP to the fake.
     http_ = std::make_shared<FakeHttpClient>();
     Aws::Http::SetHttpClientFactory(std::make_shared<FakeHttpClientFactory>(http_));
   }
 
-  Status Initialize(std::unordered_map<std::string, std::string> properties = {}) {
-    properties.emplace(AwsKeyManagementClient::kClientRegion, "eu-west-1");
-    return client_->Initialize(properties);
+  Status Initialize(KmsRegistry::Properties properties = {}) {
+    properties.emplace("client.region", "eu-west-1");
+    ICEBERG_ASSIGN_OR_RAISE(client_, KmsRegistry::Load("aws", properties));
+    return {};
   }
 
-  std::unique_ptr<AwsKeyManagementClient> client_;
+  std::shared_ptr<KeyManagementClient> client_;
   std::shared_ptr<FakeHttpClient> http_;
 };
 
@@ -183,16 +214,14 @@ TEST_F(AwsKeyManagementClientTest, WrapKeyCallsEncrypt) {
   EXPECT_EQ(request.body["KeyId"], kKeyId);
   EXPECT_EQ(request.body["Plaintext"], Base64(kKey));
   EXPECT_EQ(request.body["EncryptionAlgorithm"], "SYMMETRIC_DEFAULT");
-  EXPECT_THAT(request.authorization, HasSubstr("Credential=AKIDTEST/"));
+  EXPECT_THAT(request.authorization, HasSubstr("Credential=AKIDENV/"));
   EXPECT_THAT(request.authorization, HasSubstr("/eu-west-1/kms/aws4_request"));
-  EXPECT_EQ(request.security_token, "SESSIONTOKEN");
+  EXPECT_EQ(request.security_token, "ENVTOKEN");
 }
 
 TEST_F(AwsKeyManagementClientTest, UnwrapKeyCallsDecrypt) {
-  ASSERT_THAT(
-      Initialize({{std::string(AwsKeyManagementClient::kKmsEncryptionAlgorithmSpec),
-                   "RSAES_OAEP_SHA_256"}}),
-      IsOk());
+  ASSERT_THAT(Initialize({{"kms.encryption-algorithm-spec", "RSAES_OAEP_SHA_256"}}),
+              IsOk());
   http_->Respond(Aws::Http::HttpResponseCode::OK,
                  nlohmann::json{{"Plaintext", Base64(kKey)}, {"KeyId", kKeyId}}.dump());
 
@@ -228,9 +257,7 @@ TEST_F(AwsKeyManagementClientTest, GenerateKeyCallsGenerateDataKey) {
 }
 
 TEST_F(AwsKeyManagementClientTest, DataKeySpecProperty) {
-  ASSERT_THAT(
-      Initialize({{std::string(AwsKeyManagementClient::kKmsDataKeySpec), "AES_128"}}),
-      IsOk());
+  ASSERT_THAT(Initialize({{"kms.data-key-spec", "AES_128"}}), IsOk());
   http_->Respond(
       Aws::Http::HttpResponseCode::OK,
       nlohmann::json{{"Plaintext", Base64(kKey)}, {"CiphertextBlob", Base64(kWrapped)}}
@@ -239,20 +266,20 @@ TEST_F(AwsKeyManagementClientTest, DataKeySpecProperty) {
   EXPECT_EQ(http_->LastRequest().body["KeySpec"], "AES_128");
 }
 
-TEST_F(AwsKeyManagementClientTest, EndpointOverride) {
-  ASSERT_THAT(Initialize({{std::string(AwsKeyManagementClient::kKmsEndpoint),
-                           "http://localhost:4566"}}),
+TEST_F(AwsKeyManagementClientTest, EndpointAndAlgorithmOverrides) {
+  ASSERT_THAT(Initialize({{"kms.endpoint", "http://localhost:4566"},
+                          {"kms.encryption-algorithm-spec", "RSAES_OAEP_SHA_256"}}),
               IsOk());
   http_->Respond(Aws::Http::HttpResponseCode::OK,
                  nlohmann::json{{"CiphertextBlob", Base64(kWrapped)}}.dump());
   ASSERT_THAT(client_->WrapKey(kKey, kKeyId), IsOk());
-  EXPECT_EQ(http_->LastRequest().uri, "http://localhost:4566");
+  auto request = http_->LastRequest();
+  EXPECT_EQ(request.uri, "http://localhost:4566");
+  EXPECT_EQ(request.body["EncryptionAlgorithm"], "RSAES_OAEP_SHA_256");
 }
 
 TEST_F(AwsKeyManagementClientTest, ChinaRegionEndpoint) {
-  ASSERT_THAT(client_->Initialize(
-                  {{std::string(AwsKeyManagementClient::kClientRegion), "cn-north-1"}}),
-              IsOk());
+  ASSERT_THAT(Initialize({{"client.region", "cn-north-1"}}), IsOk());
   http_->Respond(Aws::Http::HttpResponseCode::OK,
                  nlohmann::json{{"CiphertextBlob", Base64(kWrapped)}}.dump());
   ASSERT_THAT(client_->WrapKey(kKey, kKeyId), IsOk());
@@ -272,7 +299,6 @@ TEST_F(AwsKeyManagementClientTest, ServiceError) {
 
 TEST_F(AwsKeyManagementClientTest, EmptyResponse) {
   ASSERT_THAT(Initialize(), IsOk());
-  http_->Respond(Aws::Http::HttpResponseCode::OK, "{}");
 
   auto wrapped = client_->WrapKey(kKey, kKeyId);
   EXPECT_THAT(wrapped, IsError(ErrorKind::kIOError));
@@ -280,6 +306,9 @@ TEST_F(AwsKeyManagementClientTest, EmptyResponse) {
   auto key = client_->UnwrapKey(kWrapped, kKeyId);
   EXPECT_THAT(key, IsError(ErrorKind::kIOError));
   EXPECT_THAT(key, HasErrorMessage("returned no Plaintext"));
+
+  http_->Respond(Aws::Http::HttpResponseCode::OK,
+                 nlohmann::json{{"CiphertextBlob", Base64(kWrapped)}}.dump());
   auto generated = client_->GenerateKey(kKeyId);
   EXPECT_THAT(generated, IsError(ErrorKind::kIOError));
   EXPECT_THAT(generated, HasErrorMessage("returned no Plaintext"));
@@ -303,35 +332,67 @@ TEST_F(AwsKeyManagementClientTest, GeneratedKeyLengthMustMatchKeySpec) {
 }
 
 TEST_F(AwsKeyManagementClientTest, SdkLifecycle) {
-  // The client already initialized the SDK, so explicit options would be ignored.
-  EXPECT_THAT(InitializeAwsSdk(DefaultAwsSdkOptions()), IsError(ErrorKind::kInvalid));
-  // The SDK cannot be shut down under a live client.
+  // Releasing one of two clients must not allow shutdown.
+  ASSERT_THAT(Initialize(), IsOk());
+  auto second = KmsRegistry::Load("aws", {{"client.region", "eu-west-1"}});
+  ASSERT_THAT(second, IsOk());
+  client_.reset();
   EXPECT_THAT(FinalizeAwsSdk(), IsError(ErrorKind::kInvalid));
-  EXPECT_TRUE(DefaultAwsSdkOptions().httpOptions.compliantRfc3986Encoding);
+  EXPECT_EQ(Aws::Http::URI::URLEncodePathRFC3986("/key=value"), "/key%3Dvalue");
 }
+
+#if GTEST_HAS_DEATH_TEST
+TEST(AwsSdkLifecycleDeathTest, ExplicitInitializationAndShutdown) {
+  // Finalization is terminal. Re-exec so this test can also run after other clients.
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  ASSERT_EXIT(
+      {
+        EXPECT_THAT(InitializeAwsSdk(), IsOk());
+        {
+          auto client = KmsRegistry::Load("aws", {{"client.region", "eu-west-1"}});
+          EXPECT_THAT(client, IsOk());
+          EXPECT_THAT(FinalizeAwsSdk(), IsError(ErrorKind::kInvalid));
+        }
+        EXPECT_THAT(FinalizeAwsSdk(), IsOk());
+        EXPECT_THAT(FinalizeAwsSdk(), IsOk());
+        EXPECT_THAT(InitializeAwsSdk(), IsError(ErrorKind::kInvalid));
+        EXPECT_THAT(KmsRegistry::Load("aws", {}), IsError(ErrorKind::kInvalid));
+        std::_Exit(::testing::Test::HasFailure() ? 1 : 0);
+      },
+      ::testing::ExitedWithCode(0), "");
+}
+#endif
 
 TEST_F(AwsKeyManagementClientTest, InvalidProperties) {
-  EXPECT_THAT(
-      Initialize({{std::string(AwsKeyManagementClient::kKmsEncryptionAlgorithmSpec),
-                   "AES_GCM"}}),
-      IsError(ErrorKind::kInvalidArgument));
-  EXPECT_THAT(
-      Initialize({{std::string(AwsKeyManagementClient::kKmsDataKeySpec), "AES_512"}}),
-      IsError(ErrorKind::kInvalidArgument));
-}
-
-TEST_F(AwsKeyManagementClientTest, NotInitialized) {
-  EXPECT_THAT(client_->WrapKey(kKey, kKeyId), IsError(ErrorKind::kInvalid));
-  EXPECT_EQ(http_->RequestCount(), 0);
+  EXPECT_THAT(Initialize({{"client.region", ""}}), IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(Initialize({{"client.region", " \t "}}),
+              IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(Initialize({{"kms.endpoint", ""}}), IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(Initialize({{"kms.encryption-algorithm-spec", "AES_GCM"}}),
+              IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(Initialize({{"kms.data-key-spec", "AES_512"}}),
+              IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(Initialize({{"kms.data-key-spec", std::string("AES_128\0extra", 13)}}),
+              IsError(ErrorKind::kInvalidArgument));
+  EXPECT_FALSE(http_->HasRequest());
 }
 
 TEST_F(AwsKeyManagementClientTest, RegisteredAsAws) {
-  RegisterAwsKeyManagementClient();
-  auto client = KmsRegistry::Load(
-      KmsRegistry::kKmsTypeAws,
-      {{std::string(AwsKeyManagementClient::kClientRegion), "us-east-1"}});
+  auto client = KmsRegistry::FromCatalogProperties(
+      {{"encryption.kms-type", "aws"}, {"client.region", "us-east-1"}});
   ASSERT_THAT(client, IsOk());
-  EXPECT_NE(dynamic_cast<AwsKeyManagementClient*>(client->get()), nullptr);
+  ASSERT_NE(*client, nullptr);
+  http_->Respond(Aws::Http::HttpResponseCode::OK,
+                 nlohmann::json{{"CiphertextBlob", Base64(kWrapped)}}.dump());
+  ASSERT_THAT((*client)->WrapKey(kKey, kKeyId), IsOk());
+  EXPECT_EQ(http_->LastRequest().uri, "https://kms.us-east-1.amazonaws.com");
+}
+
+TEST_F(AwsKeyManagementClientTest, ExplicitRegistration) {
+  // Replace the automatic registration so an explicit no-op would fail.
+  KmsRegistry::Register("aws", {});
+  RegisterAwsKeyManagementClient();
+  ASSERT_THAT(Initialize(), IsOk());
 }
 
 }  // namespace iceberg::kms
