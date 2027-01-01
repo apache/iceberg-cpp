@@ -28,6 +28,7 @@ set(ICEBERG_SOURCES
     catalog/session_context.cc
     content_cache.cc
     data_table_scan.cc
+    compaction_planner.cc
     delete_file_index.cc
     deletes/dv_util.cc
     deletes/dv_writer.cc
@@ -281,6 +282,7 @@ if(MSVC_TOOLCHAIN)
 endif()
 
 set(ICEBERG_DATA_SOURCES
+    action/compaction_executor.cc
     data/arrow_batch_sizer.cc
     data/data_writer.cc
     data/delete_filter.cc
@@ -289,6 +291,7 @@ set(ICEBERG_DATA_SOURCES
     data/file_scan_task_reader.cc
     data/parallel_scan_reader.cc
     data/position_delete_writer.cc
+    data/position_deletes.cc
     data/writer.cc)
 
 set(ICEBERG_DATA_STATIC_BUILD_INTERFACE_LIBS)
@@ -330,6 +333,7 @@ iceberg_install_all_headers(iceberg)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/version.h"
         DESTINATION "${ICEBERG_INSTALL_INCLUDEDIR}/iceberg")
 
+add_subdirectory(action)
 add_subdirectory(catalog)
 add_subdirectory(compat)
 add_subdirectory(data)

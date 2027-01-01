@@ -38,11 +38,11 @@
 
 namespace iceberg {
 
-/// \brief File metadata for deletion vectors produced by DVWriter.
+/// \brief File metadata for position deletes and deletion vectors.
 struct ICEBERG_EXPORT DeleteWriteResult {
-  /// Deletion vector files produced by the writer.
+  /// Delete files to add to the table.
   std::vector<std::shared_ptr<DataFile>> data_files;
-  /// Data files referenced by the produced deletion vectors.
+  /// Data files referenced by the new delete files.
   std::vector<std::string> referenced_data_files;
   /// Previously written file-scoped delete files merged into the new vectors.
   std::vector<std::shared_ptr<DataFile>> rewritten_delete_files;
