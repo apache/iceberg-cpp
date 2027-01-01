@@ -163,6 +163,7 @@ If you experience network issues when downloading dependencies, you can customiz
 - `ICEBERG_NLOHMANN_JSON_URL`: nlohmann-json tarball URL
 - `ICEBERG_SPDLOG_URL`: spdlog tarball URL
 - `ICEBERG_ZSTD_URL`: zstd tarball URL
+- `ICEBERG_DATASKETCHES_URL`: Apache DataSketches C++ source zip URL
 - `ICEBERG_CPR_URL`: cpr tarball URL
 
 Example:

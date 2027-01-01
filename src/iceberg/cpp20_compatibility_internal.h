@@ -43,6 +43,7 @@
 #include "iceberg/data/parallel_scan_reader.h"
 #include "iceberg/data/position_delete_writer.h"
 #include "iceberg/data/rolling_file_writer.h"
+#include "iceberg/data/theta_sketch.h"
 #include "iceberg/data/writer.h"
 #include "iceberg/data_table_scan.h"
 #include "iceberg/delete_file_index.h"

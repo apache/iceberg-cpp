@@ -28,5 +28,6 @@ dist/**
 requirements.txt
 *.json
 src/iceberg/util/murmurhash3_internal.*
+src/iceberg/test/resources/puffin/theta/*.puffin
 src/iceberg/test/resources/puffin/v1/*.bin
 src/iceberg/test/resources/encryption/**
