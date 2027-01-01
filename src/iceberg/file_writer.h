@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "iceberg/arrow_c_data.h"
+#include "iceberg/encryption/type_fwd.h"
 #include "iceberg/file_format.h"
 #include "iceberg/metrics.h"
 #include "iceberg/metrics_config.h"
@@ -85,6 +86,9 @@ struct ICEBERG_EXPORT WriterOptions {
   std::shared_ptr<MetricsConfig> metrics_config = MetricsConfig::Default();
   /// \brief Format-specific or implementation-specific properties.
   WriterProperties properties;
+  /// \brief Key metadata for formats that encrypt natively (Parquet modular
+  /// encryption), or null to write a plaintext file.
+  std::shared_ptr<NativeEncryptionKeyMetadata> key_metadata;
 };
 
 /// \brief Base writer class to write data from different file formats.

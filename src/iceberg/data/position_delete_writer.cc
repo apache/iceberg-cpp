@@ -31,6 +31,8 @@
 
 #include "iceberg/arrow_c_data_guard_internal.h"
 #include "iceberg/data/writer.h"  // IWYU pragma: keep
+#include "iceberg/encryption/encrypted_write_internal.h"
+#include "iceberg/encryption/encryption_key_metadata.h"
 #include "iceberg/file_writer.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/metadata_columns.h"
@@ -57,11 +59,14 @@ class PositionDeleteWriter::Impl {
         .properties = WriterProperties::FromMap(options.properties),
     };
 
+    ICEBERG_ASSIGN_OR_RAISE(auto key_metadata, internal::PrepareEncryptedWrite(
+                                                   options.format, writer_options));
     ICEBERG_ASSIGN_OR_RAISE(auto writer,
                             WriterFactoryRegistry::Open(options.format, writer_options));
 
     auto impl = std::unique_ptr<Impl>(
         new Impl(std::move(options), std::move(delete_schema), std::move(writer)));
+    impl->key_metadata_ = std::move(key_metadata);
     ICEBERG_RETURN_UNEXPECTED(impl->InitSchema());
     return impl;
   }
@@ -219,6 +224,8 @@ class PositionDeleteWriter::Impl {
     });
 
     WriteResult result;
+    ICEBERG_ASSIGN_OR_RAISE(data_file->key_metadata,
+                            internal::KeyMetadataWithLength(key_metadata_, length));
     result.data_files.push_back(std::move(data_file));
     result.referenced_data_files.assign(referenced_paths_.begin(),
                                         referenced_paths_.end());
@@ -285,6 +292,8 @@ class PositionDeleteWriter::Impl {
   PositionDeleteWriterOptions options_;
   std::shared_ptr<Schema> delete_schema_;
   std::unique_ptr<Writer> writer_;
+  // Set when the file is encrypted.
+  std::shared_ptr<NativeEncryptionKeyMetadata> key_metadata_;
   // The immutable delete schema in Arrow form, paired with the view bound to it.
   // Declared before the view and released after it in the destructor.
   ArrowSchema arrow_schema_{};

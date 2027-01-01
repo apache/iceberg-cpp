@@ -347,6 +347,9 @@ if(ICEBERG_BUILD_BUNDLE)
                    overwrite_files_test.cc
                    reachable_file_util_test.cc
                    replace_partitions_test.cc)
+  if(ICEBERG_ENCRYPTION)
+    target_sources(table_update_test PRIVATE encrypted_write_test.cc)
+  endif()
 
   add_iceberg_test(data_test
                    USE_BUNDLE

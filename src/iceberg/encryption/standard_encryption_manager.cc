@@ -308,6 +308,11 @@ Result<FileEncryptionKeys> StandardEncryptionManager::RegisterKeyMetadata(
                             .file_key = std::move(file_key)};
 }
 
+Result<FileEncryptionKeys> StandardEncryptionManager::RegisterManifestListKeyMetadata(
+    const NativeEncryptionKeyMetadata& key_metadata) {
+  return RegisterKeyMetadata(key_metadata);
+}
+
 Result<std::unique_ptr<InputFile>> StandardEncryptionManager::Decrypt(
     std::unique_ptr<EncryptedInputFile> encrypted) {
   ICEBERG_PRECHECK(encrypted != nullptr, "Encrypted input file cannot be null");

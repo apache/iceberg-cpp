@@ -25,6 +25,8 @@
 #include "iceberg/arrow_c_data_guard_internal.h"
 #include "iceberg/arrow_c_data_util_internal.h"
 #include "iceberg/data/writer.h"  // IWYU pragma: keep
+#include "iceberg/encryption/encrypted_write_internal.h"
+#include "iceberg/encryption/encryption_key_metadata.h"
 #include "iceberg/file_writer.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/partition_spec.h"
@@ -47,11 +49,15 @@ class DataWriter::Impl {
         .properties = WriterProperties::FromMap(options.properties),
     };
 
+    ICEBERG_ASSIGN_OR_RAISE(auto key_metadata, internal::PrepareEncryptedWrite(
+                                                   options.format, writer_options));
     ICEBERG_ASSIGN_OR_RAISE(auto writer,
                             WriterFactoryRegistry::Open(options.format, writer_options));
 
-    return std::unique_ptr<Impl>(
+    auto impl = std::unique_ptr<Impl>(
         new Impl(std::move(options), std::move(writer), std::move(projection)));
+    impl->key_metadata_ = std::move(key_metadata);
+    return impl;
   }
 
   Status Write(ArrowArray* data) {
@@ -113,6 +119,8 @@ class DataWriter::Impl {
     });
 
     WriteResult result;
+    ICEBERG_ASSIGN_OR_RAISE(data_file->key_metadata,
+                            internal::KeyMetadataWithLength(key_metadata_, length));
     result.data_files.push_back(std::move(data_file));
     return result;
   }
@@ -126,6 +134,8 @@ class DataWriter::Impl {
 
   DataWriterOptions options_;
   std::unique_ptr<Writer> writer_;
+  // Set when the file is encrypted.
+  std::shared_ptr<NativeEncryptionKeyMetadata> key_metadata_;
   std::unique_ptr<WriteProjection> projection_;
   bool closed_ = false;
 };
