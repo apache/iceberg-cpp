@@ -28,6 +28,7 @@
 #include <gtest/gtest.h>
 
 #include "iceberg/avro/avro_register.h"
+#include "iceberg/data_table_scan.h"
 #include "iceberg/encryption/encryption_register.h"
 #include "iceberg/encryption/standard_key_metadata.h"
 #include "iceberg/manifest/manifest_entry.h"
@@ -37,7 +38,6 @@
 #include "iceberg/snapshot.h"
 #include "iceberg/table.h"
 #include "iceberg/table_identifier.h"
-#include "iceberg/table_scan.h"
 #include "iceberg/test/encryption_fixture.h"
 #include "iceberg/test/matchers.h"
 
