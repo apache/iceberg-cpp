@@ -529,6 +529,9 @@ TEST_P(YearTransformTest, YearTransform) {
 
   EXPECT_EQ(result.value(), param.expected)
       << "Unexpected result for source: " << param.source.ToString();
+  // Literal comparison treats int and date as equal, so check the type explicitly.
+  EXPECT_EQ(*result->type(), *param.expected.type())
+      << "Unexpected result type for source: " << param.source.ToString();
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -580,6 +583,9 @@ TEST_P(MonthTransformTest, MonthTransform) {
 
   EXPECT_EQ(result.value(), param.expected)
       << "Unexpected result for source: " << param.source.ToString();
+  // Literal comparison treats int and date as equal, so check the type explicitly.
+  EXPECT_EQ(*result->type(), *param.expected.type())
+      << "Unexpected result type for source: " << param.source.ToString();
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -613,6 +619,9 @@ TEST_P(DayTransformTest, DayTransform) {
 
   EXPECT_EQ(result.value(), param.expected)
       << "Unexpected result for source: " << param.source.ToString();
+  // Literal comparison treats int and date as equal, so check the type explicitly.
+  EXPECT_EQ(*result->type(), *param.expected.type())
+      << "Unexpected result type for source: " << param.source.ToString();
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -627,7 +636,7 @@ INSTANTIATE_TEST_SUITE_P(
                                                                 .hour = 11,
                                                                 .minute = 43,
                                                                 .second = 20})),
-                       .expected = Literal::Int(TemporalTestHelper::CreateDate(
+                       .expected = Literal::Date(TemporalTestHelper::CreateDate(
                            {.year = 2021, .month = 6, .day = 1}))},
         TransformParam{
             .str = "TimestampTz",
@@ -640,12 +649,40 @@ INSTANTIATE_TEST_SUITE_P(
                                                        .minute = 43,
                                                        .second = 20,
                                                        .tz_offset_minutes = 480})),
-            .expected = Literal::Int(
+            .expected = Literal::Date(
                 TemporalTestHelper::CreateDate({.year = 2020, .month = 12, .day = 31}))},
+        TransformParam{.str = "TimestampNs",
+                       .source_type = iceberg::timestamp_ns(),
+                       .source = Literal::TimestampNs(
+                           TemporalTestHelper::CreateTimestampNanos({.year = 2021,
+                                                                     .month = 6,
+                                                                     .day = 1,
+                                                                     .hour = 11,
+                                                                     .minute = 43,
+                                                                     .second = 20})),
+                       .expected = Literal::Date(TemporalTestHelper::CreateDate(
+                           {.year = 2021, .month = 6, .day = 1}))},
+        TransformParam{
+            .str = "TimestampTzNs",
+            .source_type = iceberg::timestamptz_ns(),
+            .source = Literal::TimestampTzNs(
+                TemporalTestHelper::CreateTimestampTzNanos({.year = 2021,
+                                                            .month = 1,
+                                                            .day = 1,
+                                                            .hour = 7,
+                                                            .minute = 43,
+                                                            .second = 20,
+                                                            .tz_offset_minutes = 480})),
+            .expected = Literal::Date(
+                TemporalTestHelper::CreateDate({.year = 2020, .month = 12, .day = 31}))},
+        TransformParam{.str = "TimestampBeforeEpoch",
+                       .source_type = iceberg::timestamp(),
+                       .source = Literal::Timestamp(-1),
+                       .expected = Literal::Date(-1)},
         TransformParam{.str = "Date",
                        .source_type = iceberg::date(),
                        .source = Literal::Date(30000),
-                       .expected = Literal::Int(30000)}),
+                       .expected = Literal::Date(30000)}),
     [](const ::testing::TestParamInfo<TransformParam>& info) { return info.param.str; });
 
 class HourTransformTest : public ::testing::TestWithParam<TransformParam> {};
@@ -663,6 +700,9 @@ TEST_P(HourTransformTest, HourTransform) {
 
   EXPECT_EQ(result.value(), param.expected)
       << "Unexpected result for source: " << param.source.ToString();
+  // Literal comparison treats int and date as equal, so check the type explicitly.
+  EXPECT_EQ(*result->type(), *param.expected.type())
+      << "Unexpected result type for source: " << param.source.ToString();
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -773,6 +813,8 @@ TEST_P(NullLiteralTransformTest, NullLiteralTransform) {
       << "Expected transform to return null type for source: " << param.source.ToString();
   EXPECT_EQ(transform_result->ToString(), param.expected.ToString())
       << "Unexpected result for source: " << param.source.ToString();
+  EXPECT_EQ(*transform_result->type(), *param.expected.type())
+      << "Unexpected result type for source: " << param.source.ToString();
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -792,7 +834,7 @@ INSTANTIATE_TEST_SUITE_P(
                       TransformParam{.str = "day",
                                      .source_type = iceberg::timestamp(),
                                      .source = Literal::Null(iceberg::timestamp()),
-                                     .expected = Literal::Null(iceberg::int32())},
+                                     .expected = Literal::Null(iceberg::date())},
                       TransformParam{.str = "hour",
                                      .source_type = iceberg::timestamp(),
                                      .source = Literal::Null(iceberg::timestamp()),

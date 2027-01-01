@@ -230,19 +230,19 @@ Result<Literal> ExtractDayImpl(const Literal& literal) {
 
 template <>
 Result<Literal> ExtractDayImpl<TypeId::kDate>(const Literal& literal) {
-  return Literal::Int(std::get<int32_t>(literal.value()));
+  return Literal::Date(std::get<int32_t>(literal.value()));
 }
 
 template <>
 Result<Literal> ExtractDayImpl<TypeId::kTimestamp>(const Literal& literal) {
   auto value = std::get<int64_t>(literal.value());
-  return Literal::Int(TimestampToDuration<days>(value));
+  return Literal::Date(TimestampToDuration<days>(value));
 }
 
 template <>
 Result<Literal> ExtractDayImpl<TypeId::kTimestampNs>(const Literal& literal) {
   auto value = std::get<int64_t>(literal.value());
-  return Literal::Int(TimestampNsToDuration<days>(value));
+  return Literal::Date(TimestampNsToDuration<days>(value));
 }
 
 template <>
@@ -420,7 +420,7 @@ Result<Literal> TemporalUtils::ExtractMonth(const Literal& literal) {
 
 Result<Literal> TemporalUtils::ExtractDay(const Literal& literal) {
   if (literal.IsNull()) [[unlikely]] {
-    return Literal::Null(int32());
+    return Literal::Null(date());
   }
 
   if (literal.IsAboveMax() || literal.IsBelowMin()) [[unlikely]] {
