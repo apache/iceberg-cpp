@@ -116,11 +116,11 @@ plan to pursue, or move one back to draft if it is not ready for review.
 
 ### Running module tests
 
-On pull requests, the AWS, Hive, and SQL Catalog suites run automatically
+On pull requests, the AWS, Hive, KMS, and SQL Catalog suites run automatically
 when files in their module directories change. For AWS this covers S3 and
 SigV4. Changes limited to CMake files, templates, documentation, shared tests,
 scripts, or workflows skip these suites. Every push to `main` or to a tag runs
-all three suites. The source archive RAT audit runs on demand for PRs and
+all four suites. The source archive RAT audit runs on demand for PRs and
 automatically for release candidates.
 
 To request a suite for any open pull request, a contributor with write access
@@ -130,6 +130,7 @@ can post the corresponding command as a separate PR comment.
 |---------|------------|
 | `/ci aws` | AWS S3 and SigV4 |
 | `/ci hive` | Hive Catalog |
+| `/ci kms` | AWS KMS |
 | `/ci sql` | SQL Catalog |
 | `/ci rat` | Source archive RAT audit |
 
