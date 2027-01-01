@@ -56,6 +56,11 @@ ctest --test-dir build --output-on-failure
 
 ## Build with CMake
 
+When embedding iceberg-cpp with `add_subdirectory()` or `FetchContent` and a
+single-config generator, explicitly set `CMAKE_BUILD_TYPE` in the parent project
+(e.g. `-DCMAKE_BUILD_TYPE=Release`). Otherwise, the build types can differ and
+linking may fail.
+
 ### Build, Run Tests and Install Core Libraries
 
 ```bash
