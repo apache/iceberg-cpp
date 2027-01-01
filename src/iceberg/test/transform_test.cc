@@ -22,6 +22,7 @@
 #include <format>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -2363,6 +2364,63 @@ TEST_F(TransformProjectStrictTest, VoidStrictReturnsNull) {
 
   ICEBERG_UNWRAP_OR_FAIL(auto projected, transform->ProjectStrict("part", bound_pred));
   EXPECT_EQ(projected, nullptr);
+}
+
+TEST(TemporalProjectionBeforeEpochTest, DayYieldsDateOthersYieldInt) {
+  using Operation = Expression::Operation;
+
+  const Schema schema({SchemaField::MakeRequired(1, "value", timestamp())}, 0);
+  const std::vector<std::pair<std::shared_ptr<Transform>, std::shared_ptr<Type>>>
+      transforms{{Transform::Day(), date()},
+                 {Transform::Hour(), int32()},
+                 {Transform::Month(), int32()},
+                 {Transform::Year(), int32()}};
+
+  struct Case {
+    std::shared_ptr<UnboundPredicateImpl<BoundReference>> predicate;
+    bool strict;
+    Operation expected_op;
+    std::vector<int32_t> expected_values;
+  };
+  // One microsecond before the epoch is transformed to -1 by every temporal transform.
+  const auto before_epoch = Literal::Timestamp(-1);
+  const auto epoch = Literal::Timestamp(0);
+  const std::vector<Case> cases{
+      {Expressions::LessThan("value", epoch), false, Operation::kLtEq, {0}},
+      {Expressions::Equal("value", before_epoch), false, Operation::kIn, {-1, 0}},
+      {Expressions::In("value", {before_epoch, epoch}), false, Operation::kIn, {-1, 0}},
+      {Expressions::GreaterThan("value", before_epoch), true, Operation::kGt, {0}},
+      {Expressions::NotEqual("value", before_epoch), true, Operation::kNotIn, {-1, 0}},
+      {Expressions::NotIn("value", {before_epoch, epoch}),
+       true,
+       Operation::kNotIn,
+       {-1, 0}},
+  };
+
+  for (const auto& [transform, expected_type] : transforms) {
+    for (const auto& test_case : cases) {
+      SCOPED_TRACE(std::format("{} {} projection of {}", transform->ToString(),
+                               test_case.strict ? "strict" : "inclusive",
+                               test_case.predicate->ToString()));
+      ICEBERG_UNWRAP_OR_FAIL(auto bound,
+                             test_case.predicate->Bind(schema, /*case_sensitive=*/true));
+      auto bound_pred = std::dynamic_pointer_cast<BoundPredicate>(bound);
+      ASSERT_NE(bound_pred, nullptr);
+
+      ICEBERG_UNWRAP_OR_FAIL(
+          auto projected, test_case.strict ? transform->ProjectStrict("part", bound_pred)
+                                           : transform->Project("part", bound_pred));
+      ASSERT_NE(projected, nullptr);
+      EXPECT_EQ(projected->op(), test_case.expected_op);
+
+      std::vector<int32_t> values;
+      for (const auto& literal : projected->literals()) {
+        EXPECT_EQ(*literal.type(), *expected_type);
+        values.push_back(std::get<int32_t>(literal.value()));
+      }
+      EXPECT_THAT(values, testing::UnorderedElementsAreArray(test_case.expected_values));
+    }
+  }
 }
 
 }  // namespace iceberg
