@@ -86,19 +86,6 @@ std::string Describe(const Literal& literal) {
   return json.has_value() ? json->dump() : literal.ToString();
 }
 
-/// \brief Give a `day` result its declared `date` type.
-Literal NormalizeResult(const Literal& literal,
-                        const std::shared_ptr<PrimitiveType>& result_type) {
-  if (result_type->type_id() != TypeId::kDate ||
-      literal.type()->type_id() != TypeId::kInt) {
-    return literal;
-  }
-  if (literal.IsNull()) {
-    return Literal::Null(result_type);
-  }
-  return Literal::Date(std::get<int32_t>(literal.value()));
-}
-
 Result<std::shared_ptr<PrimitiveType>> ParsePrimitiveType(const nlohmann::json& json) {
   ICEBERG_ASSIGN_OR_RAISE(std::shared_ptr<Type> type, TypeFromJson(json));
   if (!type->is_primitive()) {
@@ -127,7 +114,12 @@ std::optional<std::string> CheckValue(TransformFunction& transform,
   if (!transformed.has_value()) {
     return std::format("transform failed: {}", transformed.error().message);
   }
-  Literal actual = NormalizeResult(*transformed, result_type);
+  const Literal& actual = *transformed;
+  if (*actual.type() != *result_type) {
+    return std::format("expected a result of type {}, got {} of type {}",
+                       result_type->ToString(), Describe(actual),
+                       actual.type()->ToString());
+  }
   if (expected_json.is_null()) {
     if (!actual.IsNull()) {
       return std::format("expected null, got {}", Describe(actual));
@@ -139,7 +131,7 @@ std::optional<std::string> CheckValue(TransformFunction& transform,
     return std::format("cannot decode expected {} as {}: {}", expected_json.dump(),
                        result_type->ToString(), expected.error().message);
   }
-  if (actual.IsNull() || *actual.type() != *expected->type() || actual != *expected) {
+  if (actual.IsNull() || actual != *expected) {
     return std::format("expected {} of type {}, got {} of type {}", expected_json.dump(),
                        expected->type()->ToString(), Describe(actual),
                        actual.type()->ToString());
