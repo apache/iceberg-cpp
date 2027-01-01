@@ -29,6 +29,9 @@
 #include <gtest/gtest.h>
 
 #include "iceberg/arrow/arrow_io_internal.h"
+#include "iceberg/encryption/encrypting_file_io.h"
+#include "iceberg/encryption/encryption_manager.h"
+#include "iceberg/encryption/key_management_client.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/schema.h"
 #include "iceberg/sort_order.h"
@@ -614,6 +617,103 @@ TEST_F(InMemoryCatalogTest, Namespace) {
   ASSERT_EQ(propsRs->size(), 2U);
   ASSERT_EQ(propsRs.value().at("prop2"), "val2-updated");
   ASSERT_EQ(propsRs.value().at("prop3"), "val3");
+}
+
+namespace {
+
+/// A KMS client that does not wrap keys.
+class NoopKms : public KeyManagementClient {
+ public:
+  Result<std::vector<uint8_t>> WrapKey(std::span<const uint8_t> key,
+                                       std::string_view /*wrapping_key_id*/) override {
+    return std::vector<uint8_t>(key.begin(), key.end());
+  }
+  Result<std::vector<uint8_t>> UnwrapKey(std::span<const uint8_t> wrapped_key,
+                                         std::string_view /*wrapping_key_id*/) override {
+    return std::vector<uint8_t>(wrapped_key.begin(), wrapped_key.end());
+  }
+};
+
+}  // namespace
+
+class InMemoryCatalogEncryptionTest : public InMemoryCatalogTest {
+ protected:
+  void SetUp() override {
+    InMemoryCatalogTest::SetUp();
+    KmsRegistry::Register("noop-kms", [] { return std::make_unique<NoopKms>(); });
+    EncryptionManagerRegistry::Register(
+        [this](const std::vector<EncryptedKey>& /*keys*/,
+               const TableProperties& properties,
+               std::shared_ptr<KeyManagementClient> kms)
+            -> Result<std::shared_ptr<EncryptionManager>> {
+          EXPECT_NE(kms, nullptr);
+          key_ids_.push_back(properties.Get(TableProperties::kEncryptionTableKey));
+          return std::make_shared<PlaintextEncryptionManager>();
+        });
+    ICEBERG_UNWRAP_OR_FAIL(
+        encrypting_catalog_,
+        InMemoryCatalog::Make("encrypting_catalog", file_io_, "/tmp/warehouse/",
+                              {{"encryption.kms-impl", "noop-kms"}}));
+  }
+
+  void TearDown() override {
+    EncryptionManagerRegistry::Register({});
+    InMemoryCatalogTest::TearDown();
+  }
+
+  Result<std::shared_ptr<Table>> CreateTable(
+      InMemoryCatalog& catalog, const std::string& name,
+      const std::unordered_map<std::string, std::string>& properties) {
+    auto schema = std::make_shared<Schema>(
+        std::vector<SchemaField>{SchemaField::MakeRequired(1, "x", int64())});
+    return catalog.CreateTable(TableIdentifier{.ns = {}, .name = name}, schema,
+                               PartitionSpec::Unpartitioned(), SortOrder::Unsorted(),
+                               GenerateTestTableLocation(name), properties);
+  }
+
+  static bool IsEncrypting(const Table& table) {
+    return std::dynamic_pointer_cast<EncryptingFileIO>(table.io()) != nullptr;
+  }
+
+  std::shared_ptr<InMemoryCatalog> encrypting_catalog_;
+  std::vector<std::string> key_ids_;
+};
+
+TEST_F(InMemoryCatalogEncryptionTest, EncryptedTableUsesEncryptingFileIO) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table, CreateTable(*encrypting_catalog_, "encrypted",
+                              {{"format-version", "3"}, {"encryption.key-id", "keyA"}}));
+  EXPECT_TRUE(IsEncrypting(*table));
+  EXPECT_EQ(key_ids_, std::vector<std::string>{"keyA"});
+
+  ICEBERG_UNWRAP_OR_FAIL(auto loaded, encrypting_catalog_->LoadTable(table->name()));
+  EXPECT_TRUE(IsEncrypting(*loaded));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto updated, table->NewUpdateProperties());
+  updated->Set("k", "v");
+  EXPECT_THAT(updated->Commit(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(loaded, encrypting_catalog_->LoadTable(table->name()));
+  EXPECT_TRUE(IsEncrypting(*loaded));
+}
+
+TEST_F(InMemoryCatalogEncryptionTest, UnencryptedTableUsesCatalogFileIO) {
+  ICEBERG_UNWRAP_OR_FAIL(auto table, CreateTable(*encrypting_catalog_, "plain", {}));
+  EXPECT_FALSE(IsEncrypting(*table));
+  EXPECT_TRUE(key_ids_.empty());
+}
+
+TEST_F(InMemoryCatalogEncryptionTest, CatalogWithoutKmsUsesCatalogFileIO) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table, CreateTable(*catalog_, "encrypted",
+                              {{"format-version", "3"}, {"encryption.key-id", "keyA"}}));
+  EXPECT_FALSE(IsEncrypting(*table));
+  EXPECT_TRUE(key_ids_.empty());
+}
+
+TEST_F(InMemoryCatalogEncryptionTest, UnknownKmsFailsCatalogCreation) {
+  EXPECT_THAT(InMemoryCatalog::Make("catalog", file_io_, "/tmp/warehouse/",
+                                    {{"encryption.kms-impl", "unknown-kms"}}),
+              HasErrorMessage("KMS client not found"));
 }
 
 }  // namespace iceberg

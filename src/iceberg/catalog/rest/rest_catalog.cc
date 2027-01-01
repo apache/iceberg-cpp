@@ -50,6 +50,8 @@
 #include "iceberg/catalog/rest/rest_table_scan.h"
 #include "iceberg/catalog/rest/rest_util.h"
 #include "iceberg/catalog/rest/types.h"
+#include "iceberg/encryption/encrypting_file_io_internal.h"
+#include "iceberg/encryption/key_management_client.h"
 #include "iceberg/json_serde_internal.h"
 #include "iceberg/labels.h"
 #include "iceberg/logging/log_level.h"
@@ -491,6 +493,10 @@ Result<std::shared_ptr<RestCatalog>> RestCatalog::Make(
         "rest.auth.oauth2.trust-server-uri is false");
   }
 
+  // The KMS client comes from the client-side properties only, never from the
+  // configuration the server returns.
+  ICEBERG_ASSIGN_OR_RAISE(auto kms, KmsRegistry::FromCatalogProperties(config.configs()));
+
   std::string catalog_name = config.Get(RestCatalogProperties::kName);
   ICEBERG_ASSIGN_OR_RAISE(auto auth_manager,
                           auth::AuthManagers::Load(catalog_name, config.configs()));
@@ -564,20 +570,18 @@ Result<std::shared_ptr<RestCatalog>> RestCatalog::Make(
       std::move(final_config), std::move(file_io), std::move(client), std::move(paths),
       std::move(endpoints), std::move(auth_manager), std::move(catalog_session),
       snapshot_mode, client_scan_planning_mode, std::move(default_context),
-      std::move(reporter), metrics_executor));
+      std::move(reporter), metrics_executor, std::move(kms)));
 }
 
-RestCatalog::RestCatalog(RestCatalogProperties config, std::shared_ptr<FileIO> file_io,
-                         std::shared_ptr<HttpClient> client,
-                         std::shared_ptr<ResourcePaths> paths,
-                         std::unordered_set<Endpoint> endpoints,
-                         std::unique_ptr<auth::AuthManager> auth_manager,
-                         std::shared_ptr<auth::AuthSession> catalog_session,
-                         SnapshotMode snapshot_mode,
-                         std::optional<ScanPlanningMode> client_scan_planning_mode,
-                         SessionContext default_context,
-                         std::shared_ptr<MetricsReporter> reporter,
-                         Executor* metrics_executor)
+RestCatalog::RestCatalog(
+    RestCatalogProperties config, std::shared_ptr<FileIO> file_io,
+    std::shared_ptr<HttpClient> client, std::shared_ptr<ResourcePaths> paths,
+    std::unordered_set<Endpoint> endpoints,
+    std::unique_ptr<auth::AuthManager> auth_manager,
+    std::shared_ptr<auth::AuthSession> catalog_session, SnapshotMode snapshot_mode,
+    std::optional<ScanPlanningMode> client_scan_planning_mode,
+    SessionContext default_context, std::shared_ptr<MetricsReporter> reporter,
+    Executor* metrics_executor, std::shared_ptr<KeyManagementClient> kms)
     : config_(std::move(config)),
       file_io_(std::move(file_io)),
       client_(std::move(client)),
@@ -590,7 +594,8 @@ RestCatalog::RestCatalog(RestCatalogProperties config, std::shared_ptr<FileIO> f
       client_scan_planning_mode_(client_scan_planning_mode),
       default_context_(std::move(default_context)),
       reporter_(std::move(reporter)),
-      metrics_executor_(metrics_executor) {
+      metrics_executor_(metrics_executor),
+      kms_(std::move(kms)) {
   ICEBERG_DCHECK(catalog_session_ != nullptr, "catalog_session must not be null");
 }
 
@@ -942,6 +947,8 @@ Result<std::shared_ptr<Transaction>> RestCatalog::StageCreateTable(
       shared_from_this(), context, identifier, table_config, std::move(table_session),
       table_io);
   ICEBERG_ASSIGN_OR_RAISE(
+      table_io, internal::TableFileIO(std::move(table_io), *result.metadata, kms_));
+  ICEBERG_ASSIGN_OR_RAISE(
       auto staged_table,
       StagedTable::Make(identifier, std::move(result.metadata),
                         std::move(result.metadata_location), std::move(table_io),
@@ -1093,6 +1100,10 @@ Result<std::shared_ptr<Table>> RestCatalog::MakeTable(
     std::shared_ptr<Catalog> table_catalog, std::shared_ptr<MetricsReporter> reporter,
     const std::unordered_map<std::string, std::string>& table_config,
     std::shared_ptr<auth::AuthSession> table_session, std::unique_ptr<Labels> labels) {
+  // The server is trusted for the table key ID of the metadata it returns. Tables made
+  // from a commit response get a new encryption manager that sees the committed keys.
+  ICEBERG_ASSIGN_OR_RAISE(table_io,
+                          internal::TableFileIO(std::move(table_io), *metadata, kms_));
   // Table config overrides client config.
   ICEBERG_ASSIGN_OR_RAISE(auto server_mode,
                           RestCatalogProperties::ScanPlanningModeFrom(table_config));

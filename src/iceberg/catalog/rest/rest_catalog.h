@@ -33,6 +33,7 @@
 #include "iceberg/catalog/rest/type_fwd.h"
 #include "iceberg/catalog/session_catalog.h"
 #include "iceberg/catalog/session_context.h"
+#include "iceberg/encryption/type_fwd.h"
 #include "iceberg/labels.h"
 #include "iceberg/result.h"
 #include "iceberg/storage_credential.h"
@@ -96,7 +97,7 @@ class ICEBERG_REST_EXPORT RestCatalog final
               SnapshotMode snapshot_mode,
               std::optional<ScanPlanningMode> client_scan_planning_mode,
               SessionContext default_context, std::shared_ptr<MetricsReporter> reporter,
-              Executor* metrics_executor);
+              Executor* metrics_executor, std::shared_ptr<KeyManagementClient> kms);
 
   Result<std::shared_ptr<auth::AuthSession>> ContextualAuthSession(
       const SessionContext& context);
@@ -244,6 +245,8 @@ class ICEBERG_REST_EXPORT RestCatalog final
   std::weak_ptr<Catalog> default_catalog_;  // Guarded by default_catalog_mutex_.
   std::shared_ptr<MetricsReporter> reporter_;
   Executor* metrics_executor_ = nullptr;
+  /// \brief The KMS client of encrypted tables, from the client-side properties only.
+  std::shared_ptr<KeyManagementClient> kms_;
 };
 
 }  // namespace iceberg::rest

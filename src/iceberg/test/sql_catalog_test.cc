@@ -39,6 +39,9 @@
 #include "iceberg/catalog/sql/catalog_store.h"
 #include "iceberg/catalog/sql/config.h"
 #include "iceberg/catalog/sql/connection_uri_internal.h"
+#include "iceberg/encryption/encrypting_file_io.h"
+#include "iceberg/encryption/encryption_manager.h"
+#include "iceberg/encryption/key_management_client.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/schema.h"
 #include "iceberg/snapshot.h"
@@ -324,6 +327,65 @@ TEST_F(SqlCatalogTest, UpdateTableStopsOnRetryableAddSnapshotError) {
   auto result = catalog_->UpdateTable(ident, /*requirements=*/{}, updates);
   EXPECT_THAT(result, IsError(ErrorKind::kRetryableValidationFailed));
   EXPECT_THAT(result, ::testing::Not(HasErrorMessage("unknown snapshot")));
+}
+
+namespace {
+
+/// A KMS client that does not wrap keys.
+class NoopKms : public KeyManagementClient {
+ public:
+  Result<std::vector<uint8_t>> WrapKey(std::span<const uint8_t> key,
+                                       std::string_view /*wrapping_key_id*/) override {
+    return std::vector<uint8_t>(key.begin(), key.end());
+  }
+  Result<std::vector<uint8_t>> UnwrapKey(std::span<const uint8_t> wrapped_key,
+                                         std::string_view /*wrapping_key_id*/) override {
+    return std::vector<uint8_t>(wrapped_key.begin(), wrapped_key.end());
+  }
+};
+
+}  // namespace
+
+TEST_F(SqlCatalogTest, EncryptedTableUsesEncryptingFileIO) {
+  KmsRegistry::Register("noop-kms", [] { return std::make_unique<NoopKms>(); });
+  EncryptionManagerRegistry::Register([](const std::vector<EncryptedKey>& /*keys*/,
+                                         const TableProperties& /*properties*/,
+                                         std::shared_ptr<KeyManagementClient> /*kms*/)
+                                          -> Result<std::shared_ptr<EncryptionManager>> {
+    return std::make_shared<PlaintextEncryptionManager>();
+  });
+  auto store = MakeSqliteCatalogStore({.catalog_name = "encrypting", .uri = ":memory:"});
+  ASSERT_THAT(store, IsOk());
+  SqlCatalogConfig config{
+      .name = "encrypting",
+      .uri = ":memory:",
+      .warehouse_location = WarehouseLocation(),
+      .props = {{"encryption.kms-impl", "noop-kms"}},
+  };
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, SqlCatalog::Make(config, file_io_, store.value()));
+  Namespace ns{{"db"}};
+  ASSERT_THAT(catalog->CreateNamespace(ns, {}), IsOk());
+
+  auto is_encrypting = [](const Table& table) {
+    return std::dynamic_pointer_cast<EncryptingFileIO>(table.io()) != nullptr;
+  };
+  TableIdentifier encrypted{.ns = ns, .name = "encrypted"};
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table,
+      catalog->CreateTable(encrypted, MakeSchema(), PartitionSpec::Unpartitioned(),
+                           SortOrder::Unsorted(), MakeTableLocation("encrypted"),
+                           {{"format-version", "3"}, {"encryption.key-id", "keyA"}}));
+  EXPECT_TRUE(is_encrypting(*table));
+  ICEBERG_UNWRAP_OR_FAIL(auto loaded, catalog->LoadTable(encrypted));
+  EXPECT_TRUE(is_encrypting(*loaded));
+
+  TableIdentifier plain{.ns = ns, .name = "plain"};
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto plain_table,
+      catalog->CreateTable(plain, MakeSchema(), PartitionSpec::Unpartitioned(),
+                           SortOrder::Unsorted(), MakeTableLocation("plain"), {}));
+  EXPECT_FALSE(is_encrypting(*plain_table));
+  EncryptionManagerRegistry::Register({});
 }
 
 class SqlCatalogFormatVersionTest
