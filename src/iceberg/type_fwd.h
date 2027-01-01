@@ -287,6 +287,7 @@ class PositionDeleteIndex;
 /// \brief Metadata tables.
 enum class MetadataTableKind : uint8_t;
 
+class FilesTable;
 class HistoryTable;
 class ManifestsTable;
 class MetadataScanBuilder;

@@ -30,6 +30,7 @@
 #include <arrow/result.h>
 #include <arrow/type.h>
 #include <avro/DataFile.hh>
+#include <avro/Exception.hh>
 #include <avro/Generic.hh>
 #include <avro/GenericDatum.hh>
 
@@ -512,7 +513,15 @@ AvroReader::AvroReader() noexcept = default;
 
 AvroReader::~AvroReader() = default;
 
-Result<std::optional<ArrowArray>> AvroReader::Next() { return impl_->Next(); }
+Result<std::optional<ArrowArray>> AvroReader::Next() {
+  try {
+    return impl_->Next();
+  } catch (const AvroIOError& e) {
+    return IOError(e.what());
+  } catch (const ::avro::Exception& e) {
+    return Invalid(e.what());
+  }
+}
 
 Result<ArrowSchema> AvroReader::Schema() { return impl_->Schema(); }
 
@@ -524,6 +533,8 @@ Status AvroReader::Open(const ReaderOptions& options) {
   impl_ = std::make_unique<Impl>();
   try {
     return impl_->Open(options);
+  } catch (const AvroIOError& e) {
+    return IOError(e.what());
   } catch (const ::avro::Exception& e) {
     // e.g. an encrypted (AES GCM Stream) file opened without its key
     return Invalid("Failed to open Avro file {}: {}", options.path, e.what());

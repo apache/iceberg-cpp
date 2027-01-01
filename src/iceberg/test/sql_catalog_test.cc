@@ -41,14 +41,18 @@
 #include "iceberg/catalog/sql/connection_uri_internal.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/schema.h"
+#include "iceberg/snapshot.h"
 #include "iceberg/sort_order.h"
 #include "iceberg/table.h"
 #include "iceberg/table_identifier.h"
 #include "iceberg/table_metadata.h"
+#include "iceberg/table_requirement.h"
+#include "iceberg/table_update.h"
 #include "iceberg/test/matchers.h"
 #include "iceberg/transaction.h"
 #include "iceberg/type.h"
 #include "iceberg/update/update_properties.h"
+#include "iceberg/util/timepoint.h"
 
 namespace iceberg::sql {
 
@@ -295,6 +299,31 @@ TEST_F(SqlCatalogTest, TableLifecycle) {
   EXPECT_THAT(catalog_->DropTable(renamed, /*purge=*/false), IsOk());
   EXPECT_THAT(catalog_->TableExists(renamed), HasValue(::testing::Eq(false)));
   EXPECT_THAT(catalog_->DropTable(renamed, false), IsError(ErrorKind::kNoSuchTable));
+}
+
+TEST_F(SqlCatalogTest, UpdateTableStopsOnRetryableAddSnapshotError) {
+  Namespace ns{{"db"}};
+  ASSERT_THAT(catalog_->CreateNamespace(ns, {}), IsOk());
+  TableIdentifier ident{.ns = ns, .name = "t1"};
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table,
+      catalog_->CreateTable(ident, MakeSchema(), PartitionSpec::Unpartitioned(),
+                            SortOrder::Unsorted(), MakeTableLocation(ident.name), {}));
+
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto snapshot, Snapshot::Make(/*sequence_number=*/0, /*snapshot_id=*/1,
+                                    /*parent_snapshot_id=*/std::nullopt,
+                                    TimePointMsFromUnixMs(1000), DataOperation::kAppend,
+                                    /*summary=*/{}, table->metadata()->current_schema_id,
+                                    "s3://bucket/manifest-list.avro"));
+  std::vector<std::unique_ptr<TableUpdate>> updates;
+  updates.push_back(std::make_unique<table::AddSnapshot>(std::move(snapshot)));
+  updates.push_back(std::make_unique<table::SetSnapshotRef>(
+      std::string(SnapshotRef::kMainBranch), 1, SnapshotRefType::kBranch));
+
+  auto result = catalog_->UpdateTable(ident, /*requirements=*/{}, updates);
+  EXPECT_THAT(result, IsError(ErrorKind::kRetryableValidationFailed));
+  EXPECT_THAT(result, ::testing::Not(HasErrorMessage("unknown snapshot")));
 }
 
 class SqlCatalogFormatVersionTest

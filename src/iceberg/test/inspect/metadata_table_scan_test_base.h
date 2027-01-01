@@ -39,10 +39,12 @@
 #include "iceberg/inspect/metadata_scan_task_reader.h"
 #include "iceberg/inspect/metadata_table.h"
 #include "iceberg/row/partition_values.h"
+#include "iceberg/snapshot.h"
 #include "iceberg/table_identifier.h"
 #include "iceberg/test/mock_catalog.h"
 #include "iceberg/test/scan_test_base.h"
 #include "iceberg/util/conversions.h"
+#include "iceberg/util/timepoint.h"
 
 namespace iceberg {
 
@@ -53,6 +55,15 @@ struct SnapshotSelection {
 
 class MetadataTableScanTestBase : public ScanTestBase {
  protected:
+  std::shared_ptr<Snapshot> SnapshotWith(const std::vector<ManifestFile>& manifests) {
+    return std::make_shared<Snapshot>(Snapshot{
+        .snapshot_id = 10,
+        .sequence_number = 1,
+        .timestamp_ms = TimePointMsFromUnixMs(1000),
+        .manifest_list = WriteManifestList(GetParam(), 10, 0, 1, manifests),
+    });
+  }
+
   void CheckConcurrentBuilders(MetadataTableKind kind) {
     ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({}, kInvalidSnapshotId));
     ICEBERG_UNWRAP_OR_FAIL(auto metadata_table, table->Inspect(kind));
@@ -95,11 +106,7 @@ class MetadataTableScanTestBase : public ScanTestBase {
                            PartitionValues(Literal::Int(index)), partitioned_spec_))},
           partitioned_spec_));
     }
-    auto first = std::make_shared<Snapshot>(
-        Snapshot{.snapshot_id = 10,
-                 .sequence_number = 1,
-                 .timestamp_ms = TimePointMsFromUnixMs(1000),
-                 .manifest_list = WriteManifestList(GetParam(), 10, 0, 1, manifests)});
+    auto first = SnapshotWith(manifests);
     ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({first}, 10, {}, partitioned_spec_));
     ICEBERG_UNWRAP_OR_FAIL(auto metadata_table, table->Inspect(kind));
     const auto canonical_schema = metadata_table->schema();
@@ -255,12 +262,7 @@ class MetadataTableScanTestBase : public ScanTestBase {
     }
     auto manifest =
         WriteDataManifest(GetParam(), 10, std::move(entries), partitioned_spec_);
-    auto snapshot = std::make_shared<Snapshot>(Snapshot{
-        .snapshot_id = 10,
-        .sequence_number = 1,
-        .timestamp_ms = TimePointMsFromUnixMs(1000),
-        .manifest_list = WriteManifestList(GetParam(), 10, 0, 1, {manifest}),
-    });
+    auto snapshot = SnapshotWith({manifest});
     return MakeTable({snapshot}, 10, {}, partitioned_spec_);
   }
 

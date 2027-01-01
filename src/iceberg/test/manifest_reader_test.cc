@@ -301,6 +301,29 @@ TEST_P(TestManifestReader, EntriesStreamOwnsReaderResources) {
   EXPECT_FALSE(end.has_value());
 }
 
+TEST_P(TestManifestReader, SelectFirstRowIdWithoutRecordCount) {
+  std::vector<ManifestEntry> entries;
+  for (int64_t count : {5, 7, 3}) {
+    auto file = MakeDataFile(std::format("/path/to/data-{}.parquet", count),
+                             PartitionValues(Literal::Int(0)), count);
+    entries.push_back(MakeEntry(ManifestStatus::kAdded, 1000L, std::move(file)));
+  }
+  auto manifest = WriteManifest(GetParam(), 1000L, entries);
+  ICEBERG_UNWRAP_OR_FAIL(auto reader,
+                         ManifestReader::Make(manifest, file_io_, schema_, spec_));
+  ICEBERG_UNWRAP_OR_FAIL(auto actual, reader->Select({"first_row_id"}).LiveEntries());
+  ASSERT_EQ(actual.size(), 3);
+  if (GetParam() >= 3) {
+    EXPECT_EQ(actual[0].data_file->first_row_id, 0);
+    EXPECT_EQ(actual[1].data_file->first_row_id, 5);
+    EXPECT_EQ(actual[2].data_file->first_row_id, 12);
+  } else {
+    for (const auto& entry : actual) {
+      EXPECT_EQ(entry.data_file->first_row_id, std::nullopt);
+    }
+  }
+}
+
 TEST_P(TestManifestReader, DeletedEntriesDoNotInheritFirstRowId) {
   auto version = GetParam();
   if (version < 3) {
