@@ -684,13 +684,11 @@ TEST_F(SanitizeExpressionTest, FractionalFloatLiteralDigitCount) {
 
 TEST_F(SanitizeExpressionTest, NonFiniteFloatUsesGenericPlaceholder) {
   auto unbound_pred = Expressions::In(
-      "salary", {Literal::Double(std::numeric_limits<double>::quiet_NaN()),
-                 Literal::Double(std::numeric_limits<double>::infinity()),
+      "salary", {Literal::Double(std::numeric_limits<double>::infinity()),
                  Literal::Double(-std::numeric_limits<double>::infinity())});
 
   ICEBERG_UNWRAP_OR_FAIL(auto sanitized, SanitizeExpression::Sanitize(unbound_pred));
-  EXPECT_EQ(sanitized->ToString(),
-            "ref(name=\"salary\") in [\"(float)\", \"(float)\", \"(float)\"]");
+  EXPECT_EQ(sanitized->ToString(), "ref(name=\"salary\") in [\"(float)\", \"(float)\"]");
 }
 
 TEST_F(SanitizeExpressionTest, TemporalStringsMatchJavaBuckets) {

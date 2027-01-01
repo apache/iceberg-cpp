@@ -29,8 +29,10 @@
 /// metadata table can emit rows without re-implementing the nanoarrow
 /// boilerplate.
 
+#include <concepts>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -118,6 +120,12 @@ ICEBERG_EXPORT Status AppendBoolean(ArrowArray* array, bool value);
 ///
 /// Works for int32/int64/timestamp columns, which nanoarrow stores as int64.
 ICEBERG_EXPORT Status AppendInt(ArrowArray* array, int64_t value);
+
+/// \brief Append a signed integer or null to a nanoarrow array builder.
+template <std::signed_integral T>
+Status AppendOptionalInt(ArrowArray* array, const std::optional<T>& value) {
+  return value.has_value() ? AppendInt(array, *value) : AppendNull(array);
+}
 
 /// \brief Append an unsigned integer value to a nanoarrow array builder.
 ICEBERG_EXPORT Status AppendUInt(ArrowArray* array, uint64_t value);

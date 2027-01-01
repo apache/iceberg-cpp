@@ -53,6 +53,16 @@ if(NOT ICEBERG_AWSSDK_BUNDLED)
     list(APPEND ICEBERG_AWSSDK_COMPONENTS core)
   endif()
 endif()
+# The AWS KMS client needs the SDK's kms component, which the AWS SDK that Arrow
+# bundles for S3 does not build, so it always uses a system AWS SDK.
+if(ICEBERG_BUILD_KMS)
+  if(ICEBERG_AWSSDK_BUNDLED)
+    message(FATAL_ERROR "ICEBERG_BUILD_KMS requires a system AWS SDK with the kms component; "
+                        "set ICEBERG_BUNDLE_AWSSDK=OFF when building with ICEBERG_S3")
+  endif()
+  list(APPEND ICEBERG_AWSSDK_COMPONENTS core kms)
+  list(REMOVE_DUPLICATES ICEBERG_AWSSDK_COMPONENTS)
+endif()
 
 # ----------------------------------------------------------------------
 # AWS SDK for C++
@@ -61,7 +71,23 @@ function(resolve_aws_sdk_dependency)
   if(NOT ICEBERG_AWSSDK_COMPONENTS)
     return()
   endif()
-  find_package(AWSSDK REQUIRED COMPONENTS ${ICEBERG_AWSSDK_COMPONENTS})
+  set(aws_sdk_args COMPONENTS ${ICEBERG_AWSSDK_COMPONENTS})
+  if(ICEBERG_BUILD_KMS)
+    # KMS shares the SDK with other users. InitAPI/ShutdownAPI started
+    # counting references in 1.11.179.
+    list(PREPEND aws_sdk_args 1.11.179)
+    # AWSSDKConfig skips new components if the parent already found the SDK.
+    unset(AWSSDK_FOUND)
+  endif()
+  find_package(AWSSDK ${aws_sdk_args} REQUIRED)
+  # Only static KMS consumers need to link the SDK. S3 and SigV4 have their own
+  # public AWS dependencies.
+  if(ICEBERG_BUILD_KMS AND NOT ICEBERG_BUILD_STATIC)
+    if(NOT ICEBERG_S3 AND NOT ICEBERG_SIGV4)
+      return()
+    endif()
+    list(REMOVE_ITEM aws_sdk_args kms)
+  endif()
   list(APPEND ICEBERG_SYSTEM_DEPENDENCIES AWSSDK)
   set(ICEBERG_SYSTEM_DEPENDENCIES
       ${ICEBERG_SYSTEM_DEPENDENCIES}
@@ -69,7 +95,7 @@ function(resolve_aws_sdk_dependency)
   # Forwarded to find_dependency(AWSSDK ...) in iceberg-config.cmake.in so
   # downstream installed builds load the same AWS SDK targets.
   set(ICEBERG_FIND_EXTRA_ARGS_AWSSDK
-      "COMPONENTS;${ICEBERG_AWSSDK_COMPONENTS}"
+      "${aws_sdk_args}"
       PARENT_SCOPE)
 endfunction()
 
@@ -1134,7 +1160,9 @@ if(ICEBERG_SPDLOG)
   resolve_spdlog_dependency()
 endif()
 
-if(ICEBERG_S3 OR ICEBERG_SIGV4)
+if(ICEBERG_S3
+   OR ICEBERG_SIGV4
+   OR ICEBERG_BUILD_KMS)
   if(ICEBERG_SIGV4 AND NOT ICEBERG_BUILD_REST)
     message(FATAL_ERROR "ICEBERG_SIGV4 requires ICEBERG_BUILD_REST to be ON")
   endif()

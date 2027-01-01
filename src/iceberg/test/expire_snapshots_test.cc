@@ -44,6 +44,7 @@
 #include "iceberg/test/update_test_base.h"
 #include "iceberg/transaction.h"
 #include "iceberg/update/fast_append.h"
+#include "iceberg/update/row_delta.h"
 #include "iceberg/update/set_snapshot.h"
 
 namespace iceberg {
@@ -940,6 +941,67 @@ TEST_F(ExpireSnapshotsCleanupTest, IncrementalDeletesExpiredDeletedEntries) {
   EXPECT_THAT(deleted_files, testing::Not(testing::Contains(delete_manifest_path)));
 }
 
+TEST_F(ExpireSnapshotsCleanupTest, IncrementalKeepsPuffinWithLiveDeletionVector) {
+  RegisterTableFromResource("TableMetadataV3ValidMinimal.json");
+  auto file_a = MakeDataFile(table_location_ + "/data/a.parquet");
+  auto file_b = MakeDataFile(table_location_ + "/data/b.parquet");
+  auto file_c = MakeDataFile(table_location_ + "/data/c.parquet");
+  for (const auto& file : {file_a, file_b, file_c}) {
+    file->partition_spec_id = table_->metadata()->default_spec_id;
+  }
+  auto make_dv = [this](const std::string& path, const std::shared_ptr<DataFile>& file,
+                        int64_t offset) {
+    auto dv = MakePositionDeleteFile(path);
+    dv->file_format = FileFormatType::kPuffin;
+    dv->file_size_in_bytes = 100;
+    dv->partition_spec_id = file->partition_spec_id;
+    dv->referenced_data_file = file->file_path;
+    dv->content_offset = offset;
+    dv->content_size_in_bytes = 40;
+    return dv;
+  };
+
+  auto old_dv = make_dv(table_location_ + "/data/old.puffin", file_a, 4);
+  ICEBERG_UNWRAP_OR_FAIL(auto initial, table_->NewRowDelta());
+  initial->AddRows(file_a).AddRows(file_b).AddDeletes(old_dv);
+  ASSERT_THAT(initial->Commit(), IsOk());
+  ASSERT_THAT(table_->Refresh(), IsOk());
+
+  const auto shared_path = table_location_ + "/data/shared.puffin";
+  auto dv_a = make_dv(shared_path, file_a, 4);
+  auto dv_b = make_dv(shared_path, file_b, 44);
+  ICEBERG_UNWRAP_OR_FAIL(auto shared, table_->NewRowDelta());
+  shared->ValidateFromSnapshot(table_->metadata()->current_snapshot_id)
+      .RemoveDeletes(old_dv)
+      .AddDeletes(dv_a)
+      .AddDeletes(dv_b);
+  ASSERT_THAT(shared->Commit(), IsOk());
+  ASSERT_THAT(table_->Refresh(), IsOk());
+
+  // Only A moves to a new Puffin. B still needs the shared file.
+  ICEBERG_UNWRAP_OR_FAIL(auto replace, table_->NewRowDelta());
+  replace->ValidateFromSnapshot(table_->metadata()->current_snapshot_id)
+      .RemoveDeletes(dv_a)
+      .AddDeletes(make_dv(table_location_ + "/data/new.puffin", file_a, 4));
+  ASSERT_THAT(replace->Commit(), IsOk());
+  ASSERT_THAT(table_->Refresh(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto append, table_->NewFastAppend());
+  append->AppendFile(file_c);
+  ASSERT_THAT(append->Commit(), IsOk());
+  ASSERT_THAT(table_->Refresh(), IsOk());
+
+  std::vector<std::string> deleted_files;
+  ICEBERG_UNWRAP_OR_FAIL(auto expire, table_->NewExpireSnapshots());
+  expire->ExpireOlderThan(UnixMsFromTimePointMs(table_->metadata()->last_updated_ms) + 1)
+      .RetainLast(1)
+      .DeleteWith([&](const std::string& path) { deleted_files.push_back(path); });
+  ASSERT_THAT(expire->Commit(), IsOk());
+  EXPECT_EQ(ReloadMetadata()->snapshots.size(), 1);
+  EXPECT_THAT(deleted_files, testing::Not(testing::Contains(shared_path)));
+  EXPECT_THAT(deleted_files, testing::Contains(old_dv->file_path));
+}
+
 TEST_F(ExpireSnapshotsCleanupTest, ReachableDispatchDeletesUnreachableData) {
   const auto expired_data_file_path = table_location_ + "/data/expired-data.parquet";
   const auto expired_data_manifest_path = table_location_ + "/metadata/expired-data.avro";
@@ -1057,6 +1119,36 @@ TEST_F(ExpireSnapshotsCleanupTest, ReachableCleanupReadsExpiredSpecWithMissingSo
   EXPECT_THAT(deleted_files, testing::UnorderedElementsAre(expired_data_file_path,
                                                            expired_data_manifest_path,
                                                            expired_manifest_list_path));
+}
+
+TEST_F(ExpireSnapshotsCleanupTest, IncrementalSkipsCleanupOnRetainedManifestListError) {
+  auto shared_manifest = WriteDataManifest(
+      table_location_ + "/metadata/shared.avro", kExpiredSnapshotId,
+      {MakeEntry(ManifestStatus::kAdded, kExpiredSnapshotId, kExpiredSequenceNumber,
+                 MakeDataFile(table_location_ + "/data/shared.parquet"))});
+  shared_manifest =
+      AssignManifestSequenceNumber(std::move(shared_manifest), kExpiredSequenceNumber);
+  const auto expired_list = WriteManifestList(
+      table_location_ + "/metadata/expired-list.avro", kExpiredSnapshotId,
+      /*parent_snapshot_id=*/0, kExpiredSequenceNumber, {shared_manifest});
+  const auto current_list = WriteManifestList(
+      table_location_ + "/metadata/current-list.avro", kCurrentSnapshotId,
+      kExpiredSnapshotId, kCurrentSequenceNumber, {shared_manifest});
+  RewriteTableWithManifestLists(expired_list, current_list);
+  ASSERT_THAT(file_io_->DeleteFile(current_list), IsOk());
+
+  std::vector<std::string> deleted_files;
+  ICEBERG_UNWRAP_OR_FAIL(auto current, table_->current_snapshot());
+  ICEBERG_UNWRAP_OR_FAIL(auto update, table_->NewExpireSnapshots());
+  update->ExpireOlderThan(UnixMsFromTimePointMs(current->timestamp_ms));
+  update->DeleteWith(
+      [&deleted_files](const std::string& path) { deleted_files.push_back(path); });
+
+  ASSERT_THAT(update->Commit(), IsOk());
+  auto metadata = ReloadMetadata();
+  ASSERT_EQ(metadata->snapshots.size(), 1);
+  EXPECT_EQ(metadata->snapshots.at(0)->snapshot_id, kCurrentSnapshotId);
+  EXPECT_THAT(deleted_files, testing::IsEmpty());
 }
 
 TEST_F(ExpireSnapshotsCleanupTest, CommitIgnoresMalformedSourceSnapshotIdCleanup) {

@@ -140,6 +140,14 @@ TEST_F(EncryptingFileIOTest, FileIOForFile) {
               IsError(ErrorKind::kNotSupported));
 }
 
+TEST_F(EncryptingFileIOTest, ManifestListWithoutManagerSupport) {
+  ICEBERG_UNWRAP_OR_FAIL(auto plain,
+                         internal::FileIOForManifestList(io_, "list.avro", std::nullopt));
+  EXPECT_EQ(plain, io_);
+  EXPECT_THAT(internal::FileIOForManifestList(io_, "list.avro", "key-id"),
+              IsError(ErrorKind::kNotSupported));
+}
+
 TEST_F(EncryptingFileIOTest, ForwardsProperties) {
   auto plain = std::make_shared<StdFileIOWithProperties>();
   ICEBERG_UNWRAP_OR_FAIL(auto io, EncryptingFileIO::Combine(plain, em_));

@@ -112,7 +112,8 @@ class ICEBERG_EXPORT Writer {
   virtual Result<Metrics> metrics() = 0;
 
   /// \brief Get the file length.
-  /// This can be called while the writer is still open or after the file is closed.
+  /// An open writer may estimate buffered bytes. After Close() this is the
+  /// final file size, including any footer.
   virtual Result<int64_t> length() = 0;
 
   /// \brief Returns a list of recommended split locations, if applicable, empty

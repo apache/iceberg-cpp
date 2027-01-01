@@ -815,6 +815,38 @@ TEST_F(MergingSnapshotUpdateTest, V3RetryRowIds) {
             std::make_optional(file_b_->record_count));
 }
 
+TEST_F(MergingSnapshotUpdateTest, RetryAfterConcurrentStageOnly) {
+  ASSERT_EQ(table_->metadata()->format_version, 2);
+  ASSERT_TRUE(table_->metadata()->snapshots.empty());
+  ASSERT_TRUE(table_->metadata()->refs.empty());
+  const int64_t initial_seq = table_->metadata()->last_sequence_number;
+
+  test::FakeRetryEnvironment fake_retry;
+  ScopedRetryTestHooks retry_hooks(fake_retry.hooks());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto txn, table_->NewTransaction());
+  ICEBERG_UNWRAP_OR_FAIL(auto append, txn->NewMergeAppend());
+  append->AppendFile(file_a_);
+  EXPECT_THAT(append->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto concurrent, table_->NewMergeAppend());
+  concurrent->StageOnly();
+  concurrent->AppendFile(file_b_);
+  EXPECT_THAT(concurrent->Commit(), IsOk());
+  auto after_concurrent = ReloadMetadata();
+  EXPECT_EQ(after_concurrent->last_sequence_number, initial_seq + 1);
+  EXPECT_TRUE(after_concurrent->refs.empty());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto committed_table, txn->Commit());
+  EXPECT_FALSE(fake_retry.sleep_durations().empty());
+  EXPECT_EQ(committed_table->metadata()->last_sequence_number, initial_seq + 2);
+  EXPECT_EQ(committed_table->metadata()->snapshots.size(), 2);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto snapshot, committed_table->current_snapshot());
+  EXPECT_EQ(snapshot->sequence_number, initial_seq + 2);
+  EXPECT_EQ(snapshot->parent_snapshot_id, std::nullopt);
+}
+
 TEST_F(MergingSnapshotUpdateTest, V3UpgradeLeavesExistingRowsUnassigned) {
   CommitV2FilesBeforeUpgrade();
 

@@ -1932,6 +1932,28 @@ class ParquetReadWrite : public ::testing::Test {
   static void SetUpTestSuite() { parquet::RegisterAll(); }
 };
 
+TEST_F(ParquetReadWrite, OpenLengthIncludesBufferedRowGroup) {
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeRequired(1, "id", int32())});
+  std::shared_ptr<FileIO> io = arrow::ArrowFileSystemFileIO::MakeMockFileIO();
+  ICEBERG_UNWRAP_OR_FAIL(auto writer,
+                         WriterFactoryRegistry::Open(
+                             FileFormatType::kParquet,
+                             {.path = "length.parquet", .schema = schema, .io = io}));
+  ICEBERG_UNWRAP_OR_FAIL(auto header, writer->length());
+  auto type = ::arrow::struct_({::arrow::field("id", ::arrow::int32(), false)});
+  auto input = ::arrow::json::ArrayFromJSONString(type, "[[1],[2],[3]]").ValueOrDie();
+  ArrowArray batch{};
+  ASSERT_TRUE(::arrow::ExportArray(*input, &batch).ok());
+  ASSERT_THAT(writer->Write(&batch), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto estimate, writer->length());
+  EXPECT_GT(estimate, header);
+  ASSERT_THAT(writer->Close(), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto file, io->NewInputFile("length.parquet"));
+  ICEBERG_UNWRAP_OR_FAIL(auto size, file->Size());
+  EXPECT_THAT(writer->length(), HasValue(::testing::Eq(size)));
+}
+
 TEST_F(ParquetReadWrite, EmptyStruct) {
   auto schema =
       std::make_shared<Schema>(std::vector<SchemaField>{SchemaField::MakeRequired(

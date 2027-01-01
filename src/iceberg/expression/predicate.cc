@@ -37,6 +37,9 @@ namespace iceberg {
 
 namespace {
 
+constexpr auto kNaNLiteralError =
+    "Invalid expression literal: NaN, use isNaN or notNaN instead";
+
 bool IsRangeComparison(Expression::Operation op) {
   return op == Expression::Operation::kLt || op == Expression::Operation::kLtEq ||
          op == Expression::Operation::kGt || op == Expression::Operation::kGtEq;
@@ -84,8 +87,7 @@ Result<std::unique_ptr<UnboundPredicateImpl<B>>> UnboundPredicateImpl<B>::Make(
                              ::iceberg::ToString(op));
   }
   if (value.IsNaN()) [[unlikely]] {
-    return InvalidExpression(
-        "Invalid expression literal: NaN, use isNaN or notNaN instead");
+    return InvalidExpression(kNaNLiteralError);
   }
   return std::unique_ptr<UnboundPredicateImpl<B>>(
       new UnboundPredicateImpl<B>(op, std::move(term), std::move(value)));
@@ -102,6 +104,9 @@ Result<std::unique_ptr<UnboundPredicateImpl<B>>> UnboundPredicateImpl<B>::Make(
       (op == Expression::Operation::kIn || op == Expression::Operation::kNotIn)) {
     return InvalidExpression("Cannot create {} predicate without a value",
                              ::iceberg::ToString(op));
+  }
+  if (std::ranges::any_of(values, &Literal::IsNaN)) [[unlikely]] {
+    return InvalidExpression(kNaNLiteralError);
   }
   return std::unique_ptr<UnboundPredicateImpl<B>>(
       new UnboundPredicateImpl<B>(op, std::move(term), std::move(values)));
@@ -555,6 +560,9 @@ Result<std::unique_ptr<BoundLiteralPredicate>> BoundLiteralPredicate::Make(
   if (!term) [[unlikely]] {
     return InvalidExpression("BoundLiteralPredicate cannot have null term");
   }
+  if (literal.IsNaN()) [[unlikely]] {
+    return InvalidExpression(kNaNLiteralError);
+  }
   return std::unique_ptr<BoundLiteralPredicate>(
       new BoundLiteralPredicate(op, std::move(term), std::move(literal)));
 }
@@ -697,6 +705,9 @@ Result<std::unique_ptr<BoundSetPredicate>> BoundSetPredicate::Make(
   if (!term) [[unlikely]] {
     return InvalidExpression("BoundSetPredicate cannot have null term");
   }
+  if (std::ranges::any_of(literals, &Literal::IsNaN)) [[unlikely]] {
+    return InvalidExpression(kNaNLiteralError);
+  }
   return std::unique_ptr<BoundSetPredicate>(
       new BoundSetPredicate(op, std::move(term), literals));
 }
@@ -705,6 +716,9 @@ Result<std::unique_ptr<BoundSetPredicate>> BoundSetPredicate::Make(
     Expression::Operation op, std::shared_ptr<BoundTerm> term, LiteralSet value_set) {
   if (!term) [[unlikely]] {
     return InvalidExpression("BoundSetPredicate cannot have null term");
+  }
+  if (std::ranges::any_of(value_set, &Literal::IsNaN)) [[unlikely]] {
+    return InvalidExpression(kNaNLiteralError);
   }
   return std::unique_ptr<BoundSetPredicate>(
       new BoundSetPredicate(op, std::move(term), std::move(value_set)));

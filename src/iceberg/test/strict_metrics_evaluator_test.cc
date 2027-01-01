@@ -1278,18 +1278,15 @@ TEST_F(StrictMetricsEvaluatorMigratedTest, NegativeNaNUpperBound) {
                      kRowsMightNotMatch, file);
   }
 
-  // With lower=10 and NaN upper, NotIn still use lower unless the set contains NaN.
+  // With a NaN upper bound, NotIn can still use the lower bound.
   for (double upper : {double_nan, -double_nan}) {
     auto file = make_file(14, Literal::Double(10.0), Literal::Double(upper));
     ExpectShouldRead(
         Expressions::NotIn("no_nan_stats", {Literal::Double(1.0), Literal::Double(2.0)}),
         kRowsMustMatch, file);
-    ExpectShouldRead(Expressions::NotIn("no_nan_stats", {Literal::Double(1.0),
-                                                         Literal::Double(double_nan)}),
-                     kRowsMightNotMatch, file);
-    ExpectShouldRead(Expressions::NotIn("no_nan_stats", {Literal::Double(1.0),
-                                                         Literal::Double(-double_nan)}),
-                     kRowsMightNotMatch, file);
+    ExpectShouldRead(
+        Expressions::NotIn("no_nan_stats", {Literal::Double(1.0), Literal::Double(10.0)}),
+        kRowsMightNotMatch, file);
   }
 }
 

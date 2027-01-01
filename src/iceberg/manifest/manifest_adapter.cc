@@ -17,7 +17,9 @@
  * under the License.
  */
 
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include <nanoarrow/nanoarrow.h>
@@ -40,6 +42,74 @@ constexpr int64_t kBlockSizeInBytesV1 = 64 * 1024 * 1024L;
 constexpr int32_t kBlockSizeInBytesFieldId = 105;
 
 }  // namespace
+
+namespace internal {
+
+Result<bool> AppendDataFileField(ArrowArray* array, int32_t field_id,
+                                 const DataFile& file) {
+  switch (field_id) {
+    case DataFile::kContentFieldId:
+      ICEBERG_RETURN_UNEXPECTED(AppendInt(array, static_cast<int64_t>(file.content)));
+      break;
+    case DataFile::kFilePathFieldId:
+      ICEBERG_RETURN_UNEXPECTED(AppendString(array, file.file_path));
+      break;
+    case DataFile::kRecordCountFieldId:
+      ICEBERG_RETURN_UNEXPECTED(AppendInt(array, file.record_count));
+      break;
+    case DataFile::kFileSizeFieldId:
+      ICEBERG_RETURN_UNEXPECTED(AppendInt(array, file.file_size_in_bytes));
+      break;
+    case DataFile::kColumnSizesFieldId:
+      ICEBERG_RETURN_UNEXPECTED(AppendIntMap(array, file.column_sizes));
+      break;
+    case DataFile::kValueCountsFieldId:
+      ICEBERG_RETURN_UNEXPECTED(AppendIntMap(array, file.value_counts));
+      break;
+    case DataFile::kNullValueCountsFieldId:
+      ICEBERG_RETURN_UNEXPECTED(AppendIntMap(array, file.null_value_counts));
+      break;
+    case DataFile::kNanValueCountsFieldId:
+      ICEBERG_RETURN_UNEXPECTED(AppendIntMap(array, file.nan_value_counts));
+      break;
+    case DataFile::kLowerBoundsFieldId:
+      ICEBERG_RETURN_UNEXPECTED(AppendBinaryMap(array, file.lower_bounds));
+      break;
+    case DataFile::kUpperBoundsFieldId:
+      ICEBERG_RETURN_UNEXPECTED(AppendBinaryMap(array, file.upper_bounds));
+      break;
+    case DataFile::kKeyMetadataFieldId:
+      if (file.key_metadata.empty()) {
+        ICEBERG_RETURN_UNEXPECTED(AppendNull(array));
+      } else {
+        ICEBERG_RETURN_UNEXPECTED(AppendBytes(array, file.key_metadata));
+      }
+      break;
+    case DataFile::kSplitOffsetsFieldId:
+      ICEBERG_RETURN_UNEXPECTED(AppendIntList(array, file.split_offsets));
+      break;
+    case DataFile::kEqualityIdsFieldId:
+      ICEBERG_RETURN_UNEXPECTED(AppendIntList(array, file.equality_ids));
+      break;
+    case DataFile::kSortOrderIdFieldId:
+      ICEBERG_RETURN_UNEXPECTED(AppendOptionalInt(array, file.sort_order_id));
+      break;
+    case DataFile::kFirstRowIdFieldId:
+      ICEBERG_RETURN_UNEXPECTED(AppendOptionalInt(array, file.first_row_id));
+      break;
+    case DataFile::kContentOffsetFieldId:
+      ICEBERG_RETURN_UNEXPECTED(AppendOptionalInt(array, file.content_offset));
+      break;
+    case DataFile::kContentSizeFieldId:
+      ICEBERG_RETURN_UNEXPECTED(AppendOptionalInt(array, file.content_size_in_bytes));
+      break;
+    default:
+      return false;
+  }
+  return true;
+}
+
+}  // namespace internal
 
 Status ManifestAdapter::StartAppending() {
   if (size_ > 0) {
@@ -92,13 +162,6 @@ Status ManifestEntryAdapter::AppendDataFile(
     auto child_array = array->children[i];
 
     switch (field.field_id()) {
-      case DataFile::kContentFieldId:  // optional int32
-        ICEBERG_RETURN_UNEXPECTED(
-            AppendInt(child_array, static_cast<int64_t>(file.content)));
-        break;
-      case DataFile::kFilePathFieldId:  // required string
-        ICEBERG_RETURN_UNEXPECTED(AppendString(child_array, file.file_path));
-        break;
       case DataFile::kFileFormatFieldId:  // required string
         ICEBERG_RETURN_UNEXPECTED(AppendString(child_array, ToString(file.file_format)));
         break;
@@ -107,61 +170,9 @@ Status ManifestEntryAdapter::AppendDataFile(
         ICEBERG_RETURN_UNEXPECTED(
             AppendPartitionValues(child_array, *partition_type, file.partition));
       } break;
-      case DataFile::kRecordCountFieldId:  // required int64
-        ICEBERG_RETURN_UNEXPECTED(AppendInt(child_array, file.record_count));
-        break;
-      case DataFile::kFileSizeFieldId:  // required int64
-        ICEBERG_RETURN_UNEXPECTED(AppendInt(child_array, file.file_size_in_bytes));
-        break;
       case kBlockSizeInBytesFieldId:  // compatible with v1
         // always 64MB for v1
         ICEBERG_RETURN_UNEXPECTED(AppendInt(child_array, kBlockSizeInBytesV1));
-        break;
-      case DataFile::kColumnSizesFieldId:  // optional map
-        ICEBERG_RETURN_UNEXPECTED(AppendIntMap(child_array, file.column_sizes));
-        break;
-      case DataFile::kValueCountsFieldId:  // optional map
-        ICEBERG_RETURN_UNEXPECTED(AppendIntMap(child_array, file.value_counts));
-        break;
-      case DataFile::kNullValueCountsFieldId:  // optional map
-        ICEBERG_RETURN_UNEXPECTED(AppendIntMap(child_array, file.null_value_counts));
-        break;
-      case DataFile::kNanValueCountsFieldId:  // optional map
-        ICEBERG_RETURN_UNEXPECTED(AppendIntMap(child_array, file.nan_value_counts));
-        break;
-      case DataFile::kLowerBoundsFieldId:  // optional map
-        ICEBERG_RETURN_UNEXPECTED(AppendBinaryMap(child_array, file.lower_bounds));
-        break;
-      case DataFile::kUpperBoundsFieldId:  // optional map
-        ICEBERG_RETURN_UNEXPECTED(AppendBinaryMap(child_array, file.upper_bounds));
-        break;
-      case DataFile::kKeyMetadataFieldId:  // optional binary
-        if (!file.key_metadata.empty()) {
-          ICEBERG_RETURN_UNEXPECTED(AppendBytes(child_array, file.key_metadata));
-        } else {
-          ICEBERG_RETURN_UNEXPECTED(AppendNull(child_array));
-        }
-        break;
-      case DataFile::kSplitOffsetsFieldId:  // optional list
-        ICEBERG_RETURN_UNEXPECTED(AppendIntList(child_array, file.split_offsets));
-        break;
-      case DataFile::kEqualityIdsFieldId:  // optional list
-        ICEBERG_RETURN_UNEXPECTED(AppendIntList(child_array, file.equality_ids));
-        break;
-      case DataFile::kSortOrderIdFieldId:  // optional int32
-        if (file.sort_order_id.has_value()) {
-          ICEBERG_RETURN_UNEXPECTED(
-              AppendInt(child_array, static_cast<int64_t>(file.sort_order_id.value())));
-        } else {
-          ICEBERG_RETURN_UNEXPECTED(AppendNull(child_array));
-        }
-        break;
-      case DataFile::kFirstRowIdFieldId:  // optional int64
-        if (file.first_row_id.has_value()) {
-          ICEBERG_RETURN_UNEXPECTED(AppendInt(child_array, file.first_row_id.value()));
-        } else {
-          ICEBERG_RETURN_UNEXPECTED(AppendNull(child_array));
-        }
         break;
       case DataFile::kReferencedDataFileFieldId: {  // optional string
         ICEBERG_ASSIGN_OR_RAISE(auto referenced_data_file, GetReferenceDataFile(file));
@@ -173,23 +184,14 @@ Status ManifestEntryAdapter::AppendDataFile(
         }
         break;
       }
-      case DataFile::kContentOffsetFieldId:  // optional int64
-        if (file.content_offset.has_value()) {
-          ICEBERG_RETURN_UNEXPECTED(AppendInt(child_array, file.content_offset.value()));
-        } else {
-          ICEBERG_RETURN_UNEXPECTED(AppendNull(child_array));
+      default: {
+        ICEBERG_ASSIGN_OR_RAISE(bool appended, internal::AppendDataFileField(
+                                                   child_array, field.field_id(), file));
+        if (!appended) {
+          return InvalidManifest("Unknown data file field id: {} ", field.field_id());
         }
         break;
-      case DataFile::kContentSizeFieldId:  // optional int64
-        if (file.content_size_in_bytes.has_value()) {
-          ICEBERG_RETURN_UNEXPECTED(
-              AppendInt(child_array, file.content_size_in_bytes.value()));
-        } else {
-          ICEBERG_RETURN_UNEXPECTED(AppendNull(child_array));
-        }
-        break;
-      default:
-        return InvalidManifest("Unknown data file field id: {} ", field.field_id());
+      }
     }
   }
   ICEBERG_NANOARROW_RETURN_UNEXPECTED(ArrowArrayFinishElement(array));

@@ -155,9 +155,13 @@ ObjectStoreLocationProvider::ObjectStoreLocationProvider(
   storage_location_ =
       LocationUtil::StripTrailingSlash(DataLocation(properties, location));
 
-  // If the storage location is within the table prefix, don't add table and database name
-  // context
-  if (!storage_location_.starts_with(location)) {
+  // Omit the table and database context only for the table location or a descendant.
+  const bool within_table =
+      storage_location_ == location ||
+      (storage_location_.size() > location.size() &&
+       storage_location_.starts_with(location) &&
+       (location.ends_with('/') || storage_location_[location.size()] == '/'));
+  if (!within_table) {
     context_ = PathContext(location);
   }
 }

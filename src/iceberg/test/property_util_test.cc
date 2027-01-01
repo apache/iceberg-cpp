@@ -65,6 +65,10 @@ TEST(PropertyUtilTest, ReadsSignedIntegers) {
   using ::testing::Eq;
   EXPECT_THAT(PropertyUtil::PropertyAsInt32({}, kKey, 7), HasValue(Eq(7)));
   EXPECT_THAT(PropertyUtil::PropertyAsInt64({}, kKey, 8), HasValue(Eq(8)));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt64(Properties("0"), kKey, 8), HasValue(Eq(0)));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt64(Properties("-1"), kKey, 8), HasValue(Eq(-1)));
+  EXPECT_THAT(PropertyUtil::PropertyAsInt64(Properties("4294967296"), kKey, 8),
+              HasValue(Eq(4294967296LL)));
   EXPECT_THAT(PropertyUtil::PropertyAsInt32(Properties("+2147483647"), kKey, 0),
               HasValue(Eq(INT32_MAX)));
   EXPECT_THAT(PropertyUtil::PropertyAsInt32(Properties("-2147483648"), kKey, 0),
@@ -77,8 +81,9 @@ TEST(PropertyUtilTest, ReadsSignedIntegers) {
 
 TEST(PropertyUtilTest, InvalidIntegersReportOnlyThePropertyName) {
   const auto check = [](auto read) {
-    for (const char* value : {"", "+", "+-0", "++1", "1.5", "1secret", " 1",
-                              "+9223372036854775808", "-9223372036854775809"}) {
+    for (const char* value :
+         {"", "+", "+-0", "++1", "1.5", "1secret", " 1", "12MB", "9223372036854775808",
+          "+9223372036854775808", "-9223372036854775809"}) {
       SCOPED_TRACE(value);
       auto result = read(Properties(value), kKey, 0);
       ASSERT_THAT(result, IsError(ErrorKind::kInvalidArgument));

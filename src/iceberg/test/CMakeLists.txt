@@ -248,14 +248,15 @@ if(ICEBERG_BUILD_BUNDLE)
   add_iceberg_test(metadata_table_test
                    USE_BUNDLE
                    SOURCES
+                   inspect/files_table_test.cc
+                   inspect/history_table_test.cc
+                   inspect/manifests_table_test.cc
                    inspect/metadata_partition_util_test.cc
                    inspect/metadata_snapshot_scan_test.cc
-                   inspect/history_table_test.cc
                    inspect/metadata_table_test.cc
+                   inspect/partitions_table_test.cc
                    inspect/refs_table_test.cc
-                   inspect/snapshots_table_test.cc
-                   inspect/manifests_table_test.cc
-                   inspect/partitions_table_test.cc)
+                   inspect/snapshots_table_test.cc)
 
   add_iceberg_test(eval_expr_test
                    USE_BUNDLE
@@ -295,6 +296,7 @@ if(ICEBERG_BUILD_BUNDLE)
                      USE_BUNDLE
                      SOURCES
                      aes_gcm_test.cc
+                     encryption_read_test.cc
                      standard_encryption_manager_test.cc)
   endif()
 
@@ -375,6 +377,14 @@ if(ICEBERG_BUILD_SQL_CATALOG
     target_compile_options(sql_catalog_test PRIVATE /bigobj)
   endif()
   add_test(NAME sql_catalog_test COMMAND sql_catalog_test)
+endif()
+
+if(ICEBERG_BUILD_KMS)
+  add_iceberg_test(aws_key_management_client_test SOURCES
+                   aws_key_management_client_test.cc)
+  target_link_libraries(aws_key_management_client_test
+                        PRIVATE "$<IF:$<TARGET_EXISTS:iceberg_kms_static>,iceberg_kms_static,iceberg_kms_shared>"
+                                aws-cpp-sdk-core)
 endif()
 
 if(ICEBERG_BUILD_REST)

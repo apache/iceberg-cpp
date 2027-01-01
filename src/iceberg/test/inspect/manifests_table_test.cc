@@ -88,13 +88,7 @@ TEST_P(ManifestsTableTest, CountsMatchManifestContent) {
   auto delete_manifest = WriteDeleteManifest(
       GetParam(), 10, {MakeEntry(ManifestStatus::kAdded, 10, 1, std::move(delete_file))},
       unpartitioned_spec_);
-  auto snapshot = std::make_shared<Snapshot>(Snapshot{
-      .snapshot_id = 10,
-      .sequence_number = 1,
-      .timestamp_ms = TimePointMsFromUnixMs(1000),
-      .manifest_list =
-          WriteManifestList(GetParam(), 10, 0, 1, {data_manifest, delete_manifest}),
-  });
+  auto snapshot = SnapshotWith({data_manifest, delete_manifest});
   ICEBERG_UNWRAP_OR_FAIL(auto table, MakeTable({snapshot}, 10));
   ICEBERG_UNWRAP_OR_FAIL(auto manifests, ManifestsTable::Make(table));
   ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(manifests));
@@ -255,13 +249,7 @@ TEST_P(ManifestsTableTest, ManifestBoundsUsePromotedType) {
                                SchemaField::MakeRequired(2, "data", string())},
       1);
   auto new_manifest = write_manifest("long.parquet", Literal::Long(4294967296LL));
-  auto snapshot = std::make_shared<Snapshot>(Snapshot{
-      .snapshot_id = 10,
-      .sequence_number = 1,
-      .timestamp_ms = TimePointMsFromUnixMs(1000),
-      .manifest_list =
-          WriteManifestList(GetParam(), 10, 0, 1, {old_manifest, new_manifest}),
-  });
+  auto snapshot = SnapshotWith({old_manifest, new_manifest});
   auto metadata = MakeTableMetadata({snapshot}, 10);
   metadata->schemas.insert(metadata->schemas.begin(), original);
   metadata->partition_specs = {unpartitioned_spec_, spec};

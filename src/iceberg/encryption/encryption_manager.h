@@ -22,8 +22,10 @@
 /// \file iceberg/encryption/encryption_manager.h
 /// Table encryption manager interface and the registry that creates one.
 
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 #include "iceberg/encryption/type_fwd.h"
@@ -66,6 +68,13 @@ class ICEBERG_EXPORT EncryptionManager {
   /// \brief Batch variant of Encrypt(std::unique_ptr<OutputFile>).
   virtual Result<std::vector<std::unique_ptr<EncryptedOutputFile>>> Encrypt(
       std::vector<std::unique_ptr<OutputFile>> plain);
+
+  /// \brief Decrypt the key metadata of a snapshot's manifest list.
+  ///
+  /// `manifest_list_key_id` is the snapshot's `key-id`, which names an entry in the
+  /// table's `encryption-keys`. The default implementation returns NotSupported.
+  virtual Result<std::vector<uint8_t>> DecryptManifestListKeyMetadata(
+      std::string_view manifest_list_key_id);
 };
 
 /// \brief An EncryptionManager for unencrypted tables; wraps files without encrypting

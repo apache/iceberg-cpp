@@ -62,6 +62,7 @@ set(ICEBERG_SOURCES
     geospatial.cc
     incremental_append_scan.cc
     incremental_changelog_scan.cc
+    inspect/files_table.cc
     inspect/history_table.cc
     inspect/manifests_table.cc
     inspect/metadata_partition_util.cc
@@ -289,6 +290,7 @@ set(ICEBERG_DATA_SOURCES
     data/file_scan_task_reader.cc
     data/parallel_scan_reader.cc
     data/position_delete_writer.cc
+    data/rolling_file_writer.cc
     data/theta_sketch.cc
     data/writer.cc)
 
@@ -492,6 +494,10 @@ if(ICEBERG_BUILD_BUNDLE)
   add_subdirectory(arrow)
   add_subdirectory(avro)
   add_subdirectory(parquet)
+endif()
+
+if(ICEBERG_BUILD_KMS)
+  add_subdirectory(kms)
 endif()
 
 iceberg_install_cmake_package(iceberg iceberg_targets)

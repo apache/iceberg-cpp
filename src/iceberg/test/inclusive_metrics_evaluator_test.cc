@@ -953,15 +953,14 @@ TEST_F(InclusiveMetricsEvaluatorMigratedTest, InWithMissingLowerBound) {
           kRowsMightMatch, file);
 }
 
-TEST_F(InclusiveMetricsEvaluatorMigratedTest, InWithNaNAndMissingLowerBound) {
+TEST_F(InclusiveMetricsEvaluatorMigratedTest, InWithNaNUpperBoundAndMissingLowerBound) {
+  auto expr =
+      Expressions::In("some_nans", {Literal::Float(51.0F), Literal::Float(70.0F)});
   file1_->upper_bounds[8] = Literal::Float(50.0F).Serialize().value();
-  RunTest(
-      Expressions::In("some_nans", {Literal::Float(51.0F), Literal::Float(kFloatNan)}),
-      kRowsMightMatch, file1_);
+  RunTest(expr, kRowCannotMatch, file1_);
 
   file1_->upper_bounds[8] = Literal::Float(-kFloatNan).Serialize().value();
-  RunTest(Expressions::In("some_nans", {Literal::Float(51.0F), Literal::Float(70.0F)}),
-          kRowsMightMatch, file1_);
+  RunTest(expr, kRowsMightMatch, file1_);
 }
 
 TEST_F(InclusiveMetricsEvaluatorMigratedTest, IntegerNotInTest) {
