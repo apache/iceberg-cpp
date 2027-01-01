@@ -291,6 +291,7 @@ set(ICEBERG_DATA_SOURCES
     data/parallel_scan_reader.cc
     data/position_delete_writer.cc
     data/rolling_file_writer.cc
+    data/theta_sketch.cc
     data/writer.cc)
 
 set(ICEBERG_DATA_STATIC_BUILD_INTERFACE_LIBS)
@@ -321,8 +322,11 @@ add_iceberg_lib(iceberg_data
                 ${ICEBERG_DATA_SHARED_BUILD_INTERFACE_LIBS}
                 SHARED_PRIVATE_LINK_LIBS
                 Threads::Threads
+                iceberg_datasketches
                 STATIC_LINK_LIBS
                 ${ICEBERG_DATA_STATIC_BUILD_INTERFACE_LIBS}
+                STATIC_PRIVATE_LINK_LIBS
+                iceberg_datasketches
                 STATIC_INSTALL_INTERFACE_LIBS
                 ${ICEBERG_DATA_STATIC_INSTALL_INTERFACE_LIBS}
                 SHARED_INSTALL_INTERFACE_LIBS
