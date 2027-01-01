@@ -21,6 +21,7 @@
 #include <format>
 #include <initializer_list>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -648,6 +649,105 @@ class AvroReaderParameterizedTest : public AvroReaderTest,
     return ReaderFactoryRegistry::Open(FileFormatType::kAvro, options);
   }
 };
+
+TEST_P(AvroReaderParameterizedTest, PropagatesReadErrors) {
+  // The Avro buffer size determines where the second read fails.
+  class FailingStream : public test::StdSeekableInputStream {
+   public:
+    using StdSeekableInputStream::StdSeekableInputStream;
+
+    Result<int64_t> Read(std::span<std::byte> out) override {
+      if (++reads_ == 2) {
+        return IOError("injected read failure");
+      }
+      return StdSeekableInputStream::Read(out);
+    }
+
+   private:
+    int reads_ = 0;
+  };
+
+  class FailingInputFile : public test::StdInputFile {
+   public:
+    using StdInputFile::StdInputFile;
+
+    Result<std::unique_ptr<SeekableInputStream>> Open() override {
+      return std::make_unique<FailingStream>(std::string(location()));
+    }
+  };
+
+  class FailingFileIO : public test::StdFileIO {
+   public:
+    using StdFileIO::NewInputFile;
+
+    Result<std::unique_ptr<InputFile>> NewInputFile(std::string location) override {
+      return std::make_unique<FailingInputFile>(std::move(location));
+    }
+  };
+
+  const auto path = CreateNewTempFilePathWithSuffix(".avro");
+  const auto file_schema = ::avro::compileJsonSchemaFromString(R"({
+    "type": "record", "name": "row",
+    "fields": [{"name": "id", "type": "int", "field-id": 1}]
+  })");
+  ::avro::DataFileWriter<::avro::GenericDatum> writer(path.c_str(), file_schema);
+  ::avro::GenericDatum row(file_schema);
+  auto& id = row.value<::avro::GenericRecord>().fieldAt(0).value<int32_t>();
+  const int64_t first_block = writer.getCurrentBlockStart();
+  id = 1234;
+  writer.write(row);
+  writer.flush();
+  const int64_t second_block = writer.getCurrentBlockStart();
+  id = 5678;
+  writer.write(row);
+  writer.close();
+
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeRequired(1, "id", int32())});
+  ReaderOptions options{
+      .path = path, .io = std::make_shared<FailingFileIO>(), .projection = schema};
+  options.properties.Set(ReaderProperties::kAvroSkipDatum, skip_datum_);
+  options.properties.Set(ReaderProperties::kBatchSize, int64_t{1});
+  auto open = [&](int64_t buffer_size) {
+    options.properties.Set(ReaderProperties::kAvroBufferSize, buffer_size);
+    return ReaderFactoryRegistry::Open(FileFormatType::kAvro, options);
+  };
+  const auto read_error = ::testing::AllOf(IsError(ErrorKind::kIOError),
+                                           HasErrorMessage("injected read failure"));
+  EXPECT_THAT(open(first_block), read_error);
+
+  ICEBERG_UNWRAP_OR_FAIL(auto reader, open(second_block));
+  ASSERT_NO_FATAL_FAILURE(VerifyNextBatch(*reader, "[[1234]]"));
+  EXPECT_THAT(reader->Next(), read_error);
+
+  // Stop one byte before the end of the first record, before the sync marker.
+  ICEBERG_UNWRAP_OR_FAIL(auto partial, open(second_block - ::avro::SyncSize - 1));
+  EXPECT_THAT(partial->Next(), read_error);
+
+  options.io = std::make_shared<test::StdFileIO>();
+  ICEBERG_UNWRAP_OR_FAIL(auto healthy, open(second_block));
+  ASSERT_NO_FATAL_FAILURE(VerifyNextBatch(*healthy, "[[1234]]"));
+  ASSERT_NO_FATAL_FAILURE(VerifyNextBatch(*healthy, "[[5678]]"));
+  VerifyExhausted(*healthy);
+}
+
+TEST_P(AvroReaderParameterizedTest, ReportsInvalidAvroData) {
+  auto schema = std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeRequired(1, "id", int32())});
+  ReaderOptions options{.path = temp_avro_file_, .io = file_io_, .projection = schema};
+  options.properties.Set(ReaderProperties::kAvroSkipDatum, skip_datum_);
+  ASSERT_THAT(file_io_->WriteFile(temp_avro_file_, "bad magic"), IsOk());
+  EXPECT_THAT(ReaderFactoryRegistry::Open(FileFormatType::kAvro, options),
+              IsError(ErrorKind::kInvalid));
+
+  ASSERT_NO_FATAL_FAILURE(CreateSimpleAvroFile());
+  ICEBERG_UNWRAP_OR_FAIL(auto bytes, file_io_->ReadFile(temp_avro_file_, std::nullopt));
+  bytes.pop_back();  // Truncate the final sync marker.
+  ASSERT_THAT(file_io_->WriteFile(temp_avro_file_, bytes), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto reader,
+                         ReaderFactoryRegistry::Open(FileFormatType::kAvro, options));
+  EXPECT_THAT(reader->Next(), IsError(ErrorKind::kInvalid));
+}
 
 TEST_P(AvroReaderParameterizedTest, ReadWithNameMappingWithoutFieldIds) {
   CreateFileWithUnmappedColumn();
