@@ -381,9 +381,17 @@ endif()
 if(ICEBERG_BUILD_KMS)
   add_iceberg_test(aws_key_management_client_test SOURCES
                    aws_key_management_client_test.cc)
-  target_link_libraries(aws_key_management_client_test
-                        PRIVATE "$<IF:$<TARGET_EXISTS:iceberg_kms_static>,iceberg_kms_static,iceberg_kms_shared>"
-                                aws-cpp-sdk-core)
+  if(TARGET iceberg_kms_static)
+    target_link_libraries(aws_key_management_client_test PRIVATE iceberg_kms_static
+                                                                 aws-cpp-sdk-core)
+  else()
+    # The HTTP mock and KMS client must share the same AWS SDK instance.
+    target_sources(aws_key_management_client_test
+                   PRIVATE ../kms/aws_key_management_client.cc)
+    target_compile_definitions(aws_key_management_client_test PRIVATE ICEBERG_KMS_STATIC)
+    target_link_libraries(aws_key_management_client_test PRIVATE aws-cpp-sdk-kms
+                                                                 aws-cpp-sdk-core)
+  endif()
 endif()
 
 if(ICEBERG_BUILD_REST)

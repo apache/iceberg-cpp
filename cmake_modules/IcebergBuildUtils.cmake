@@ -61,6 +61,32 @@ function(iceberg_install_cmake_package PACKAGE_NAME EXPORT_NAME)
           FILE "${TARGETS_CMAKE}")
 endfunction()
 
+function(iceberg_configure_symbol_exports target)
+  if(NOT APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    return()
+  endif()
+
+  set(exports "${PROJECT_BINARY_DIR}/iceberg.exports")
+  get_property(option GLOBAL PROPERTY ICEBERG_EXPORT_OPTION)
+  if(NOT option)
+    # Match the Itanium ABI encoding of "iceberg" directly since some linkers
+    # cannot demangle constrained templates.
+    if(APPLE)
+      set(option "LINKER:-exported_symbols_list,${exports}")
+      set(symbols "*7iceberg*")
+    else()
+      set(option "LINKER:--version-script=${exports}")
+      set(symbols "{ global: *7iceberg*; local: *; };")
+    endif()
+    file(GENERATE
+         OUTPUT "${exports}"
+         CONTENT "${symbols}\n")
+    set_property(GLOBAL PROPERTY ICEBERG_EXPORT_OPTION "${option}")
+  endif()
+  target_link_options(${target} PRIVATE "${option}")
+  set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${exports}")
+endfunction()
+
 function(add_iceberg_lib LIB_NAME)
   set(options)
   set(one_value_args
@@ -181,6 +207,8 @@ function(add_iceberg_lib LIB_NAME)
                           PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET
                                                                 hidden
                                      VISIBILITY_INLINES_HIDDEN 1)
+
+    iceberg_configure_symbol_exports(${LIB_NAME}_shared)
 
     if(MSVC_TOOLCHAIN)
       target_compile_options(${LIB_NAME}_shared PRIVATE /bigobj)
