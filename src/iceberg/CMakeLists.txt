@@ -62,6 +62,7 @@ set(ICEBERG_SOURCES
     geospatial.cc
     incremental_append_scan.cc
     incremental_changelog_scan.cc
+    inspect/files_table.cc
     inspect/history_table.cc
     inspect/manifests_table.cc
     inspect/metadata_partition_util.cc

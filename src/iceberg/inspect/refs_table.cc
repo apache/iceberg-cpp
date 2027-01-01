@@ -68,13 +68,6 @@ struct RefRow {
   std::optional<int64_t> max_snapshot_age_ms;
 };
 
-Status AppendOptional(ArrowArray* array, const auto& value) {
-  if (!value.has_value()) {
-    return AppendNull(array);
-  }
-  return AppendInt(array, static_cast<int64_t>(*value));
-}
-
 constexpr std::array<internal::MetadataTableColumn<RefRow>, 6> kRefColumns = {
     {{.field_id = 1,
       .append = [](ArrowArray* column,
@@ -88,15 +81,15 @@ constexpr std::array<internal::MetadataTableColumn<RefRow>, 6> kRefColumns = {
      {.field_id = 4,
       .append =
           [](ArrowArray* column, const RefRow& row) {
-            return AppendOptional(column, row.max_ref_age_ms);
+            return AppendOptionalInt(column, row.max_ref_age_ms);
           }},
      {.field_id = 5,
       .append =
           [](ArrowArray* column, const RefRow& row) {
-            return AppendOptional(column, row.min_snapshots_to_keep);
+            return AppendOptionalInt(column, row.min_snapshots_to_keep);
           }},
      {.field_id = 6, .append = [](ArrowArray* column, const RefRow& row) {
-        return AppendOptional(column, row.max_snapshot_age_ms);
+        return AppendOptionalInt(column, row.max_snapshot_age_ms);
       }}}};
 
 }  // namespace

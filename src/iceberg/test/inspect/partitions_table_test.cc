@@ -49,17 +49,7 @@
 namespace iceberg {
 namespace {
 
-class PartitionsTableTest : public MetadataTableScanTestBase {
- protected:
-  std::shared_ptr<Snapshot> SnapshotWith(const std::vector<ManifestFile>& manifests) {
-    return std::make_shared<Snapshot>(Snapshot{
-        .snapshot_id = 10,
-        .sequence_number = 1,
-        .timestamp_ms = TimePointMsFromUnixMs(1000),
-        .manifest_list = WriteManifestList(GetParam(), 10, 0, 1, manifests),
-    });
-  }
-};
+class PartitionsTableTest : public MetadataTableScanTestBase {};
 
 TEST_P(PartitionsTableTest, Scan) {
   auto snapshot = MakeAppendSnapshotWithPartitionValues(
