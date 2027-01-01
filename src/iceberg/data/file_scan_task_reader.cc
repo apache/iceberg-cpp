@@ -31,6 +31,7 @@
 #include "iceberg/arrow_c_data_guard_internal.h"
 #include "iceberg/arrow_c_data_util_internal.h"
 #include "iceberg/data/delete_filter.h"
+#include "iceberg/encryption/encrypting_file_io_internal.h"
 #include "iceberg/expression/binder.h"
 #include "iceberg/expression/evaluator.h"
 #include "iceberg/file_reader.h"
@@ -87,6 +88,17 @@ Result<ReaderOptions> MakeReaderOptions(
     std::optional<int64_t> data_sequence_number) {
   const auto& data_file = *task.data_file();
   ICEBERG_ASSIGN_OR_RAISE(auto id_to_constant, IdentityPartitionConstants(task));
+  std::vector<uint8_t> parquet_key_metadata;
+  if (!data_file.key_metadata.empty()) {
+    if (data_file.file_format == FileFormatType::kParquet) {
+      // Parquet files use Parquet modular encryption.
+      parquet_key_metadata = data_file.key_metadata;
+    } else {
+      // Other formats are AES GCM streams.
+      ICEBERG_ASSIGN_OR_RAISE(
+          io, internal::FileIOForFile(io, data_file.file_path, data_file.key_metadata));
+    }
+  }
   // TODO(gangwu): Support projection of _spec_id and the table-wide _partition struct.
   return ReaderOptions{
       .path = data_file.file_path,
@@ -102,6 +114,7 @@ Result<ReaderOptions> MakeReaderOptions(
       .name_mapping = std::move(name_mapping),
       .first_row_id = first_row_id,
       .data_sequence_number = data_sequence_number,
+      .key_metadata = std::move(parquet_key_metadata),
       .properties = std::move(properties),
       .id_to_constant = std::move(id_to_constant),
   };
