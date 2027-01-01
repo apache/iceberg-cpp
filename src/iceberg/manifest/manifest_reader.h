@@ -174,11 +174,24 @@ class ICEBERG_EXPORT ManifestListReader {
   virtual Result<std::unordered_map<std::string, std::string>> Metadata() const = 0;
 
   /// \brief Creates a reader for the manifest list.
+  ///
+  /// This overload does not resolve a snapshot's encryption key ID. Use the
+  /// snapshot overload to read an encrypted manifest list.
   /// \param manifest_list_location Path to the manifest list file.
   /// \param file_io File IO implementation to use.
   /// \return A Result containing the reader or an error.
   static Result<std::unique_ptr<ManifestListReader>> Make(
       std::string_view manifest_list_location, std::shared_ptr<FileIO> file_io);
+
+  /// \brief Creates a reader for the manifest list of a snapshot.
+  ///
+  /// If the snapshot has an encryption `key-id`, `file_io` must be the table's
+  /// EncryptingFileIO, which decrypts the manifest list.
+  /// \param snapshot The snapshot.
+  /// \param file_io File IO implementation to use.
+  /// \return A Result containing the reader or an error.
+  static Result<std::unique_ptr<ManifestListReader>> Make(
+      const Snapshot& snapshot, std::shared_ptr<FileIO> file_io);
 };
 
 }  // namespace iceberg

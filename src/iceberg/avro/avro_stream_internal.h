@@ -22,7 +22,14 @@
 #include <arrow/io/interfaces.h>
 #include <avro/Stream.hh>
 
+#include "iceberg/exception.h"
+
 namespace iceberg::avro {
+
+class AvroIOError : public IcebergError {
+ public:
+  using IcebergError::IcebergError;
+};
 
 class AvroInputStream : public ::avro::SeekableInputStream {
  public:
@@ -32,8 +39,8 @@ class AvroInputStream : public ::avro::SeekableInputStream {
   ~AvroInputStream() override;
 
   /// \brief Returns some of available data.
-  /// \return true if some data is available, false if no more data is available or an
-  /// error has occurred.
+  /// \return true if data is available, false at EOF.
+  /// \throws AvroIOError if the underlying read fails.
   bool next(const uint8_t** data, size_t* len) override;
 
   /// \brief "Returns" back some of the data to the stream. The returned data must be less

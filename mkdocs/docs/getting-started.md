@@ -86,6 +86,7 @@ cmake --install build
 | `ICEBERG_SQL_SQLITE` | `OFF` | Build the SQLite connector for the SQL catalog |
 | `ICEBERG_SQL_POSTGRESQL` | `OFF` | Build the PostgreSQL connector for the SQL catalog |
 | `ICEBERG_SQL_MYSQL` | `OFF` | Build the MySQL connector for the SQL catalog |
+| `ICEBERG_BUILD_KMS` | `OFF` | Build the AWS KMS client (`iceberg_kms`) with a system AWS SDK 1.11.179 or later and its `kms` component |
 | `ICEBERG_ENABLE_ASAN` | `OFF` | Enable Address Sanitizer |
 | `ICEBERG_ENABLE_UBSAN` | `OFF` | Enable Undefined Behavior Sanitizer |
 
@@ -162,6 +163,7 @@ If you experience network issues when downloading dependencies, you can override
 | `ICEBERG_UTF8PROC_URL` | utf8proc tarball |
 | `ICEBERG_NLOHMANN_JSON_URL` | nlohmann-json tarball |
 | `ICEBERG_ZSTD_URL` | zstd tarball |
+| `ICEBERG_DATASKETCHES_URL` | Apache DataSketches C++ source zip |
 | `ICEBERG_CPR_URL` | cpr tarball |
 
 Example:

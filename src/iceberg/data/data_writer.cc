@@ -135,6 +135,7 @@ DataWriter::DataWriter(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 DataWriter::~DataWriter() = default;
 
 Result<std::unique_ptr<DataWriter>> DataWriter::Make(const DataWriterOptions& options) {
+  ICEBERG_PRECHECK(options.schema != nullptr, "Schema cannot be null");
   ICEBERG_ASSIGN_OR_RAISE(auto impl, Impl::Make(options));
   return std::unique_ptr<DataWriter>(new DataWriter(std::move(impl)));
 }

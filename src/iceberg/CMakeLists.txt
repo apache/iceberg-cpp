@@ -62,6 +62,7 @@ set(ICEBERG_SOURCES
     geospatial.cc
     incremental_append_scan.cc
     incremental_changelog_scan.cc
+    inspect/files_table.cc
     inspect/history_table.cc
     inspect/manifests_table.cc
     inspect/metadata_partition_util.cc
@@ -289,6 +290,8 @@ set(ICEBERG_DATA_SOURCES
     data/file_scan_task_reader.cc
     data/parallel_scan_reader.cc
     data/position_delete_writer.cc
+    data/rolling_file_writer.cc
+    data/theta_sketch.cc
     data/writer.cc)
 
 set(ICEBERG_DATA_STATIC_BUILD_INTERFACE_LIBS)
@@ -319,8 +322,11 @@ add_iceberg_lib(iceberg_data
                 ${ICEBERG_DATA_SHARED_BUILD_INTERFACE_LIBS}
                 SHARED_PRIVATE_LINK_LIBS
                 Threads::Threads
+                iceberg_datasketches
                 STATIC_LINK_LIBS
                 ${ICEBERG_DATA_STATIC_BUILD_INTERFACE_LIBS}
+                STATIC_PRIVATE_LINK_LIBS
+                iceberg_datasketches
                 STATIC_INSTALL_INTERFACE_LIBS
                 ${ICEBERG_DATA_STATIC_INSTALL_INTERFACE_LIBS}
                 SHARED_INSTALL_INTERFACE_LIBS
@@ -488,6 +494,10 @@ if(ICEBERG_BUILD_BUNDLE)
   add_subdirectory(arrow)
   add_subdirectory(avro)
   add_subdirectory(parquet)
+endif()
+
+if(ICEBERG_BUILD_KMS)
+  add_subdirectory(kms)
 endif()
 
 iceberg_install_cmake_package(iceberg iceberg_targets)

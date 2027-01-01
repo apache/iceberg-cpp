@@ -31,6 +31,7 @@
 #include <nanoarrow/nanoarrow.h>
 
 #include "iceberg/arrow_c_data_guard_internal.h"
+#include "iceberg/encryption/encrypting_file_io_internal.h"
 #include "iceberg/expression/expression.h"
 #include "iceberg/expression/projections.h"
 #include "iceberg/file_format.h"
@@ -43,6 +44,7 @@
 #include "iceberg/partition_spec.h"
 #include "iceberg/schema.h"
 #include "iceberg/schema_field.h"
+#include "iceberg/snapshot.h"
 #include "iceberg/type.h"
 #include "iceberg/util/checked_cast.h"
 #include "iceberg/util/content_file_util.h"
@@ -495,8 +497,7 @@ Status ParsePartitionValues(ArrowArrayView* view, int64_t row_idx,
 }
 
 Status ParseDataFile(const std::shared_ptr<StructType>& data_file_schema,
-                     ArrowArrayView* view, std::optional<int64_t>& first_row_id,
-                     bool is_committed, std::vector<ManifestEntry>& manifest_entries) {
+                     ArrowArrayView* view, std::vector<ManifestEntry>& manifest_entries) {
   ICEBERG_RETURN_UNEXPECTED(
       AssertViewTypeAndChildren(view, ArrowType::NANOARROW_TYPE_STRUCT,
                                 data_file_schema->fields().size(), "data_file"));
@@ -613,28 +614,11 @@ Status ParseDataFile(const std::shared_ptr<StructType>& data_file_schema,
             field_view, manifest_entries, proj_data_file(&DataFile::sort_order_id),
             field_name, required));
         break;
-      case DataFile::kFirstRowIdFieldId: {
+      case DataFile::kFirstRowIdFieldId:
         ICEBERG_RETURN_UNEXPECTED(ParseIntegerField(
             field_view, manifest_entries, proj_data_file(&DataFile::first_row_id),
             field_name, required));
-        if (first_row_id.has_value()) {
-          std::ranges::for_each(manifest_entries, [&first_row_id](ManifestEntry& entry) {
-            if (entry.status != ManifestStatus::kDeleted &&
-                !entry.data_file->first_row_id.has_value()) {
-              entry.data_file->first_row_id = first_row_id.value();
-              first_row_id = first_row_id.value() + entry.data_file->record_count;
-            }
-          });
-        } else if (is_committed) {
-          // data file's first_row_id is null when the manifest's first_row_id is null
-          std::ranges::for_each(
-              manifest_entries, [](auto& row_id) { row_id = std::nullopt; },
-              proj_data_file(&DataFile::first_row_id));
-        }
-        // Preserve firstRowId for entries in uncommitted manifests, including EXISTING
-        // entries that may be merged later
         break;
-      }
       case DataFile::kReferencedDataFileFieldId:
         ICEBERG_RETURN_UNEXPECTED(ParseStringField(
             field_view, manifest_entries, proj_data_file(&DataFile::referenced_data_file),
@@ -715,12 +699,29 @@ Result<std::vector<ManifestEntry>> ParseManifestEntry(
       case ManifestEntry::kDataFileFieldId: {
         auto data_file_schema =
             internal::checked_pointer_cast<StructType>(field->get().type());
-        ICEBERG_RETURN_UNEXPECTED(ParseDataFile(
-            data_file_schema, field_view, first_row_id, is_committed, manifest_entries));
+        ICEBERG_RETURN_UNEXPECTED(
+            ParseDataFile(data_file_schema, field_view, manifest_entries));
         break;
       }
       default:
         return InvalidManifest("Unsupported field: {} in manifest entry.", field_name);
+    }
+  }
+
+  // A projection can place record_count after first_row_id. Inherit row IDs only
+  // once the entry status and all data file fields have been parsed.
+  if (first_row_id.has_value()) {
+    for (auto& entry : manifest_entries) {
+      auto& file = *entry.data_file;
+      if (entry.IsAlive() && !file.first_row_id.has_value()) {
+        file.first_row_id = *first_row_id;
+        *first_row_id += file.record_count;
+      }
+    }
+  } else if (is_committed) {
+    // Uncommitted manifests may carry explicit row IDs for a later merge.
+    for (auto& entry : manifest_entries) {
+      entry.data_file->first_row_id.reset();
     }
   }
   return manifest_entries;
@@ -1175,6 +1176,18 @@ Result<std::unique_ptr<ManifestReader>> ManifestReader::Make(
       std::string(manifest_location), manifest_length, std::move(file_io),
       std::move(schema), std::move(spec), std::move(inheritable_metadata), first_row_id,
       is_committed);
+}
+
+Result<std::unique_ptr<ManifestListReader>> ManifestListReader::Make(
+    const Snapshot& snapshot, std::shared_ptr<FileIO> file_io) {
+  if (snapshot.root_manifest.has_value()) {
+    return NotSupported("Reading root manifests is not supported yet");
+  }
+  ICEBERG_PRECHECK(file_io != nullptr, "FileIO cannot be null to read manifest list");
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto manifest_list_io,
+      internal::FileIOForManifestList(file_io, snapshot.manifest_list, snapshot.key_id));
+  return Make(snapshot.manifest_list, std::move(manifest_list_io));
 }
 
 Result<std::unique_ptr<ManifestListReader>> ManifestListReader::Make(

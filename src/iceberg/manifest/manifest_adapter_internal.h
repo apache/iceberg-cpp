@@ -22,6 +22,7 @@
 /// \file iceberg/manifest/manifest_adapter_internal.h
 /// Base class for adapters handling v1/v2/v3/v4 manifest metadata.
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -32,6 +33,14 @@
 #include "iceberg/type_fwd.h"
 
 namespace iceberg {
+namespace internal {
+
+/// \brief Append one field encoded identically in manifests and the files table.
+/// Returns false without modifying the array if the caller must handle this field.
+Result<bool> AppendDataFileField(ArrowArray* array, int32_t field_id,
+                                 const DataFile& file);
+
+}  // namespace internal
 
 /// \brief Base class for appending manifest metadata to Arrow arrays.
 class ICEBERG_EXPORT ManifestAdapter {

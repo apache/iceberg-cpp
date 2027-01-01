@@ -53,6 +53,16 @@ if(NOT ICEBERG_AWSSDK_BUNDLED)
     list(APPEND ICEBERG_AWSSDK_COMPONENTS core)
   endif()
 endif()
+# The AWS KMS client needs the SDK's kms component, which the AWS SDK that Arrow
+# bundles for S3 does not build, so it always uses a system AWS SDK.
+if(ICEBERG_BUILD_KMS)
+  if(ICEBERG_AWSSDK_BUNDLED)
+    message(FATAL_ERROR "ICEBERG_BUILD_KMS requires a system AWS SDK with the kms component; "
+                        "set ICEBERG_BUNDLE_AWSSDK=OFF when building with ICEBERG_S3")
+  endif()
+  list(APPEND ICEBERG_AWSSDK_COMPONENTS core kms)
+  list(REMOVE_DUPLICATES ICEBERG_AWSSDK_COMPONENTS)
+endif()
 
 # ----------------------------------------------------------------------
 # AWS SDK for C++
@@ -61,7 +71,23 @@ function(resolve_aws_sdk_dependency)
   if(NOT ICEBERG_AWSSDK_COMPONENTS)
     return()
   endif()
-  find_package(AWSSDK REQUIRED COMPONENTS ${ICEBERG_AWSSDK_COMPONENTS})
+  set(aws_sdk_args COMPONENTS ${ICEBERG_AWSSDK_COMPONENTS})
+  if(ICEBERG_BUILD_KMS)
+    # KMS shares the SDK with other users. InitAPI/ShutdownAPI started
+    # counting references in 1.11.179.
+    list(PREPEND aws_sdk_args 1.11.179)
+    # AWSSDKConfig skips new components if the parent already found the SDK.
+    unset(AWSSDK_FOUND)
+  endif()
+  find_package(AWSSDK ${aws_sdk_args} REQUIRED)
+  # Only static KMS consumers need to link the SDK. S3 and SigV4 have their own
+  # public AWS dependencies.
+  if(ICEBERG_BUILD_KMS AND NOT ICEBERG_BUILD_STATIC)
+    if(NOT ICEBERG_S3 AND NOT ICEBERG_SIGV4)
+      return()
+    endif()
+    list(REMOVE_ITEM aws_sdk_args kms)
+  endif()
   list(APPEND ICEBERG_SYSTEM_DEPENDENCIES AWSSDK)
   set(ICEBERG_SYSTEM_DEPENDENCIES
       ${ICEBERG_SYSTEM_DEPENDENCIES}
@@ -69,7 +95,7 @@ function(resolve_aws_sdk_dependency)
   # Forwarded to find_dependency(AWSSDK ...) in iceberg-config.cmake.in so
   # downstream installed builds load the same AWS SDK targets.
   set(ICEBERG_FIND_EXTRA_ARGS_AWSSDK
-      "COMPONENTS;${ICEBERG_AWSSDK_COMPONENTS}"
+      "${aws_sdk_args}"
       PARENT_SCOPE)
 endfunction()
 
@@ -86,6 +112,7 @@ endfunction()
 # ICEBERG_UTF8PROC_URL       - utf8proc tarball URL
 # ICEBERG_NLOHMANN_JSON_URL  - nlohmann-json tarball URL
 # ICEBERG_ZSTD_URL           - zstd tarball URL
+# ICEBERG_DATASKETCHES_URL   - Apache DataSketches C++ source zip URL
 # ICEBERG_SPDLOG_URL         - spdlog git repository URL
 # ICEBERG_CPR_URL            - cpr git repository URL
 # ICEBERG_SQLPP23_URL        - sqlpp23 git repository URL
@@ -147,6 +174,21 @@ if(DEFINED ENV{ICEBERG_ZSTD_URL})
 else()
   set(ZSTD_SOURCE_URL
       "https://github.com/meta/zstd/releases/download/v${ICEBERG_ZSTD_BUILD_VERSION}/zstd-${ICEBERG_ZSTD_BUILD_VERSION}.tar.gz"
+  )
+endif()
+
+set(ICEBERG_DATASKETCHES_MIN_VERSION "5.3.0")
+set(ICEBERG_DATASKETCHES_BUILD_VERSION "5.3.1")
+set(ICEBERG_DATASKETCHES_BUILD_SHA256_CHECKSUM
+    "b143ad058ceb7b41a4e75d391b6d812b692646092a657e194de2eaaab65b0d68")
+
+if(DEFINED ENV{ICEBERG_DATASKETCHES_URL})
+  set(DATASKETCHES_SOURCE_URL "$ENV{ICEBERG_DATASKETCHES_URL}")
+else()
+  set(DATASKETCHES_SOURCE_URL
+      "https://www.apache.org/dyn/closer.lua?action=download&filename=/datasketches/cpp/${ICEBERG_DATASKETCHES_BUILD_VERSION}/apache-datasketches-cpp-${ICEBERG_DATASKETCHES_BUILD_VERSION}-src.zip"
+      "https://downloads.apache.org/datasketches/cpp/${ICEBERG_DATASKETCHES_BUILD_VERSION}/apache-datasketches-cpp-${ICEBERG_DATASKETCHES_BUILD_VERSION}-src.zip"
+      "https://archive.apache.org/dist/datasketches/cpp/${ICEBERG_DATASKETCHES_BUILD_VERSION}/apache-datasketches-cpp-${ICEBERG_DATASKETCHES_BUILD_VERSION}-src.zip"
   )
 endif()
 
@@ -1000,6 +1042,37 @@ function(resolve_zstd_dependency)
 endfunction()
 
 # ----------------------------------------------------------------------
+# Apache DataSketches
+
+function(resolve_datasketches_dependency)
+  prepare_fetchcontent()
+
+  # theta/include has no CMakeLists.txt, so FetchContent only downloads
+  # the sources.
+  fetchcontent_declare(iceberg_datasketches
+                       ${FC_DECLARE_COMMON_OPTIONS}
+                       URL ${DATASKETCHES_SOURCE_URL}
+                       URL_HASH "SHA256=${ICEBERG_DATASKETCHES_BUILD_SHA256_CHECKSUM}"
+                       SOURCE_SUBDIR
+                       theta/include
+                       FIND_PACKAGE_ARGS
+                       ${ICEBERG_DATASKETCHES_MIN_VERSION}
+                       NAMES
+                       DataSketches
+                       CONFIG)
+  fetchcontent_makeavailable(iceberg_datasketches)
+
+  add_library(iceberg_datasketches INTERFACE IMPORTED)
+  if(iceberg_datasketches_SOURCE_DIR)
+    target_include_directories(iceberg_datasketches
+                               INTERFACE ${iceberg_datasketches_SOURCE_DIR}/common/include
+                                         ${iceberg_datasketches_SOURCE_DIR}/theta/include)
+  else()
+    target_link_libraries(iceberg_datasketches INTERFACE datasketches)
+  endif()
+endfunction()
+
+# ----------------------------------------------------------------------
 # GoogleTest (tests only)
 #
 # GTest is only consumed by the unit tests; it is neither installed nor exported
@@ -1055,6 +1128,7 @@ resolve_nanoarrow_dependency()
 resolve_croaring_dependency()
 resolve_utf8proc_dependency()
 resolve_nlohmann_json_dependency()
+resolve_datasketches_dependency()
 if(ICEBERG_BUILD_BUNDLE AND ICEBERG_ENCRYPTION)
   resolve_openssl_for_encryption()
 endif()
@@ -1086,7 +1160,9 @@ if(ICEBERG_SPDLOG)
   resolve_spdlog_dependency()
 endif()
 
-if(ICEBERG_S3 OR ICEBERG_SIGV4)
+if(ICEBERG_S3
+   OR ICEBERG_SIGV4
+   OR ICEBERG_BUILD_KMS)
   if(ICEBERG_SIGV4 AND NOT ICEBERG_BUILD_REST)
     message(FATAL_ERROR "ICEBERG_SIGV4 requires ICEBERG_BUILD_REST to be ON")
   endif()
