@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "iceberg/encryption/encrypting_file_io_internal.h"
 #include "iceberg/file_reader.h"
 #include "iceberg/inheritable_metadata.h"
 #include "iceberg/manifest/manifest_entry.h"
@@ -37,11 +38,20 @@
 
 namespace iceberg {
 
+Result<std::shared_ptr<FileIO>> ManifestFileIO(const ManifestFile& manifest,
+                                               const std::shared_ptr<FileIO>& file_io) {
+  if (manifest.key_metadata.empty()) {
+    return file_io;
+  }
+  return internal::FileIOForFile(file_io, manifest.manifest_path, manifest.key_metadata);
+}
+
 Result<int8_t> ReadManifestFormatVersion(const ManifestFile& manifest,
                                          const std::shared_ptr<FileIO>& file_io) {
+  ICEBERG_ASSIGN_OR_RAISE(auto manifest_io, ManifestFileIO(manifest, file_io));
   ReaderOptions options{.path = manifest.manifest_path,
                         .length = manifest.manifest_length,
-                        .io = file_io,
+                        .io = std::move(manifest_io),
                         .projection = std::make_shared<Schema>(
                             std::vector<SchemaField>{ManifestEntry::kStatus})};
   ICEBERG_ASSIGN_OR_RAISE(auto reader,
@@ -70,11 +80,12 @@ Result<ManifestFile> CopyAppendManifest(
   // read first_row_id as null because this copies the incoming manifest before commit
   ICEBERG_ASSIGN_OR_RAISE(auto inheritable_metadata,
                           InheritableMetadataFactory::ForCopy(snapshot_id));
+  ICEBERG_ASSIGN_OR_RAISE(auto manifest_io, ManifestFileIO(manifest, file_io));
   ICEBERG_ASSIGN_OR_RAISE(
-      auto reader,
-      ManifestReader::Make(manifest.manifest_path, manifest.manifest_length, file_io,
-                           schema, spec, std::move(inheritable_metadata),
-                           /*first_row_id=*/std::nullopt));
+      auto reader, ManifestReader::Make(manifest.manifest_path, manifest.manifest_length,
+                                        std::move(manifest_io), schema, spec,
+                                        std::move(inheritable_metadata),
+                                        /*first_row_id=*/std::nullopt));
   ICEBERG_ASSIGN_OR_RAISE(auto entries, reader->Entries());
 
   // do not produce row IDs for the copy
@@ -105,11 +116,13 @@ Result<ManifestFile> CopyRewriteManifest(
                           ReadManifestFormatVersion(manifest, file_io));
   // Require explicit snapshot IDs and preserve them in the copied entries.
   ICEBERG_ASSIGN_OR_RAISE(auto inheritable_metadata, InheritableMetadataFactory::Empty());
+  ICEBERG_ASSIGN_OR_RAISE(auto manifest_io, ManifestFileIO(manifest, file_io));
   ICEBERG_ASSIGN_OR_RAISE(
-      auto reader, ManifestReader::Make(
-                       manifest.manifest_path, manifest.manifest_length, file_io, schema,
-                       spec, std::move(inheritable_metadata), manifest.first_row_id,
-                       /*is_committed=*/false));
+      auto reader,
+      ManifestReader::Make(manifest.manifest_path, manifest.manifest_length, manifest_io,
+                           schema, spec, std::move(inheritable_metadata),
+                           manifest.first_row_id,
+                           /*is_committed=*/false));
   ICEBERG_ASSIGN_OR_RAISE(auto entries, reader->Entries());
 
   ICEBERG_ASSIGN_OR_RAISE(

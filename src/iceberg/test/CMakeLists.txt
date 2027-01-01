@@ -275,6 +275,9 @@ if(ICEBERG_BUILD_BUNDLE)
                    manifest_reader_test.cc
                    manifest_writer_versions_test.cc
                    rolling_manifest_writer_test.cc)
+  if(ICEBERG_ENCRYPTION)
+    target_sources(manifest_test PRIVATE encrypted_manifest_test.cc)
+  endif()
 
   add_iceberg_test(parquet_test
                    USE_BUNDLE
