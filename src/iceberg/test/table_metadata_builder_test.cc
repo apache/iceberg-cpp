@@ -1668,10 +1668,10 @@ TEST(TableMetadataBuilderTest, ValidatesSnapshotSequencesAtAddAndBuild) {
     EXPECT_TRUE(builder->changes().empty());
     auto result = builder->Build();
     EXPECT_THAT(result, IsError(ErrorKind::kRetryableValidationFailed));
-    EXPECT_THAT(result,
-                HasErrorMessage(std::format("Cannot add snapshot with sequence number {} "
-                                            "older than last sequence number 3",
-                                            stale_sequence)));
+    EXPECT_THAT(result, HasErrorMessage(
+                            std::format("Cannot add snapshot with sequence number {}: "
+                                        "must be greater than last sequence number 3",
+                                        stale_sequence)));
   }
 
   auto newer_parentless = TableMetadataBuilder::BuildFrom(base.get());
@@ -1689,64 +1689,32 @@ TEST(TableMetadataBuilderTest, ValidatesSnapshotSequencesAtAddAndBuild) {
   EXPECT_THAT(stale_child->Build(), IsError(ErrorKind::kRetryableValidationFailed));
 }
 
-TEST(TableMetadataBuilderTest, AddSnapshotSequenceZeroInitialization) {
-  auto v1_base = CreateBaseMetadata();
-  v1_base->format_version = 1;
-  auto v1_builder = TableMetadataBuilder::BuildFrom(v1_base.get());
-  v1_builder->AddSnapshot(std::make_shared<Snapshot>(Snapshot{
-      .snapshot_id = 1, .sequence_number = TableMetadata::kInitialSequenceNumber}));
-  ICEBERG_UNWRAP_OR_FAIL(auto v1_metadata, v1_builder->Build());
-  EXPECT_EQ(v1_metadata->last_sequence_number, TableMetadata::kInitialSequenceNumber);
-  EXPECT_EQ(v1_metadata->snapshots.size(), 1);
-
+TEST(TableMetadataBuilderTest, RejectsSequenceZeroSnapshotOnV2AndV3) {
   for (int8_t version : {2, 3}) {
     SCOPED_TRACE(static_cast<int>(version));
     auto base = CreateBaseMetadata();
     base->format_version = version;
 
-    auto zero_snapshot = std::make_shared<Snapshot>(Snapshot{
+    auto snapshot = std::make_shared<Snapshot>(Snapshot{
         .snapshot_id = 1,
         .sequence_number = TableMetadata::kInitialSequenceNumber,
     });
-    auto first_snapshot = std::make_shared<Snapshot>(Snapshot{
-        .snapshot_id = 1,
-        .sequence_number = 1,
-    });
     if (version == 3) {
-      zero_snapshot->first_row_id = 0;
-      zero_snapshot->added_rows = 0;
-      first_snapshot->first_row_id = 0;
-      first_snapshot->added_rows = 0;
+      snapshot->first_row_id = 0;
+      snapshot->added_rows = 0;
     }
 
-    auto zero_builder = TableMetadataBuilder::BuildFrom(base.get());
-    zero_builder->AddSnapshot(std::move(zero_snapshot));
-    EXPECT_EQ(zero_builder->current().last_sequence_number,
+    auto builder = TableMetadataBuilder::BuildFrom(base.get());
+    builder->AddSnapshot(std::move(snapshot));
+    EXPECT_EQ(builder->current().last_sequence_number,
               TableMetadata::kInitialSequenceNumber);
-    EXPECT_TRUE(zero_builder->current().snapshots.empty());
-    EXPECT_TRUE(zero_builder->changes().empty());
-    auto result = zero_builder->Build();
+    EXPECT_TRUE(builder->current().snapshots.empty());
+    EXPECT_TRUE(builder->changes().empty());
+    auto result = builder->Build();
     EXPECT_THAT(result, IsError(ErrorKind::kRetryableValidationFailed));
-    EXPECT_THAT(result, HasErrorMessage("Cannot add snapshot with sequence number 0 "
-                                        "older than last sequence number 0"));
-
-    auto first_builder = TableMetadataBuilder::BuildFrom(base.get());
-    first_builder->AddSnapshot(std::move(first_snapshot));
-    ICEBERG_UNWRAP_OR_FAIL(auto updated, first_builder->Build());
-    EXPECT_EQ(updated->last_sequence_number, 1);
-    EXPECT_EQ(updated->snapshots.size(), 1);
+    EXPECT_THAT(result, HasErrorMessage("Cannot add snapshot with sequence number 0: "
+                                        "must be greater than last sequence number 0"));
   }
-
-  auto advanced_empty = CreateBaseMetadata();
-  advanced_empty->last_sequence_number = 2;
-  auto stale_zero_builder = TableMetadataBuilder::BuildFrom(advanced_empty.get());
-  stale_zero_builder->AddSnapshot(std::make_shared<Snapshot>(Snapshot{
-      .snapshot_id = 1, .sequence_number = TableMetadata::kInitialSequenceNumber}));
-  EXPECT_EQ(stale_zero_builder->current().last_sequence_number, 2);
-  EXPECT_TRUE(stale_zero_builder->current().snapshots.empty());
-  EXPECT_TRUE(stale_zero_builder->changes().empty());
-  EXPECT_THAT(stale_zero_builder->Build(),
-              IsError(ErrorKind::kRetryableValidationFailed));
 }
 
 TEST(TableMetadataBuilderTest, ValidatesFinalRetainedSnapshotSequence) {

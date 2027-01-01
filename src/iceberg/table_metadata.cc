@@ -1217,7 +1217,8 @@ Status TableMetadataBuilder::Impl::AddSnapshot(std::shared_ptr<Snapshot> snapsho
   if (metadata_.format_version != 1 &&
       snapshot->sequence_number <= metadata_.last_sequence_number) {
     return RetryableValidationFailed(
-        "Cannot add snapshot with sequence number {} older than last sequence number {}",
+        "Cannot add snapshot with sequence number {}: "
+        "must be greater than last sequence number {}",
         snapshot->sequence_number, metadata_.last_sequence_number);
   }
   if (metadata_.format_version >= kMinFormatVersionMonotonicTimestamps &&

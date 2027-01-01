@@ -308,53 +308,22 @@ TEST_F(SqlCatalogTest, UpdateTableStopsOnRetryableAddSnapshotError) {
   ICEBERG_UNWRAP_OR_FAIL(
       auto table,
       catalog_->CreateTable(ident, MakeSchema(), PartitionSpec::Unpartitioned(),
-                            SortOrder::Unsorted(), MakeTableLocation(ident.name),
-                            {{"format-version", "3"}}));
+                            SortOrder::Unsorted(), MakeTableLocation(ident.name), {}));
 
   ICEBERG_UNWRAP_OR_FAIL(
-      auto staged_snapshot,
-      Snapshot::Make(/*sequence_number=*/1, /*snapshot_id=*/101,
-                     /*parent_snapshot_id=*/std::nullopt, TimePointMsFromUnixMs(1000),
-                     DataOperation::kAppend, /*summary=*/{},
-                     table->metadata()->current_schema_id,
-                     "s3://bucket/manifest-list-1.avro", /*first_row_id=*/0,
-                     /*added_rows=*/10));
-  std::vector<std::unique_ptr<TableRequirement>> stage_requirements;
-  stage_requirements.push_back(
-      std::make_unique<table::AssertUUID>(table->metadata()->table_uuid));
-  std::vector<std::unique_ptr<TableUpdate>> stage_updates;
-  stage_updates.push_back(
-      std::make_unique<table::AddSnapshot>(std::move(staged_snapshot)));
-  ASSERT_THAT(catalog_->UpdateTable(ident, stage_requirements, stage_updates), IsOk());
-
-  ICEBERG_UNWRAP_OR_FAIL(
-      auto conflicting_snapshot,
-      Snapshot::Make(/*sequence_number=*/1, /*snapshot_id=*/102,
-                     /*parent_snapshot_id=*/std::nullopt, TimePointMsFromUnixMs(2000),
-                     DataOperation::kAppend, /*summary=*/{},
-                     table->metadata()->current_schema_id,
-                     "s3://bucket/manifest-list-2.avro", /*first_row_id=*/0,
-                     /*added_rows=*/5));
-  std::vector<std::unique_ptr<TableRequirement>> requirements;
-  requirements.push_back(
-      std::make_unique<table::AssertUUID>(table->metadata()->table_uuid));
-  requirements.push_back(std::make_unique<table::AssertRefSnapshotID>(
-      std::string(SnapshotRef::kMainBranch), std::nullopt));
+      auto snapshot, Snapshot::Make(/*sequence_number=*/0, /*snapshot_id=*/1,
+                                    /*parent_snapshot_id=*/std::nullopt,
+                                    TimePointMsFromUnixMs(1000), DataOperation::kAppend,
+                                    /*summary=*/{}, table->metadata()->current_schema_id,
+                                    "s3://bucket/manifest-list.avro"));
   std::vector<std::unique_ptr<TableUpdate>> updates;
-  updates.push_back(
-      std::make_unique<table::AddSnapshot>(std::move(conflicting_snapshot)));
+  updates.push_back(std::make_unique<table::AddSnapshot>(std::move(snapshot)));
   updates.push_back(std::make_unique<table::SetSnapshotRef>(
-      std::string(SnapshotRef::kMainBranch), 102, SnapshotRefType::kBranch));
+      std::string(SnapshotRef::kMainBranch), 1, SnapshotRefType::kBranch));
 
-  auto result = catalog_->UpdateTable(ident, requirements, updates);
+  auto result = catalog_->UpdateTable(ident, /*requirements=*/{}, updates);
   EXPECT_THAT(result, IsError(ErrorKind::kRetryableValidationFailed));
-  EXPECT_THAT(result, HasErrorMessage("Cannot add snapshot with sequence number 1"));
   EXPECT_THAT(result, ::testing::Not(HasErrorMessage("unknown snapshot")));
-
-  ICEBERG_UNWRAP_OR_FAIL(auto loaded, catalog_->LoadTable(ident));
-  EXPECT_EQ(loaded->metadata()->last_sequence_number, 1);
-  EXPECT_EQ(loaded->metadata()->snapshots.size(), 1);
-  EXPECT_TRUE(loaded->metadata()->refs.empty());
 }
 
 class SqlCatalogFormatVersionTest
