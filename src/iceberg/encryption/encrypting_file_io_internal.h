@@ -44,4 +44,12 @@ ICEBERG_EXPORT Result<std::shared_ptr<FileIO>> FileIOForFile(
     const std::shared_ptr<FileIO>& io, std::string file_location,
     std::optional<std::span<const uint8_t>> key_metadata);
 
+/// \brief The FileIO a reader uses to open a snapshot's manifest list.
+///
+/// Without `key_id`, returns `io` itself. Otherwise, requires an EncryptingFileIO
+/// and returns a read-only view that decrypts only `manifest_list_location`.
+ICEBERG_EXPORT Result<std::shared_ptr<FileIO>> FileIOForManifestList(
+    const std::shared_ptr<FileIO>& io, const std::string& manifest_list_location,
+    const std::optional<std::string>& key_id);
+
 }  // namespace iceberg::internal

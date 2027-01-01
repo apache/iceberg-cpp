@@ -331,6 +331,11 @@ Result<SnapshotUpdate::ApplyResult> SnapshotUpdate::Apply() {
 
   ICEBERG_ASSIGN_OR_RAISE(auto parent_snapshot,
                           SnapshotUtil::OptionalLatestSnapshot(base(), target_branch_));
+  // Subclasses may write manifests during Apply, before the manifest list is written.
+  if (base().properties.configs().contains(TableProperties::kEncryptionTableKey.key()) ||
+      (parent_snapshot && parent_snapshot->key_id.has_value())) {
+    return NotSupported("Cannot write snapshots to encrypted tables yet");
+  }
 
   int64_t sequence_number = base().NextSequenceNumber();
   std::optional<int64_t> parent_snapshot_id =

@@ -18,11 +18,14 @@
  */
 #include "iceberg/snapshot.h"
 
+#include <memory>
 #include <string>
 
 #include <gtest/gtest.h>
 
+#include "iceberg/manifest/manifest_reader.h"
 #include "iceberg/test/matchers.h"
+#include "iceberg/test/mock_io.h"
 #include "iceberg/util/timepoint.h"
 
 namespace iceberg {
@@ -133,8 +136,18 @@ TEST_F(SnapshotTest, ReadingRootManifestsIsNotSupported) {
                     .added_rows = 10,
                     .root_manifest = "metadata/root.avro",
                     .root_size_in_bytes = 4096};
+  EXPECT_THAT(ManifestListReader::Make(snapshot, std::make_shared<MockFileIO>()),
+              IsError(ErrorKind::kNotSupported));
   EXPECT_THAT(SnapshotReader(&snapshot).Manifests(nullptr),
               IsError(ErrorKind::kNotSupported));
+}
+
+TEST_F(SnapshotTest, ReadingManifestListRequiresSnapshotAndFileIO) {
+  EXPECT_THAT(SnapshotReader(nullptr).Manifests(std::make_shared<MockFileIO>()),
+              IsError(ErrorKind::kInvalidArgument));
+  Snapshot snapshot{.manifest_list = "metadata/list.avro"};
+  EXPECT_THAT(SnapshotReader(&snapshot).Manifests(nullptr),
+              IsError(ErrorKind::kInvalidArgument));
 }
 
 }  // namespace iceberg

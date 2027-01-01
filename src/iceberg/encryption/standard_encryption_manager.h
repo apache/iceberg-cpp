@@ -84,7 +84,7 @@ class ICEBERG_BUNDLE_EXPORT StandardEncryptionManager : public EncryptionManager
       std::unique_ptr<OutputFile> plain) override;
 
   Result<std::vector<uint8_t>> DecryptManifestListKeyMetadata(
-      std::string_view manifest_list_key_id);
+      std::string_view manifest_list_key_id) override;
 
   Result<FileEncryptionKeys> RegisterKeyMetadata(
       const NativeEncryptionKeyMetadata& key_metadata);

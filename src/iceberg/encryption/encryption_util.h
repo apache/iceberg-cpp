@@ -20,8 +20,7 @@
 #pragma once
 
 /// \file iceberg/encryption/encryption_util.h
-/// Helpers that reach standard-specific encryption operations through the generic
-/// EncryptionManager interface, mirroring Java's EncryptionUtil.
+/// Helpers for working with a table's EncryptionManager.
 
 #include <cstdint>
 #include <memory>
@@ -35,7 +34,7 @@
 
 namespace iceberg {
 
-/// \brief Manager construction and standard-specific operations.
+/// \brief Manager construction and manifest list key metadata decryption.
 class ICEBERG_BUNDLE_EXPORT EncryptionUtil {
  public:
   /// \brief Select plaintext for an unencrypted table, or the registered factory when
@@ -49,7 +48,7 @@ class ICEBERG_BUNDLE_EXPORT EncryptionUtil {
 
   /// \brief Decrypt the manifest list key metadata referenced by a snapshot's `key-id`.
   ///
-  /// Fails with NotSupported if manager is not backed by StandardEncryptionManager.
+  /// Delegates to the supplied manager. The default implementation returns NotSupported.
   static Result<std::vector<uint8_t>> DecryptManifestListKeyMetadata(
       const std::shared_ptr<EncryptionManager>& manager,
       std::string_view manifest_list_key_id);

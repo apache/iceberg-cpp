@@ -197,6 +197,19 @@ TEST_F(SnapshotUpdateTest, StandaloneCommitRequiresSharedOwnership) {
   EXPECT_FALSE(ctx->transaction.has_value());
 }
 
+TEST_F(SnapshotUpdateTest, RejectsUpdateBeforeApplyWhenOnlyParentHasKeyId) {
+  RegisterTableFromResource("encryption/table/metadata/v5.metadata.json");
+  table_->metadata()->properties.Unset(TableProperties::kEncryptionTableKey);
+  ICEBERG_UNWRAP_OR_FAIL(auto parent, table_->current_snapshot());
+  ASSERT_TRUE(parent->key_id.has_value());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto ctx,
+                         TransactionContext::Make(table_, TransactionKind::kUpdate));
+  auto update = std::make_shared<TestSnapshotUpdate>(ctx);
+  EXPECT_THAT(update->Commit(), IsError(ErrorKind::kNotSupported));
+  EXPECT_EQ(update->applies, 0);
+}
+
 TEST_F(FastAppendTest, AppendDataFile) {
   std::shared_ptr<FastAppend> fast_append;
   ICEBERG_UNWRAP_OR_FAIL(fast_append, table_->NewFastAppend());
@@ -212,6 +225,20 @@ TEST_F(FastAppendTest, AppendDataFile) {
   EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kManifestsCreated), "1");
   EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kManifestsKept), "0");
   EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kManifestsReplaced), "0");
+}
+
+TEST_F(FastAppendTest, RejectsFirstAppendToEncryptedTable) {
+  RegisterTableFromResource("TableMetadataV3ValidMinimal.json");
+  table_->metadata()->properties.Set(TableProperties::kEncryptionTableKey,
+                                     std::string("keyA"));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto append, table_->NewFastAppend());
+  append->AppendFile(file_a_).DeleteWith([](const std::string& path) -> Status {
+    ADD_FAILURE() << "Unexpected staged file: " << path;
+    return {};
+  });
+  EXPECT_THAT(append->Commit(), IsError(ErrorKind::kNotSupported));
+  EXPECT_TRUE(ReloadMetadata()->snapshots.empty());
 }
 
 TEST_F(FastAppendTest, AppendMultipleDataFiles) {

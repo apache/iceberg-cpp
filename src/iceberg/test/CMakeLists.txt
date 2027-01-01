@@ -294,6 +294,7 @@ if(ICEBERG_BUILD_BUNDLE)
                      USE_BUNDLE
                      SOURCES
                      aes_gcm_test.cc
+                     encryption_read_test.cc
                      standard_encryption_manager_test.cc)
   endif()
 
