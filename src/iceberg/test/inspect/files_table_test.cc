@@ -22,7 +22,6 @@
 #include <chrono>
 #include <cstdint>
 #include <format>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -484,60 +483,6 @@ TEST_P(FilesTableTest, ProjectsRenamedFilePathAndReadableMetricsById) {
       std::static_pointer_cast<::arrow::Int64Array>(id->GetFieldByName("column_size"));
   ASSERT_TRUE(sizes->IsValid(0));
   EXPECT_EQ(sizes->Value(0), 42);
-}
-
-TEST_P(FilesTableTest, ReadableDateBoundsAreConvertedAfterTimestampPromotion) {
-  if (GetParam() < 3) {
-    GTEST_SKIP() << "Date promotion requires format version 3";
-  }
-  schema_ = std::make_shared<Schema>(
-      std::vector<SchemaField>{SchemaField::MakeOptional(1, "event_date", date())});
-  for (int32_t days : {7, std::numeric_limits<int32_t>::max()}) {
-    auto file = MakeDataFile("date.parquet");
-    ICEBERG_UNWRAP_OR_FAIL(auto bytes, Conversions::ToBytes(Literal::Date(days)));
-    file->lower_bounds.emplace(1, bytes);
-    file->upper_bounds.emplace(1, bytes);
-    auto manifest = WriteDataManifest(GetParam(), 10,
-                                      {MakeEntry(ManifestStatus::kAdded, 10, 1, file)});
-    auto snapshot = SnapshotWith({manifest});
-    for (bool nanos : {false, true}) {
-      SCOPED_TRACE(nanos ? "timestamp_ns" : "timestamp");
-      std::shared_ptr<Type> promoted_type = timestamp();
-      if (nanos) {
-        promoted_type = timestamp_ns();
-      }
-      auto metadata = MakeTableMetadata({snapshot}, 10);
-      auto promoted =
-          std::make_shared<Schema>(std::vector<SchemaField>{SchemaField::MakeOptional(
-                                       1, "event_date", promoted_type)},
-                                   1);
-      metadata->schemas = {schema_, promoted};
-      metadata->current_schema_id = 1;
-      metadata->partition_specs = {unpartitioned_spec_};
-      ICEBERG_UNWRAP_OR_FAIL(
-          auto table, Table::Make(TableIdentifier{.name = "table"}, metadata,
-                                  "s3://bucket/metadata.json", file_io_, catalog_));
-      ICEBERG_UNWRAP_OR_FAIL(auto files, FilesTable::Make(table));
-      ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(files));
-      auto batches = ReadAllBatches(std::move(stream));
-      if (days == std::numeric_limits<int32_t>::max()) {
-        EXPECT_THAT(batches, HasErrorMessage("outside"));
-        continue;
-      }
-      ASSERT_THAT(batches, IsOk());
-      ASSERT_EQ(batches->size(), 1);
-      auto metrics_column = (*batches)[0]->GetColumnByName("readable_metrics");
-      ASSERT_EQ(metrics_column->type_id(), ::arrow::Type::STRUCT);
-      auto metrics = std::static_pointer_cast<::arrow::StructArray>(metrics_column);
-      auto column = std::static_pointer_cast<::arrow::StructArray>(metrics->field(0));
-      for (const auto* name : {"lower_bound", "upper_bound"}) {
-        auto bound = column->GetFieldByName(name);
-        ASSERT_EQ(bound->type_id(), ::arrow::Type::TIMESTAMP);
-        auto timestamps = std::static_pointer_cast<::arrow::TimestampArray>(bound);
-        EXPECT_EQ(timestamps->Value(0), nanos ? 604800000000000LL : 604800000000LL);
-      }
-    }
-  }
 }
 
 INSTANTIATE_TEST_SUITE_P(FormatVersions, FilesTableTest, ::testing::Values(2, 3));

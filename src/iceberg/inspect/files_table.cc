@@ -31,7 +31,6 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include <nanoarrow/nanoarrow.h>
@@ -58,10 +57,8 @@
 #include "iceberg/util/checked_cast.h"
 #include "iceberg/util/conversions.h"
 #include "iceberg/util/macros.h"
-#include "iceberg/util/math_util_internal.h"
 #include "iceberg/util/stream.h"
 #include "iceberg/util/string_util.h"
-#include "iceberg/util/temporal_util.h"
 
 namespace iceberg {
 namespace {
@@ -133,21 +130,6 @@ Status AppendBound(ArrowArray* array,
     return AppendNull(array);
   }
   auto primitive = internal::checked_pointer_cast<PrimitiveType>(field.type());
-  // Four-byte bounds under a promoted timestamp still contain date values in days.
-  if (bound->second.size() == sizeof(int32_t) &&
-      (primitive->type_id() == TypeId::kTimestamp ||
-       primitive->type_id() == TypeId::kTimestampNs)) {
-    ICEBERG_ASSIGN_OR_RAISE(auto date_value,
-                            Conversions::FromBytes(date(), bound->second));
-    const int64_t days = std::get<int32_t>(date_value.value());
-    const auto units_per_day = primitive->type_id() == TypeId::kTimestampNs
-                                   ? internal::kNanosPerDay
-                                   : internal::kMicrosPerDay;
-    auto timestamp = MultiplyExact(days, units_per_day);
-    ICEBERG_PRECHECK(timestamp.has_value(), "Date bound {} is outside the {} range", days,
-                     primitive->ToString());
-    return AppendInt(array, *timestamp);
-  }
   ICEBERG_ASSIGN_OR_RAISE(auto literal,
                           Conversions::FromBytes(std::move(primitive), bound->second));
   return AppendLiteral(array, literal);
@@ -283,15 +265,15 @@ class FilesBatchSource final : public Stream<ArrowArray> {
           break;
         }
         const auto& manifest = manifests_.front();
-        ICEBERG_ASSIGN_OR_RAISE(spec_, context_.table_metadata->PartitionSpecById(
-                                           manifest.partition_spec_id));
+        ICEBERG_ASSIGN_OR_RAISE(auto spec, context_.table_metadata->PartitionSpecById(
+                                               manifest.partition_spec_id));
         if (partition_type_ != nullptr) {
           auto [projection, _] =
-              projections_.try_emplace(spec_->spec_id(), *partition_type_, *spec_);
+              projections_.try_emplace(spec->spec_id(), *partition_type_, *spec);
           projection_ = &projection->second;
         }
-        ICEBERG_ASSIGN_OR_RAISE(
-            auto reader, ManifestReader::Make(manifest, io_, table_schema_, spec_));
+        ICEBERG_ASSIGN_OR_RAISE(auto reader,
+                                ManifestReader::Make(manifest, io_, table_schema_, spec));
         ICEBERG_ASSIGN_OR_RAISE(entries_, reader->Select(columns_).LiveEntriesStream());
         manifests_ = manifests_.subspan(1);
       }
@@ -328,7 +310,6 @@ class FilesBatchSource final : public Stream<ArrowArray> {
   std::shared_ptr<StructType> partition_type_;
   std::unordered_map<int32_t, internal::PartitionProjection> projections_;
   const internal::PartitionProjection* projection_ = nullptr;
-  std::shared_ptr<PartitionSpec> spec_;
   ManifestEntryStreamPtr entries_;
 };
 
@@ -344,7 +325,7 @@ Status FilesBatchSource::AppendDataFile(ArrowRowBuilder& builder,
             AppendString(array, StringUtils::ToUpper(ToString(file.file_format))));
         break;
       case DataFile::kSpecIdFieldId:
-        ICEBERG_RETURN_UNEXPECTED(AppendInt(array, spec_->spec_id()));
+        ICEBERG_RETURN_UNEXPECTED(AppendOptionalInt(array, file.partition_spec_id));
         break;
       case DataFile::kPartitionFieldId: {
         ICEBERG_ASSIGN_OR_RAISE(auto projected, projection_->Project(file.partition));

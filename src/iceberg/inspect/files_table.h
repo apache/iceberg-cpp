@@ -34,6 +34,12 @@
 namespace iceberg {
 
 /// \brief Metadata table containing live data and delete files in a snapshot.
+///
+/// On the builder returned by NewScan(), use
+/// `builder->Select({"file_path", "readable_metrics"}).Build()` to read each
+/// file's path and per-column metrics. Select the entire `readable_metrics`
+/// struct. Its field ID depends on the schema, so for Project() look up the
+/// field with `files->schema()->FindFieldByName("readable_metrics")`.
 class ICEBERG_EXPORT FilesTable : public MetadataTable {
  public:
   static Result<std::unique_ptr<FilesTable>> Make(std::shared_ptr<const Table> table);
