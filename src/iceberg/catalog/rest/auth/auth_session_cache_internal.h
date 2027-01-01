@@ -158,4 +158,8 @@ class ICEBERG_REST_EXPORT AuthSessionCache
   std::chrono::milliseconds sweep_interval_{0};
 };
 
+/// Convert exceptions from user-provided code to errors even when bypassing the cache.
+Result<std::shared_ptr<AuthSession>> RunAuthSessionLoader(
+    const AuthSessionCache::Loader& loader);
+
 }  // namespace iceberg::rest::auth::internal

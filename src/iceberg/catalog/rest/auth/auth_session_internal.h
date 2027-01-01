@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -63,6 +64,37 @@ inline std::optional<std::chrono::steady_clock::time_point> TokenExpirationTime(
   return std::nullopt;
 }
 
+/// The grant a session may use to refresh its token, independent of scheduling.
+enum class RefreshMode { kDisabled, kTokenExchange, kClientCredentials };
+
+/// Client authentication for exchange recovery only. A child can share this
+/// without retaining its parent or exposing the credential through OAuth2Info().
+struct ExchangeRecoveryAuth {
+  /// Shared by all sessions inheriting this authentication, even across token rotations.
+  const uint64_t cache_id;
+  const std::string client_id;
+  const std::string client_secret;
+
+  ExchangeRecoveryAuth(const ExchangeRecoveryAuth&) = delete;
+  ExchangeRecoveryAuth& operator=(const ExchangeRecoveryAuth&) = delete;
+
+  static Result<std::shared_ptr<const ExchangeRecoveryAuth>> FromCredential(
+      const std::string& credential);
+
+  std::unordered_map<std::string, std::string> BasicAuthHeaders() const {
+    // RFC 6749 section 2.3.1 encodes each field before adding the Basic separator.
+    auto credential = UrlEncoder::EncodeFormComponent(client_id) + ":" +
+                      UrlEncoder::EncodeFormComponent(client_secret);
+    return {{"Authorization", "Basic " + Base64::Encode(credential)}};
+  }
+
+ private:
+  ExchangeRecoveryAuth(uint64_t id, const AuthProperties& properties)
+      : cache_id(id),
+        client_id(properties.client_id()),
+        client_secret(properties.client_secret()) {}
+};
+
 /// \brief Internal OAuth2 authentication session.
 class OAuth2Session final : public AuthSession,
                             public std::enable_shared_from_this<OAuth2Session> {
@@ -72,9 +104,9 @@ class OAuth2Session final : public AuthSession,
     std::string credential;
     std::string scope;
     std::unordered_map<std::string, std::string> optional_oauth_params;
-    /// The legacy public factory keeps client-credentials refresh.
-    bool exchange_enabled = false;
-    /// Borrowed executor for background refresh. Null disables refresh.
+    RefreshMode refresh_mode = RefreshMode::kDisabled;
+    std::shared_ptr<const ExchangeRecoveryAuth> recovery_auth;
+    /// Borrowed executor for background refresh. Null disables scheduling.
     Executor* refresh_executor = nullptr;
     /// Internal clock override for deterministic expiration tests.
     std::function<std::chrono::steady_clock::time_point()> now =
@@ -86,7 +118,14 @@ class OAuth2Session final : public AuthSession,
       std::shared_ptr<HttpClient> client,
       std::optional<std::chrono::steady_clock::time_point> token_request_started_at) {
     ICEBERG_PRECHECK(client != nullptr, "OAuth2 session HTTP client must not be null");
-    ICEBERG_ASSIGN_OR_RAISE(auto refresh_properties, MakeRefreshProperties(config));
+    AuthProperties refresh_properties;
+    if (config.refresh_mode == RefreshMode::kClientCredentials) {
+      ICEBERG_ASSIGN_OR_RAISE(refresh_properties, MakeRefreshProperties(config));
+    } else if (config.refresh_mode == RefreshMode::kTokenExchange &&
+               !config.recovery_auth && !config.credential.empty()) {
+      ICEBERG_ASSIGN_OR_RAISE(config.recovery_auth,
+                              ExchangeRecoveryAuth::FromCredential(config.credential));
+    }
     auto session = std::shared_ptr<OAuth2Session>(new OAuth2Session(
         std::move(config), std::move(refresh_properties), std::move(client)));
     session->SetInitialToken(initial_token, token_request_started_at);
@@ -141,6 +180,13 @@ class OAuth2Session final : public AuthSession,
     return expires_at_;
   }
 
+  /// \brief Allowed refresh grant, even when no background task is scheduled.
+  RefreshMode refresh_mode() const { return config_.refresh_mode; }
+
+  std::shared_ptr<const ExchangeRecoveryAuth> recovery_auth() const {
+    return config_.recovery_auth;
+  }
+
   /// \brief Whether this session will keep refreshing its token.
   ///
   /// False if expiration is unknown, refresh is disabled, was stopped by
@@ -158,7 +204,7 @@ class OAuth2Session final : public AuthSession,
       : config_(std::move(config)),
         refresh_properties_(std::move(refresh_properties)),
         client_(std::move(client)) {
-    if (config_.refresh_executor != nullptr) {
+    if (refresh_mode() != RefreshMode::kDisabled && config_.refresh_executor != nullptr) {
       scheduler_.emplace(*config_.refresh_executor);
     }
   }
@@ -277,22 +323,15 @@ class OAuth2Session final : public AuthSession,
     refresh_stopped_ = true;
   }
 
-  std::unordered_map<std::string, std::string> BasicAuthHeaders() const {
-    // RFC 6749 section 2.3.1 encodes each field before adding the Basic separator.
-    auto credential =
-        UrlEncoder::EncodeFormComponent(refresh_properties_.client_id()) + ":" +
-        UrlEncoder::EncodeFormComponent(refresh_properties_.client_secret());
-    return {{"Authorization", "Basic " + Base64::Encode(credential)}};
-  }
-
   Result<OAuthTokenResponse> FetchRefreshToken(const std::string& token,
                                                const std::string& issued_token_type,
                                                bool recover) {
     auto empty_session = AuthSession::MakeDefault({});
-    if (!config_.exchange_enabled) {
+    if (refresh_mode() == RefreshMode::kClientCredentials) {
       return OAuth2Util::FetchToken(*client_, *empty_session, refresh_properties_);
     }
-    auto headers = recover ? BasicAuthHeaders() : OAuth2Util::AuthHeaders(token);
+    auto headers = recover ? config_.recovery_auth->BasicAuthHeaders()
+                           : OAuth2Util::AuthHeaders(token);
     // Explicit request headers override any default Authorization on the client.
     // Keep the current token as subject, without a parent actor.
     ICEBERG_ASSIGN_OR_RAISE(
@@ -312,7 +351,7 @@ class OAuth2Session final : public AuthSession,
   Result<std::optional<std::chrono::milliseconds>> RefreshToken(bool recover = false) {
     {
       std::lock_guard lock(refresh_mutex_);
-      if (closed_) {
+      if (closed_ || refresh_mode() == RefreshMode::kDisabled) {
         return std::nullopt;
       }
     }
@@ -326,7 +365,8 @@ class OAuth2Session final : public AuthSession,
         recover = recover || (expires_at_ != std::chrono::steady_clock::time_point{} &&
                               expires_at_ <= config_.now());
       }
-      if (config_.exchange_enabled && recover && config_.credential.empty()) {
+      if (refresh_mode() == RefreshMode::kTokenExchange && recover &&
+          !config_.recovery_auth) {
         ICEBERG_LOG_WARN("Stopping OAuth2 token refresh: no credential available");
         return std::nullopt;
       }
@@ -420,13 +460,11 @@ class OAuth2Session final : public AuthSession,
   std::optional<::iceberg::internal::ScheduledExecutor> scheduler_;
 };
 
-/// Returns InvalidArgument if keep_refreshed is true without an executor.
+/// An executor is required only when scheduling is requested and the mode allows refresh.
 Result<std::shared_ptr<AuthSession>> MakeOAuth2Session(
-    const OAuthTokenResponse& initial_token, const std::string& token_endpoint,
-    const std::string& credential, const std::string& scope, bool keep_refreshed,
-    const std::unordered_map<std::string, std::string>& optional_oauth_params,
-    std::shared_ptr<HttpClient> client,
-    std::optional<std::chrono::steady_clock::time_point> token_request_started_at,
-    Executor* refresh_executor, bool exchange_enabled);
+    const OAuthTokenResponse& initial_token, OAuth2Session::Config config,
+    std::shared_ptr<HttpClient> client, bool schedule_refresh,
+    std::optional<std::chrono::steady_clock::time_point> token_request_started_at =
+        std::nullopt);
 
 }  // namespace iceberg::rest::auth::internal

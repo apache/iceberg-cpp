@@ -39,6 +39,7 @@ namespace iceberg::rest::auth {
 struct ICEBERG_REST_EXPORT OAuth2SessionInfo {
   std::string token;
   std::string issued_token_type;
+  /// The session's own credential. Token children keep inherited recovery auth private.
   std::string credential;
   std::string scope;
   std::string oauth2_server_uri;

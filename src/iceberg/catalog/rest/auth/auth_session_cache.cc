@@ -36,9 +36,12 @@ namespace {
 constexpr auto kMinSweepInterval = std::chrono::seconds(1);
 constexpr auto kMaxSweepInterval = std::chrono::minutes(1);
 
+}  // namespace
+
 // The loader may call user-provided code such as an HttpClient, which can throw.
 // Turning exceptions into errors lets Get() always clean up the loading slot.
-Result<std::shared_ptr<AuthSession>> RunLoader(const AuthSessionCache::Loader& loader) {
+Result<std::shared_ptr<AuthSession>> RunAuthSessionLoader(
+    const AuthSessionCache::Loader& loader) {
   try {
     return loader();
   } catch (const std::exception& e) {
@@ -47,8 +50,6 @@ Result<std::shared_ptr<AuthSession>> RunLoader(const AuthSessionCache::Loader& l
     return UnknownError("Auth session loader threw a non-standard exception");
   }
 }
-
-}  // namespace
 
 Result<std::shared_ptr<AuthSessionCache>> AuthSessionCache::Make(
     std::chrono::milliseconds session_timeout, RemovalListener on_removal, Clock clock) {
@@ -117,7 +118,7 @@ Result<std::shared_ptr<AuthSession>> AuthSessionCache::Get(const std::string& ke
 
   // Phase 2: Call loader (lock released)
   NotifyRemoved(removed);
-  auto result = RunLoader(loader);
+  auto result = RunAuthSessionLoader(loader);
   if (result.has_value() && result.value() == nullptr) {
     result = Invalid("Auth session loader returned a null session");
   }

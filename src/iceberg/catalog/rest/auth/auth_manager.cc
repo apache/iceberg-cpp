@@ -21,6 +21,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -42,6 +43,9 @@
 namespace iceberg::rest::auth {
 
 namespace {
+
+using internal::ExchangeRecoveryAuth;
+using internal::RefreshMode;
 
 constexpr std::string_view kAuthorizationHeader = "Authorization";
 
@@ -100,6 +104,12 @@ std::optional<ChildCredential> SelectChildCredential(
   return std::nullopt;
 }
 
+struct ParentSessionInfo {
+  OAuth2SessionInfo info;
+  std::shared_ptr<const ExchangeRecoveryAuth> recovery_auth;
+  bool cache_table_session = true;
+};
+
 /// \brief Actor token sent with a token exchange.
 struct ActorToken {
   std::string token;
@@ -124,18 +134,15 @@ void AppendCacheKeyPart(std::string& key, std::string_view part) {
 
 /// \brief Build the cache key of a table session.
 ///
-/// The key covers every input that determines how the session authenticates, so
-/// two table sessions are shared only when they would send the same credentials.
 /// With P(s) = "<byte length of s>:<s>", the formats are:
 ///
 ///   bearer token:   "tbl:" + P("token") + P(token)
 ///   token exchange: "tbl:" + P("exchange") + P(subject type) + P(subject)
 ///                          + P(actor type) + P(actor)
 ///
-/// A bearer token is sent as-is, so its key does not depend on the parent. An
-/// exchanged token also depends on the actor, the parent's token; the actor parts
-/// are empty when the parent has no token, matching the exchange request. The
-/// length prefix keeps the key unambiguous although token types contain ':'.
+/// Append P(recovery auth ID) when the child inherits recovery credentials.
+/// Parents sharing that auth can reuse the same table session without putting
+/// client secrets in the key.
 ///
 /// For example, bearer token "abc" gives "tbl:5:token3:abc", and JWT "eyJ.a.b"
 /// exchanged under the parent access token "tok" gives (on one line):
@@ -143,10 +150,11 @@ void AppendCacheKeyPart(std::string& key, std::string_view part) {
 ///   tbl:8:exchange36:urn:ietf:params:oauth:token-type:jwt7:eyJ.a.b
 ///   45:urn:ietf:params:oauth:token-type:access_token3:tok
 ///
-/// An empty token gives an empty key, which disables caching.
+/// Return an empty key to bypass caching when the token is empty or the
+/// parent's recovery auth must be reconstructed on every lookup.
 std::string TableCacheKey(const ChildCredential& credential,
-                          const OAuth2SessionInfo& parent_info) {
-  if (credential.value.empty()) {
+                          const ParentSessionInfo& parent) {
+  if (credential.value.empty() || !parent.cache_table_session) {
     return {};
   }
   std::string key = "tbl:";
@@ -154,21 +162,24 @@ std::string TableCacheKey(const ChildCredential& credential,
     case ChildCredential::Kind::kToken:
       AppendCacheKeyPart(key, "token");
       AppendCacheKeyPart(key, credential.value);
-      return key;
+      break;
     case ChildCredential::Kind::kTokenExchange: {
-      auto actor = ExchangeActor(parent_info);
+      auto actor = ExchangeActor(parent.info);
       AppendCacheKeyPart(key, "exchange");
       AppendCacheKeyPart(key, credential.token_type);
       AppendCacheKeyPart(key, credential.value);
       AppendCacheKeyPart(key, actor.has_value() ? actor->token_type : "");
       AppendCacheKeyPart(key, actor.has_value() ? actor->token : "");
-      return key;
+      break;
     }
     case ChildCredential::Kind::kCredential:
       // Table sessions never use a client credential.
       return {};
   }
-  std::unreachable();
+  if (parent.recovery_auth) {
+    AppendCacheKeyPart(key, std::to_string(parent.recovery_auth->cache_id));
+  }
+  return key;
 }
 
 /// \brief Parse auth.session-timeout-ms, returning an error for a malformed or
@@ -308,9 +319,15 @@ class OAuth2Manager : public AuthManager {
                      "OAuth2 catalog session HTTP client must not be null");
     refresh_client_ = std::move(shared_client);
 
-    // Initialize catalog-level configuration
-    keep_refreshed_ = config.keep_refreshed();
-    exchange_enabled_ = config.exchange_enabled();
+    // Only a session created with its own credential may repeat client_credentials.
+    // A direct or exchanged token may also have a credential for authenticating
+    // an exchange, but using it as a grant could change the session's identity.
+    token_refresh_mode_ = config.keep_refreshed() && config.exchange_enabled()
+                              ? RefreshMode::kTokenExchange
+                              : RefreshMode::kDisabled;
+    credential_refresh_mode_ = config.keep_refreshed() && !config.exchange_enabled()
+                                   ? RefreshMode::kClientCredentials
+                                   : token_refresh_mode_;
     ICEBERG_ASSIGN_OR_RAISE(session_timeout_, ParseSessionTimeout(config));
 
     // Create session cache
@@ -334,18 +351,14 @@ class OAuth2Manager : public AuthManager {
 
     // Reuse the token response and start time from the init phase.
     if (auth_response_.has_value()) {
-      return MakeSession(*auth_response_, config, config.keep_refreshed(), start_time_);
+      return MakeSession(*auth_response_, config, credential_refresh_mode_,
+                         config.keep_refreshed(), start_time_);
     }
 
-    // TODO(lishuxu): Honor token-refresh-enabled for catalog bearer tokens, matching
-    // Java. If token is provided, use it directly.
+    // TODO(lishuxu): Schedule refresh for directly supplied bearer tokens.
     if (!config.token().empty()) {
-      OAuthTokenResponse token_response{
-          .access_token = config.token(),
-          .token_type = "bearer",
-          .issued_token_type = AuthProperties::kAccessTokenType,
-      };
-      return MakeSession(token_response, config, /*keep_refreshed=*/false);
+      return MakeSession(AccessTokenResponse(config.token()), config,
+                         token_refresh_mode_);
     }
 
     // Fetch a new token using client_credentials grant.
@@ -356,10 +369,11 @@ class OAuth2Manager : public AuthManager {
       ICEBERG_ASSIGN_OR_RAISE(
           token_response,
           OAuth2Util::FetchToken(*refresh_client_, *base_session, config));
-      return MakeSession(token_response, config, config.keep_refreshed());
+      return MakeSession(token_response, config, credential_refresh_mode_,
+                         config.keep_refreshed());
     }
 
-    return MakeSession(AccessTokenResponse(""), config, /*keep_refreshed=*/false);
+    return MakeSession(AccessTokenResponse(""), config, RefreshMode::kDisabled);
   }
 
   Result<std::shared_ptr<AuthSession>> ContextualSession(
@@ -417,48 +431,65 @@ class OAuth2Manager : public AuthManager {
 
   Result<std::shared_ptr<AuthSession>> MakeSession(
       const OAuthTokenResponse& token_response, const AuthProperties& config,
-      bool keep_refreshed,
+      RefreshMode refresh_mode, bool schedule_refresh = false,
       std::optional<std::chrono::steady_clock::time_point> token_request_started_at =
-          std::nullopt) const {
+          std::nullopt,
+      std::shared_ptr<const ExchangeRecoveryAuth> recovery_auth = nullptr) const {
     ICEBERG_PRECHECK(refresh_client_ != nullptr,
                      "OAuth2 catalog session must be initialized before child sessions");
     return internal::MakeOAuth2Session(
-        token_response, config.oauth2_server_uri(), config.credential(), config.scope(),
-        keep_refreshed, config.optional_oauth_params(), refresh_client_,
-        token_request_started_at, refresh_executor_, exchange_enabled_);
+        token_response,
+        {.token_endpoint = config.oauth2_server_uri(),
+         .credential = config.credential(),
+         .scope = config.scope(),
+         .optional_oauth_params = config.optional_oauth_params(),
+         .refresh_mode = refresh_mode,
+         .recovery_auth = std::move(recovery_auth),
+         .refresh_executor = refresh_executor_},
+        refresh_client_, schedule_refresh, token_request_started_at);
   }
 
-  Result<OAuth2SessionInfo> ParentInfo(const AuthSession& parent) const {
+  Result<ParentSessionInfo> ParentInfo(const AuthSession& parent) const {
     ICEBERG_PRECHECK(refresh_client_ != nullptr,
                      "OAuth2 catalog session must be initialized before child sessions");
     auto parent_info = parent.OAuth2Info();
     ICEBERG_PRECHECK(parent_info.has_value(),
                      "OAuth2 child session requires OAuth2 parent metadata");
-    return std::move(*parent_info);
+    ParentSessionInfo result{.info = std::move(*parent_info)};
+    if (token_refresh_mode_ != RefreshMode::kTokenExchange) {
+      return result;
+    }
+    if (const auto* oauth2 = dynamic_cast<const internal::OAuth2Session*>(&parent)) {
+      result.recovery_auth = oauth2->recovery_auth();
+    }
+    if (!result.recovery_auth && !result.info.credential.empty()) {
+      // Custom parents and sessions created by AuthSession::MakeOAuth2 can
+      // supply a credential without a shared recovery object. Each lookup
+      // creates a new ID, so no later lookup could reuse the cache entry.
+      ICEBERG_ASSIGN_OR_RAISE(result.recovery_auth, ExchangeRecoveryAuth::FromCredential(
+                                                        result.info.credential));
+      result.cache_table_session = false;
+    }
+    return result;
   }
 
   Result<std::shared_ptr<AuthSession>> GetOrCreateChildSession(
-      const ChildCredential& credential, const OAuth2SessionInfo& parent_info,
+      const ChildCredential& credential, const ParentSessionInfo& parent_info,
       const std::string& cache_key) {
-    // Use cache if we have a valid cache_key
+    auto loader = [&] { return CreateChildSessionUncached(credential, parent_info); };
     if (!cache_key.empty() && session_cache_) {
-      return session_cache_->Get(
-          cache_key, [&]() -> Result<std::shared_ptr<AuthSession>> {
-            return CreateChildSessionUncached(credential, parent_info);
-          });
+      return session_cache_->Get(cache_key, loader);
     }
-
-    // No cache, create session directly
-    return CreateChildSessionUncached(credential, parent_info);
+    return internal::RunAuthSessionLoader(loader);
   }
 
   Result<std::shared_ptr<AuthSession>> CreateChildSessionUncached(
-      const ChildCredential& credential, const OAuth2SessionInfo& parent_info) {
+      const ChildCredential& credential, const ParentSessionInfo& parent_info) {
     switch (credential.kind) {
       case ChildCredential::Kind::kToken:
         return CreateTokenChildSession(credential.value, parent_info);
       case ChildCredential::Kind::kCredential:
-        return CreateCredentialChildSession(credential.value, parent_info);
+        return CreateCredentialChildSession(credential.value, parent_info.info);
       case ChildCredential::Kind::kTokenExchange:
         return CreateTokenExchangeChildSession(credential.value, credential.token_type,
                                                parent_info);
@@ -467,15 +498,10 @@ class OAuth2Manager : public AuthManager {
   }
 
   Result<std::shared_ptr<AuthSession>> CreateTokenChildSession(
-      const std::string& token, const OAuth2SessionInfo& parent_info) {
-    // Token child session: don't include parent credential in config.
-    // Token-based sessions are not refreshed; when token exchange is enabled,
-    // refresh will use the token itself rather than the parent credential.
-    auto properties = parent_info.optional_oauth_params;
-    properties[AuthProperties::kScope.key()] = parent_info.scope;
-    properties[AuthProperties::kOAuth2ServerUri.key()] = parent_info.oauth2_server_uri;
-    ICEBERG_ASSIGN_OR_RAISE(auto config, AuthProperties::FromProperties(properties));
-    return MakeSession(AccessTokenResponse(token), config, /*keep_refreshed=*/false);
+      const std::string& token, const ParentSessionInfo& parent) {
+    ICEBERG_ASSIGN_OR_RAISE(auto config, ChildConfig(parent.info, /*credential=*/""));
+    return MakeSession(AccessTokenResponse(token), config, token_refresh_mode_,
+                       /*schedule_refresh=*/false, std::nullopt, parent.recovery_auth);
   }
 
   Result<std::shared_ptr<AuthSession>> CreateCredentialChildSession(
@@ -486,22 +512,23 @@ class OAuth2Manager : public AuthManager {
     auto token_request_started_at = std::chrono::steady_clock::now();
     ICEBERG_ASSIGN_OR_RAISE(
         auto response, OAuth2Util::FetchToken(*refresh_client_, *temp_parent, config));
-    // Credential child sessions follow the catalog's keep_refreshed, but refreshing
-    // needs an executor. Without one, the child keeps its initial token.
-    if (keep_refreshed_ && refresh_executor_ == nullptr) {
+    // Without an executor the child keeps its initial token.
+    if (credential_refresh_mode_ != RefreshMode::kDisabled &&
+        refresh_executor_ == nullptr) {
       std::call_once(no_refresh_executor_warning_, [] {
         ICEBERG_LOG_WARN(
             "OAuth2 credential child sessions will not refresh their tokens because "
             "no auth executor was provided");
       });
     }
-    return MakeSession(response, config, keep_refreshed_ && refresh_executor_ != nullptr,
-                       token_request_started_at);
+    return MakeSession(response, config, credential_refresh_mode_,
+                       refresh_executor_ != nullptr, token_request_started_at);
   }
 
   Result<std::shared_ptr<AuthSession>> CreateTokenExchangeChildSession(
       const std::string& subject_token, const std::string& subject_token_type,
-      const OAuth2SessionInfo& parent_info) {
+      const ParentSessionInfo& parent) {
+    const auto& parent_info = parent.info;
     std::optional<std::string> actor_token;
     std::optional<std::string> actor_token_type;
     if (auto actor = ExchangeActor(parent_info); actor.has_value()) {
@@ -517,10 +544,9 @@ class OAuth2Manager : public AuthManager {
                                   subject_token_type, actor_token, actor_token_type,
                                   parent_info.scope, parent_info.oauth2_server_uri,
                                   parent_info.optional_oauth_params));
-    ICEBERG_ASSIGN_OR_RAISE(auto config,
-                            ChildConfig(parent_info, parent_info.credential));
-    return MakeSession(response, config, /*keep_refreshed=*/false,
-                       token_request_started_at);
+    ICEBERG_ASSIGN_OR_RAISE(auto config, ChildConfig(parent_info, /*credential=*/""));
+    return MakeSession(response, config, token_refresh_mode_, /*schedule_refresh=*/false,
+                       token_request_started_at, parent.recovery_auth);
   }
 
   /// Token response and start time captured by InitSession.
@@ -530,8 +556,8 @@ class OAuth2Manager : public AuthManager {
   Executor* refresh_executor_ = nullptr;
 
   // Catalog-level configuration initialized in CatalogSession
-  bool keep_refreshed_ = true;
-  bool exchange_enabled_ = true;
+  RefreshMode credential_refresh_mode_ = RefreshMode::kDisabled;
+  RefreshMode token_refresh_mode_ = RefreshMode::kDisabled;
   std::chrono::milliseconds session_timeout_{3'600'000};
   std::shared_ptr<internal::AuthSessionCache> session_cache_;
   std::once_flag no_refresh_executor_warning_;

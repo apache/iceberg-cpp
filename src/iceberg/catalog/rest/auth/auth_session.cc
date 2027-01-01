@@ -19,7 +19,9 @@
 
 #include "iceberg/catalog/rest/auth/auth_session.h"
 
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <utility>
 
@@ -63,33 +65,43 @@ Result<std::shared_ptr<AuthSession>> AuthSession::MakeOAuth2(
     const std::string& scope, bool keep_refreshed,
     const std::unordered_map<std::string, std::string>& optional_oauth_params,
     std::shared_ptr<HttpClient> client, Executor* auth_executor) {
+  // The public factory has always refreshed with client_credentials.
+  auto mode = keep_refreshed ? internal::RefreshMode::kClientCredentials
+                             : internal::RefreshMode::kDisabled;
   return internal::MakeOAuth2Session(
-      initial_token, token_endpoint,
-      client_id.empty() ? client_secret : client_id + ":" + client_secret, scope,
-      keep_refreshed, optional_oauth_params, std::move(client), std::nullopt,
-      auth_executor,
-      /*exchange_enabled=*/false);
+      initial_token,
+      {.token_endpoint = token_endpoint,
+       .credential = client_id.empty() ? client_secret : client_id + ":" + client_secret,
+       .scope = scope,
+       .optional_oauth_params = optional_oauth_params,
+       .refresh_mode = mode,
+       .refresh_executor = auth_executor},
+      std::move(client), keep_refreshed);
+}
+
+Result<std::shared_ptr<const internal::ExchangeRecoveryAuth>>
+internal::ExchangeRecoveryAuth::FromCredential(const std::string& credential) {
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto properties,
+      AuthProperties::FromProperties({{AuthProperties::kCredential.key(), credential}}));
+  static std::atomic<uint64_t> next_cache_id{0};
+  return std::shared_ptr<const ExchangeRecoveryAuth>(new ExchangeRecoveryAuth(
+      next_cache_id.fetch_add(1, std::memory_order_relaxed), properties));
 }
 
 Result<std::shared_ptr<AuthSession>> internal::MakeOAuth2Session(
-    const OAuthTokenResponse& initial_token, const std::string& token_endpoint,
-    const std::string& credential, const std::string& scope, bool keep_refreshed,
-    const std::unordered_map<std::string, std::string>& optional_oauth_params,
-    std::shared_ptr<HttpClient> client,
-    std::optional<std::chrono::steady_clock::time_point> token_request_started_at,
-    Executor* refresh_executor, bool exchange_enabled) {
-  ICEBERG_PRECHECK(!keep_refreshed || refresh_executor != nullptr,
+    const OAuthTokenResponse& initial_token, OAuth2Session::Config config,
+    std::shared_ptr<HttpClient> client, bool schedule_refresh,
+    std::optional<std::chrono::steady_clock::time_point> token_request_started_at) {
+  const bool should_schedule =
+      config.refresh_mode != RefreshMode::kDisabled && schedule_refresh;
+  ICEBERG_PRECHECK(!should_schedule || config.refresh_executor != nullptr,
                    "OAuth2 token refresh is enabled but no auth executor was provided; "
                    "pass an executor or set {}=false",
                    AuthProperties::kKeepRefreshed.key());
-  internal::OAuth2Session::Config config{
-      .token_endpoint = token_endpoint,
-      .credential = credential,
-      .scope = scope,
-      .optional_oauth_params = optional_oauth_params,
-      .exchange_enabled = exchange_enabled,
-      .refresh_executor = keep_refreshed ? refresh_executor : nullptr,
-  };
+  if (!should_schedule) {
+    config.refresh_executor = nullptr;
+  }
   ICEBERG_ASSIGN_OR_RAISE(auto session, internal::OAuth2Session::Make(
                                             initial_token, std::move(config),
                                             std::move(client), token_request_started_at));
