@@ -19,18 +19,25 @@
 
 /// Reading tables encrypted by Java.
 
+#include <cstddef>
 #include <filesystem>
+#include <map>
 #include <memory>
+#include <string>
 
 #include <gtest/gtest.h>
 
 #include "iceberg/avro/avro_register.h"
 #include "iceberg/encryption/encryption_register.h"
 #include "iceberg/encryption/standard_key_metadata.h"
+#include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/manifest/manifest_filter_manager.h"
 #include "iceberg/manifest/manifest_list.h"
 #include "iceberg/manifest/manifest_reader.h"
 #include "iceberg/snapshot.h"
+#include "iceberg/table.h"
+#include "iceberg/table_identifier.h"
+#include "iceberg/table_scan.h"
 #include "iceberg/test/encryption_fixture.h"
 #include "iceberg/test/matchers.h"
 
@@ -106,6 +113,82 @@ TEST_F(EncryptionReadTest, ManifestListNeedsEncryption) {
   // Reading the AGS1 bytes as Avro fails cleanly
   EXPECT_THAT(ManifestListReader::Make(current_->manifest_list, fixture_.plain_io),
               IsError(ErrorKind::kInvalid));
+}
+
+TEST_F(EncryptionReadTest, ReadsManifests) {
+  ICEBERG_UNWRAP_OR_FAIL(auto schema, fixture_.metadata->Schema());
+  SnapshotReader snapshot_reader(current_.get());
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests, snapshot_reader.Manifests(fixture_.io));
+
+  std::map<std::string, std::shared_ptr<DataFile>> files;
+  for (const auto& manifest : manifests) {
+    SCOPED_TRACE(manifest.manifest_path);
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto spec, fixture_.metadata->PartitionSpecById(manifest.partition_spec_id));
+    ICEBERG_UNWRAP_OR_FAIL(auto reader,
+                           ManifestReader::Make(manifest, fixture_.io, schema, spec));
+    ICEBERG_UNWRAP_OR_FAIL(auto entries, reader->Entries());
+    for (const auto& entry : entries) {
+      files[std::filesystem::path(entry.data_file->file_path).filename().string()] =
+          entry.data_file;
+    }
+  }
+  ASSERT_EQ(files.size(), 4);
+
+  // Every content file carries its own key metadata, including the stored length.
+  for (const auto& [name, file] : files) {
+    SCOPED_TRACE(name);
+    ICEBERG_UNWRAP_OR_FAIL(auto key_metadata,
+                           StandardKeyMetadata::Parse(file->key_metadata));
+    ICEBERG_UNWRAP_OR_FAIL(auto file_length, key_metadata.file_length());
+    EXPECT_EQ(file_length, file->file_size_in_bytes);
+  }
+  ASSERT_TRUE(files.contains("data-2.avro"));
+  EXPECT_EQ(files.at("data-2.avro")->file_format, FileFormatType::kAvro);
+}
+
+TEST_F(EncryptionReadTest, ManifestNeedsEncryption) {
+  ICEBERG_UNWRAP_OR_FAIL(auto schema, fixture_.metadata->Schema());
+  SnapshotReader snapshot_reader(current_.get());
+  ICEBERG_UNWRAP_OR_FAIL(auto manifests, snapshot_reader.Manifests(fixture_.io));
+  ASSERT_FALSE(manifests.empty());
+  auto manifest = manifests.front();
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto spec, fixture_.metadata->PartitionSpecById(manifest.partition_spec_id));
+
+  // Without the encryption manager the manifest cannot be read
+  EXPECT_THAT(ManifestReader::Make(manifest, fixture_.plain_io, schema, spec),
+              IsError(ErrorKind::kNotSupported));
+
+  // Without its key metadata the AGS1 bytes are read as Avro, which fails cleanly
+  manifest.key_metadata.clear();
+  ICEBERG_UNWRAP_OR_FAIL(auto reader,
+                         ManifestReader::Make(manifest, fixture_.io, schema, spec));
+  EXPECT_THAT(reader->Entries(), IsError(ErrorKind::kInvalid));
+}
+
+TEST_F(EncryptionReadTest, PlansScans) {
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table,
+      StaticTable::Make(TableIdentifier{.name = "t"}, fixture_.metadata,
+                        "encryption/table/metadata/v5.metadata.json", fixture_.io));
+
+  // Each of the first three commits appends one data file, the last one adds a
+  // deletion vector.
+  for (const auto& snapshot : fixture_.metadata->snapshots) {
+    SCOPED_TRACE(snapshot->sequence_number);
+    ICEBERG_UNWRAP_OR_FAIL(auto builder, table->NewScan());
+    builder->UseSnapshot(snapshot->snapshot_id);
+    ICEBERG_UNWRAP_OR_FAIL(auto scan, builder->Build());
+    ICEBERG_UNWRAP_OR_FAIL(auto tasks, scan->PlanFiles());
+    const bool has_deletes = snapshot->sequence_number == 4;
+    EXPECT_EQ(tasks.size(), has_deletes ? 3 : snapshot->sequence_number);
+    size_t deletes = 0;
+    for (const auto& task : tasks) {
+      deletes += task->delete_files().size();
+    }
+    EXPECT_EQ(deletes, has_deletes ? 1 : 0);
+  }
 }
 
 }  // namespace iceberg

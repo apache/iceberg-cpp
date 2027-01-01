@@ -24,6 +24,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <type_traits>
 #include <unordered_set>
 #include <utility>
@@ -1137,8 +1138,16 @@ Result<std::unique_ptr<ManifestReader>> ManifestReader::Make(
   // Create inheritable metadata for this manifest
   ICEBERG_ASSIGN_OR_RAISE(auto inheritable_metadata,
                           InheritableMetadataFactory::FromManifest(manifest));
+  // Empty key metadata means that the manifest is not encrypted.
+  std::optional<std::span<const uint8_t>> key_metadata;
+  if (!manifest.key_metadata.empty()) {
+    key_metadata = manifest.key_metadata;
+  }
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto manifest_io,
+      internal::FileIOForFile(file_io, manifest.manifest_path, key_metadata));
   return std::make_unique<ManifestReaderImpl>(
-      manifest.manifest_path, manifest.manifest_length, std::move(file_io),
+      manifest.manifest_path, manifest.manifest_length, std::move(manifest_io),
       std::move(schema), std::move(spec), std::move(inheritable_metadata),
       manifest.first_row_id, is_committed);
 }
