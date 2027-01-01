@@ -332,6 +332,36 @@ TEST(AggregateTest, AggregatesFromDataFileWithTransform) {
   EXPECT_TRUE(evaluator->AllAggregatorsValid());
 }
 
+TEST(AggregateTest, IntegerTruncateFileBounds) {
+  auto check = [](int32_t width, const Literal& lower, const Literal& upper, bool safe) {
+    Schema schema({SchemaField::MakeRequired(1, "id", lower.type())});
+    auto term = Expressions::Truncate("id", width);
+    DataFile file{.record_count = 3};
+    ICEBERG_UNWRAP_OR_FAIL(file.lower_bounds[1], lower.Serialize());
+    ICEBERG_UNWRAP_OR_FAIL(file.upper_bounds[1], upper.Serialize());
+    auto min = BindAggregate(schema, Expressions::Min(term));
+    auto max = BindAggregate(schema, Expressions::Max(term));
+    EXPECT_EQ(min->HasValue(file), safe);
+    EXPECT_EQ(max->HasValue(file), safe);
+    ICEBERG_UNWRAP_OR_FAIL(auto min_value, min->Evaluate(file));
+    ICEBERG_UNWRAP_OR_FAIL(auto max_value, max->Evaluate(file));
+    EXPECT_TRUE(safe ? min_value == lower : min_value.IsNull());
+    EXPECT_TRUE(safe ? max_value == upper : max_value.IsNull());
+  };
+
+  constexpr auto kMin = std::numeric_limits<int32_t>::min();
+  constexpr auto kMax = std::numeric_limits<int32_t>::max();
+  check(10, Literal::Int(kMin), Literal::Int(0), false);
+  check(10, Literal::Int(kMin + 7), Literal::Int(0), false);
+  check(10, Literal::Int(kMin + 8), Literal::Int(0), true);
+  check(8, Literal::Int(kMin), Literal::Int(0), true);
+  constexpr auto kLongMin = std::numeric_limits<int64_t>::min();
+  check(10, Literal::Long(kLongMin), Literal::Long(0), false);
+  check(10, Literal::Long(kLongMin + 8), Literal::Long(0), true);
+  // Both endpoints are safe, but (1 % kMax) + kMax overflows.
+  check(kMax, Literal::Int(0), Literal::Int(kMax), false);
+}
+
 TEST(AggregateTest, RowsAndFileBoundsReuseBoundTransform) {
   struct CountingIdentity : IdentityTransform {
     using IdentityTransform::IdentityTransform;

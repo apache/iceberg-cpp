@@ -20,6 +20,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -59,6 +60,33 @@ inline bool HourFitsInInt32(const Literal& timestamp) {
       FloorDiv(std::get<int64_t>(timestamp.value()), kMicrosPerHour));
 }
 
+template <typename T>
+Result<std::optional<Literal>> TruncateIntegerBound(const BoundTransform& term,
+                                                    const DataFile& file,
+                                                    const Literal& bound, bool lower) {
+  // (value % width) + width can overflow even between safe endpoints.
+  const auto width = term.truncate_width().value_or(0);
+  if (width <= 0 || !std::in_range<T>(2LL * width - 1)) {
+    return std::nullopt;
+  }
+
+  // Rounding down below the first representable multiple breaks ordering.
+  constexpr T kMin = std::numeric_limits<T>::min();
+  const T first = kMin - (kMin % width);
+  if (std::get<T>(bound.value()) < first) {
+    return std::nullopt;
+  }
+  if (!lower && first != kMin) {
+    // A wrapped minimum also invalidates the upper bound.
+    ICEBERG_ASSIGN_OR_RAISE(auto minimum,
+                            ReadColumnBound(file, *term.reference(), /*lower=*/true));
+    if (!minimum || std::get<T>(minimum->value()) < first) {
+      return std::nullopt;
+    }
+  }
+  return term.Apply(bound);
+}
+
 // File bounds encode the referenced column, even when the transform produces
 // a different type. A source endpoint is usable only if the order is preserved.
 inline Result<std::optional<Literal>> EvaluateFileBound(const DataFile& file,
@@ -88,6 +116,11 @@ inline Result<std::optional<Literal>> EvaluateFileBound(const DataFile& file,
     if (!other || !HourFitsInInt32(*bound) || !HourFitsInInt32(*other)) {
       return std::nullopt;
     }
+  } else if (transform->transform_type() == TransformType::kTruncate &&
+             (type_id == TypeId::kInt || type_id == TypeId::kLong)) {
+    return type_id == TypeId::kInt
+               ? TruncateIntegerBound<int32_t>(*transformed, file, *bound, lower)
+               : TruncateIntegerBound<int64_t>(*transformed, file, *bound, lower);
   }
 
   return transformed->Apply(*bound);

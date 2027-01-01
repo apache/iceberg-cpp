@@ -23,7 +23,9 @@
 /// Term interface for Iceberg expressions - represents values that can be evaluated.
 
 #include <concepts>
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -224,6 +226,9 @@ class ICEBERG_EXPORT BoundTransform : public BoundTerm {
   /// \brief Apply the bound transform to a source value.
   /// \param value A literal whose type matches the referenced column's type.
   Result<Literal> Apply(const Literal& value) const;
+
+  /// \brief Returns the width if the bound function is a truncate transform.
+  std::optional<int32_t> truncate_width() const;
 
   std::shared_ptr<const BoundReference> reference() const override { return ref_; }
 
