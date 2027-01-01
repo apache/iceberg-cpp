@@ -86,6 +86,38 @@ Status ValidateIdentifierFields(const std::vector<std::shared_ptr<Schema>>& sche
   return {};
 }
 
+// Encryption properties require format version 3, and the table key ID of an encrypted
+// table cannot be changed or removed: files written with the old key could no longer
+// be read, or new files would be written in plaintext.
+Status ValidateEncryptionProperties(const TableMetadata* base,
+                                    const TableMetadata& metadata) {
+  const auto& configs = metadata.properties.configs();
+  if (metadata.format_version < 3) {
+    for (const auto& key : {TableProperties::kEncryptionTableKey.key(),
+                            TableProperties::kEncryptionDekLength.key()}) {
+      if (configs.contains(key)) {
+        return ValidationFailed("Invalid property for v{}: {} requires format version 3",
+                                metadata.format_version, key);
+      }
+    }
+  }
+  if (base == nullptr) {
+    return {};
+  }
+  auto base_key_id = base->properties.Get(TableProperties::kEncryptionTableKey);
+  if (base_key_id.empty()) {
+    return {};
+  }
+  auto key_id = metadata.properties.Get(TableProperties::kEncryptionTableKey);
+  if (key_id.empty()) {
+    return ValidationFailed("Cannot remove the key ID of an encrypted table");
+  }
+  if (key_id != base_key_id) {
+    return ValidationFailed("Cannot change the key ID of an encrypted table");
+  }
+  return {};
+}
+
 Status ValidateSnapshot(const Snapshot& snapshot, int8_t format_version) {
   ICEBERG_CHECK(
       !snapshot.root_manifest || format_version >= kMinFormatVersionRootManifest,
@@ -1542,6 +1574,7 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataBuilder::Impl::Build() {
   // 1. Validate the format version.
   ICEBERG_PRECHECK(TableMetadata::IsSupportedFormatVersion(metadata_.format_version),
                    "Unsupported table format version: {}", metadata_.format_version);
+  ICEBERG_RETURN_UNEXPECTED(ValidateEncryptionProperties(base_, metadata_));
 
   // 2. Update last_updated_ms if there are changes
   if (metadata_.last_updated_ms == kInvalidLastUpdatedMs) {

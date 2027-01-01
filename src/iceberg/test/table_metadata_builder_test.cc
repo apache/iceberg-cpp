@@ -594,6 +594,39 @@ TEST(TableMetadataBuilderTest, RemoveProperties) {
   EXPECT_EQ(metadata->properties.configs().at("key3"), "value3");
 }
 
+TEST(TableMetadataBuilderTest, EncryptionPropertiesRequireV3) {
+  auto base = CreateBaseMetadata();
+  for (const auto* key : {"encryption.key-id", "encryption.data-key-length"}) {
+    auto builder = TableMetadataBuilder::BuildFrom(base.get());
+    builder->SetProperties({{key, "16"}});
+    EXPECT_THAT(builder->Build(), IsError(ErrorKind::kValidationFailed));
+    EXPECT_THAT(builder->Build(), HasErrorMessage("requires format version 3"));
+  }
+
+  auto builder = TableMetadataBuilder::BuildFrom(base.get());
+  builder->UpgradeFormatVersion(3);
+  builder->SetProperties({{"encryption.key-id", "keyA"}});
+  EXPECT_THAT(builder->Build(), IsOk());
+}
+
+TEST(TableMetadataBuilderTest, EncryptionKeyIdCannotChange) {
+  auto base = CreateBaseMetadata();
+  base->format_version = 3;
+  base->properties = TableProperties::FromMap({{"encryption.key-id", "keyA"}});
+
+  auto builder = TableMetadataBuilder::BuildFrom(base.get());
+  builder->SetProperties({{"encryption.key-id", "keyB"}});
+  EXPECT_THAT(builder->Build(), HasErrorMessage("Cannot change the key ID"));
+
+  builder = TableMetadataBuilder::BuildFrom(base.get());
+  builder->RemoveProperties({"encryption.key-id"});
+  EXPECT_THAT(builder->Build(), HasErrorMessage("Cannot remove the key ID"));
+
+  builder = TableMetadataBuilder::BuildFrom(base.get());
+  builder->SetProperties({{"encryption.key-id", "keyA"}, {"other", "value"}});
+  EXPECT_THAT(builder->Build(), IsOk());
+}
+
 TEST(TableMetadataBuilderTest, AddAndRemoveEncryptionKey) {
   auto base = CreateBaseMetadata();
   EncryptedKey key{
