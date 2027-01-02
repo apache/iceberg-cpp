@@ -401,6 +401,20 @@ TEST_F(ParquetBloomFilterTest, IcebergWriterSkipsBooleanAndImplicitlyDisabledCol
   EXPECT_FALSE(group->ColumnChunk(1)->bloom_filter_offset().has_value());
 }
 
+TEST_F(ParquetBloomFilterTest, IcebergWriterValidatesMaxBytesWithoutEnabledColumns) {
+  auto write = [&](const std::string& max_bytes) {
+    auto properties =
+        WriterProperties::FromMap({{"write.parquet.bloom-filter-max-bytes", max_bytes}});
+    return WriteWithIceberg(std::move(properties), "[[1,0]]");
+  };
+  for (const auto* value : {"abc", "0", "31"}) {
+    SCOPED_TRACE(value);
+    EXPECT_THAT(write(value), IsError(ErrorKind::kInvalidArgument));
+  }
+  ASSERT_THAT(write("32"), IsOk());
+  EXPECT_FALSE(metadata_->RowGroup(0)->ColumnChunk(0)->bloom_filter_offset().has_value());
+}
+
 TEST_F(ParquetBloomFilterTest, IcebergWriterRejectsInvalidBloomProperties) {
   for (const auto& [key, value] : std::vector<std::pair<std::string, std::string>>{
            {"write.parquet.bloom-filter-max-bytes", "0"},

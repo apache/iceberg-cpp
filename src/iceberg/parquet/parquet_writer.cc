@@ -265,12 +265,6 @@ Status ConfigureBloomFilters(const WriterOptions& options,
                              const ::parquet::SchemaDescriptor& schema,
                              ::parquet::WriterProperties::Builder& builder) {
   const auto& properties = options.properties;
-  auto enabled =
-      properties.Extract(TableProperties::kParquetBloomFilterColumnEnabledPrefix);
-  if (enabled.empty()) {
-    return {};
-  }
-
   const auto& limit = TableProperties::kParquetBloomFilterMaxBytes;
   ICEBERG_ASSIGN_OR_RAISE(
       auto max_bytes,
@@ -278,6 +272,13 @@ Status ConfigureBloomFilters(const WriterOptions& options,
   constexpr auto kMinBytes = ::parquet::BlockSplitBloomFilter::kMinimumBloomFilterBytes;
   ICEBERG_PRECHECK(std::cmp_greater_equal(max_bytes, kMinBytes), "{} must be at least {}",
                    limit.key(), kMinBytes);
+
+  auto enabled =
+      properties.Extract(TableProperties::kParquetBloomFilterColumnEnabledPrefix);
+  if (enabled.empty()) {
+    return {};
+  }
+
   const auto& adaptive = TableProperties::kParquetBloomFilterAdaptiveEnabled;
   const bool fold = PropertyUtil::PropertyAsBoolean(properties.configs(), adaptive.key(),
                                                     adaptive.value());
