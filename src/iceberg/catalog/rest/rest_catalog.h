@@ -24,6 +24,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "iceberg/catalog.h"
@@ -118,6 +119,9 @@ class ICEBERG_REST_EXPORT RestCatalog final
   Result<std::shared_ptr<StorageCredentialProvider>> MakeStorageCredentialProvider(
       const TableIdentifier& identifier, std::shared_ptr<auth::AuthSession> table_session,
       std::optional<std::string> plan_id = std::nullopt) const;
+
+  /// A fresh key per mutation, shared by all transport attempts for that mutation.
+  std::unordered_map<std::string, std::string> MutationHeaders() const;
 
   Result<std::vector<Namespace>> ListNamespaces(const Namespace& ns,
                                                 auth::AuthSession& session) const;

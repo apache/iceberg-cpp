@@ -27,11 +27,27 @@
 #include "iceberg/catalog/rest/http_request.h"
 #include "iceberg/catalog/rest/iceberg_rest_export.h"
 
+namespace cpr {
+class Session;
+}
+
 namespace iceberg::rest::detail {
+
+struct KeyWindow;
+
+/// One guard per transfer. Both the guard and its optional retry window must
+/// outlive the session that invokes the callback.
+struct ICEBERG_REST_EXPORT MutationGuard {
+  const KeyWindow* retry_window = nullptr;
+  int send_count = 0;
+
+  bool Install(cpr::Session& session);
+};
 
 ICEBERG_REST_EXPORT bool ShouldRetry(const cpr::Response& response, HttpMethod method,
                                      int64_t exec_count, int max_retries,
-                                     bool final_headers_complete = true);
+                                     bool final_headers_complete = true,
+                                     bool keyed = false);
 
 ICEBERG_REST_EXPORT std::chrono::milliseconds RetryInterval(
     const cpr::Response& response, int64_t exec_count,

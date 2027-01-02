@@ -60,10 +60,11 @@ attempts is separate.
 The client authenticates once and reuses the same request for each retry.
 
 - GET and HEAD retry HTTP 408, 429, 500, 502, 503 and 504.
-- The client does not retry DELETE. A table or namespace may have been
-  recreated under the same name after the first request succeeded.
-- A POST retries only HTTP 429. A 503 with `Retry-After` can leave the outcome
-  of a commit unknown, so the client passes that response to the error handler.
+- DELETE runs once, even with an idempotency key. If the first request never
+  arrived, a retry could delete a new table or namespace with the same name.
+- A POST without an idempotency key retries only HTTP 429. A 503 with
+  `Retry-After` can leave the outcome of a commit unknown, so the client
+  passes that response to the error handler.
 - Form POSTs run once. OAuth token refresh handles its own retries.
 
 The client decides whether to retry when the final response headers arrive.
@@ -80,5 +81,29 @@ By default, REST metrics reporting is synchronous. If the metrics endpoint
 returns HTTP 429, retries can delay the return of `Commit()` even after the
 commit succeeds. Pass an asynchronous `metrics_executor` to `RestCatalog::Make`
 to run the initial metrics POST, backoff waits and retries in one background task.
+
+## Idempotency keys
+
+When the catalog advertises an ISO-8601 `idempotency-key-lifetime`
+at the top level of `/v1/config` (for example, `PT30M`), the client generates a
+fresh UUIDv7 for each namespace or table mutation. Retries reuse that key.
+The catalog ignores static `header.Idempotency-Key` settings and lifetime
+values from client properties, server defaults and overrides. If the field is
+absent, the client sends no key. A malformed duration fails catalog initialization.
+A lifetime shorter than one millisecond allows only the initial request.
+
+A keyed POST can retry the same statuses and transport failures as a GET.
+The client measures elapsed time with a monotonic clock. It skips retries
+whose delay could exhaust the key lifetime and checks again after waiting.
+The client also checks expiry after connection setup, immediately before
+sending a retry. This check requires libcurl 7.80.0 or later. Older versions
+send a keyed POST only once.
+
+For a standalone `HttpClient`, supply the server's advertised lifetime in
+`HttpClientOptions` and pass a unique `Idempotency-Key` per operation. Only
+an explicit UUIDv7 on the request can enable key-based retries. A mutation
+with an invalid key, an unknown lifetime, or a URL outside the configured
+base URI is sent only once. The same applies if authentication changes
+the key, method or URL.
 
 For temporary storage credentials, see [FileIO](file-io.md#storage-credentials).

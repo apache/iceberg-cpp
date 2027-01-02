@@ -42,6 +42,7 @@
 #include "iceberg/catalog/rest/endpoint.h"
 #include "iceberg/catalog/rest/error_handlers.h"
 #include "iceberg/catalog/rest/http_client.h"
+#include "iceberg/catalog/rest/idempotency_internal.h"
 #include "iceberg/catalog/rest/json_serde_internal.h"
 #include "iceberg/catalog/rest/resource_paths.h"
 #include "iceberg/catalog/rest/rest_file_io.h"
@@ -68,10 +69,20 @@
 #include "iceberg/util/formatter_internal.h"
 #include "iceberg/util/macros.h"
 #include "iceberg/util/string_util.h"
+#include "iceberg/util/uuid.h"
 
 namespace iceberg::rest {
 
 namespace {
+
+// A static key would be reused across unrelated operations. Only the top-level
+// config response can advertise the server's key lifetime.
+void RemoveIdempotencyProperties(RestCatalogProperties& config) {
+  std::erase_if(config.mutable_configs(), [](const auto& entry) {
+    return entry.first == detail::kKeyLifetime ||
+           StringUtils::EqualsIgnoreCase(entry.first, "header.Idempotency-Key");
+  });
+}
 
 class RestStorageCredentialProvider final : public StorageCredentialProvider {
  public:
@@ -491,9 +502,11 @@ Result<std::shared_ptr<RestCatalog>> RestCatalog::Make(
         "rest.auth.oauth2.trust-server-uri is false");
   }
 
+  auto init_config = config;
+  RemoveIdempotencyProperties(init_config);
   std::string catalog_name = config.Get(RestCatalogProperties::kName);
   ICEBERG_ASSIGN_OR_RAISE(auto auth_manager,
-                          auth::AuthManagers::Load(catalog_name, config.configs()));
+                          auth::AuthManagers::Load(catalog_name, init_config.configs()));
   auth_manager->SetAuthRefreshExecutor(auth_executor);
   ICEBERG_ASSIGN_OR_RAISE(
       auto paths,
@@ -502,15 +515,20 @@ Result<std::shared_ptr<RestCatalog>> RestCatalog::Make(
                           config.Get(RestCatalogProperties::kNamespaceSeparator)));
 
   // Create init session for fetching server configuration
-  ICEBERG_ASSIGN_OR_RAISE(auto init_client, client_factory(config));
+  ICEBERG_ASSIGN_OR_RAISE(auto init_client, client_factory(init_config));
   ICEBERG_PRECHECK(init_client != nullptr, "HTTP client factory returned null");
   ICEBERG_ASSIGN_OR_RAISE(auto init_session,
-                          auth_manager->InitSession(init_client, config.configs()));
-  ICEBERG_ASSIGN_OR_RAISE(auto server_config,
-                          FetchServerConfig(*init_client, *paths, config, *init_session));
+                          auth_manager->InitSession(init_client, init_config.configs()));
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto server_config,
+      FetchServerConfig(*init_client, *paths, init_config, *init_session));
 
-  RestCatalogProperties final_config = RestCatalogProperties::FromMap(
-      MergeConfigs(server_config.defaults, config.configs(), server_config.overrides));
+  RestCatalogProperties final_config = RestCatalogProperties::FromMap(MergeConfigs(
+      server_config.defaults, init_config.configs(), server_config.overrides));
+  RemoveIdempotencyProperties(final_config);
+  if (const auto& advertised = server_config.idempotency_key_lifetime; advertised) {
+    final_config.mutable_configs().emplace(detail::kKeyLifetime, *advertised);
+  }
   // The server cannot change the client's endpoint trust policy or, when disabled,
   // move a client credential directly or through an override of the catalog URI.
   final_config.Set(RestCatalogProperties::kTrustServerOAuth2Uri, trust_server_oauth2_uri);
@@ -689,6 +707,11 @@ Result<std::shared_ptr<MetricsReporter>> RestCatalog::MakeTableReporter(
   return reporter_;
 }
 
+std::unordered_map<std::string, std::string> RestCatalog::MutationHeaders() const {
+  if (!config_.configs().contains(detail::kKeyLifetime)) return {};
+  return {{detail::kIdempotencyKey, Uuid::GenerateV7().ToString()}};
+}
+
 Result<std::vector<Namespace>> RestCatalog::ListNamespaces(
     const Namespace& ns, auth::AuthSession& session) const {
   ICEBERG_ENDPOINT_CHECK(supported_endpoints_, Endpoint::ListNamespaces());
@@ -723,7 +746,7 @@ Status RestCatalog::CreateNamespace(
   CreateNamespaceRequest request{.namespace_ = ns, .properties = properties};
   ICEBERG_ASSIGN_OR_RAISE(auto json_request, ToJsonString(ToJson(request)));
   ICEBERG_ASSIGN_OR_RAISE(const auto response,
-                          client_->Post(path, json_request, /*headers=*/{},
+                          client_->Post(path, json_request, MutationHeaders(),
                                         *NamespaceErrorHandler::Instance(), session));
   ICEBERG_ASSIGN_OR_RAISE(auto json, FromJsonString(response.body()));
   ICEBERG_ASSIGN_OR_RAISE(auto create_response, CreateNamespaceResponseFromJson(json));
@@ -747,7 +770,7 @@ Status RestCatalog::DropNamespace(const Namespace& ns, auth::AuthSession& sessio
   ICEBERG_ASSIGN_OR_RAISE(auto path, paths_->Namespace_(ns));
   ICEBERG_ASSIGN_OR_RAISE(
       const auto response,
-      client_->Delete(path, /*params=*/{}, /*headers=*/{},
+      client_->Delete(path, /*params=*/{}, MutationHeaders(),
                       *DropNamespaceErrorHandler::Instance(), session));
   return {};
 }
@@ -774,7 +797,7 @@ Status RestCatalog::UpdateNamespaceProperties(
       .updates = updates};
   ICEBERG_ASSIGN_OR_RAISE(auto json_request, ToJsonString(ToJson(request)));
   ICEBERG_ASSIGN_OR_RAISE(const auto response,
-                          client_->Post(path, json_request, /*headers=*/{},
+                          client_->Post(path, json_request, MutationHeaders(),
                                         *NamespaceErrorHandler::Instance(), session));
   ICEBERG_ASSIGN_OR_RAISE(auto json, FromJsonString(response.body()));
   ICEBERG_ASSIGN_OR_RAISE(auto update_response,
@@ -826,7 +849,7 @@ Result<LoadTableResult> RestCatalog::CreateTableInternal(
   ICEBERG_ASSIGN_OR_RAISE(auto json_request, ToJsonString(request_json));
   ICEBERG_ASSIGN_OR_RAISE(
       const auto response,
-      UnknownIfTransferFailed(client_->Post(path, json_request, /*headers=*/{},
+      UnknownIfTransferFailed(client_->Post(path, json_request, MutationHeaders(),
                                             *TableErrorHandler::Instance(), session),
                               "Create table", "table"));
 
@@ -881,7 +904,7 @@ Result<CommitTableResponse> RestCatalog::UpdateTableInternal(
   ICEBERG_ASSIGN_OR_RAISE(
       const auto response,
       UnknownIfTransferFailed(
-          client_->Post(path, json_request, /*headers=*/{}, *error_handler, session),
+          client_->Post(path, json_request, MutationHeaders(), *error_handler, session),
           "Commit", "commit"));
 
   auto commit_response = [&]() -> Result<CommitTableResponse> {
@@ -960,7 +983,7 @@ Status RestCatalog::DropTable(const TableIdentifier& identifier, bool purge,
     params["purgeRequested"] = "true";
   }
   ICEBERG_ASSIGN_OR_RAISE(const auto response,
-                          client_->Delete(path, params, /*headers=*/{},
+                          client_->Delete(path, params, MutationHeaders(),
                                           *TableErrorHandler::Instance(), session));
   return {};
 }
@@ -985,7 +1008,7 @@ Status RestCatalog::RenameTable(const TableIdentifier& from, const TableIdentifi
   RenameTableRequest request{.source = from, .destination = to};
   ICEBERG_ASSIGN_OR_RAISE(auto json_request, ToJsonString(ToJson(request)));
   ICEBERG_ASSIGN_OR_RAISE(const auto response,
-                          client_->Post(path, json_request, /*headers=*/{},
+                          client_->Post(path, json_request, MutationHeaders(),
                                         *TableErrorHandler::Instance(), session));
 
   return {};
@@ -1033,7 +1056,7 @@ Result<std::shared_ptr<Table>> RestCatalog::RegisterTable(
   ICEBERG_ASSIGN_OR_RAISE(auto json_request, ToJsonString(ToJson(request)));
   ICEBERG_ASSIGN_OR_RAISE(
       const auto response,
-      client_->Post(path, json_request, /*headers=*/{}, *TableErrorHandler::Instance(),
+      client_->Post(path, json_request, MutationHeaders(), *TableErrorHandler::Instance(),
                     *contextual_session));
 
   ICEBERG_ASSIGN_OR_RAISE(
