@@ -32,6 +32,13 @@
 
 namespace iceberg {
 
+/// \brief The FileIO to read a manifest with.
+///
+/// Returns `file_io` for a manifest without key metadata. Otherwise the manifest is an
+/// AES GCM stream, and `file_io` must be the table's EncryptingFileIO.
+ICEBERG_EXPORT Result<std::shared_ptr<FileIO>> ManifestFileIO(
+    const ManifestFile& manifest, const std::shared_ptr<FileIO>& file_io);
+
 /// \brief Read the format version recorded in a manifest's file metadata.
 /// Missing format-version metadata identifies a v1 manifest.
 ICEBERG_EXPORT Result<int8_t> ReadManifestFormatVersion(

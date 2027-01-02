@@ -39,6 +39,7 @@
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/manifest/manifest_list.h"
 #include "iceberg/manifest/manifest_reader_internal.h"
+#include "iceberg/manifest/manifest_util_internal.h"
 #include "iceberg/metrics/counter.h"
 #include "iceberg/nanoarrow_status_internal.h"
 #include "iceberg/partition_spec.h"
@@ -1137,8 +1138,9 @@ Result<std::unique_ptr<ManifestReader>> ManifestReader::Make(
   // Create inheritable metadata for this manifest
   ICEBERG_ASSIGN_OR_RAISE(auto inheritable_metadata,
                           InheritableMetadataFactory::FromManifest(manifest));
+  ICEBERG_ASSIGN_OR_RAISE(auto manifest_io, ManifestFileIO(manifest, file_io));
   return std::make_unique<ManifestReaderImpl>(
-      manifest.manifest_path, manifest.manifest_length, std::move(file_io),
+      manifest.manifest_path, manifest.manifest_length, std::move(manifest_io),
       std::move(schema), std::move(spec), std::move(inheritable_metadata),
       manifest.first_row_id, is_committed);
 }
