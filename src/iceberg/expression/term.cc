@@ -25,6 +25,7 @@
 #include "iceberg/row/struct_like.h"
 #include "iceberg/schema.h"
 #include "iceberg/transform.h"
+#include "iceberg/transform_function.h"
 #include "iceberg/util/checked_cast.h"
 #include "iceberg/util/macros.h"
 
@@ -180,7 +181,19 @@ std::string BoundTransform::ToString() const {
 
 Result<Literal> BoundTransform::Evaluate(const StructLike& data) const {
   ICEBERG_ASSIGN_OR_RAISE(auto literal, ref_->Evaluate(data));
-  return transform_func_->Transform(literal);
+  return Apply(literal);
+}
+
+Result<Literal> BoundTransform::Apply(const Literal& value) const {
+  return transform_func_->Transform(value);
+}
+
+std::optional<int32_t> BoundTransform::truncate_width() const {
+  if (const auto* truncate =
+          dynamic_cast<const TruncateTransform*>(transform_func_.get())) {
+    return truncate->width();
+  }
+  return std::nullopt;
 }
 
 bool BoundTransform::MayProduceNull() const {

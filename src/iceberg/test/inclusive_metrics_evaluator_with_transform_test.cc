@@ -484,6 +484,25 @@ TEST_F(InclusiveMetricsEvaluatorWithTransformTest, IntegerNotIn) {
   ExpectShouldRead(Expressions::NotIn(day_ts, ids), kRowsMightMatch);
 }
 
+TEST_F(InclusiveMetricsEvaluatorWithTransformTest, IntegerTruncateMayUnderflow) {
+  constexpr auto kMin = std::numeric_limits<int64_t>::min();
+  auto term = ToBoundTransform(Expressions::Truncate("id", 10));
+  auto positive = Expressions::GreaterThan(term, Literal::Long(0));
+  ICEBERG_UNWRAP_OR_FAIL(data_file_->upper_bounds[1], Literal::Long(0).Serialize());
+  ExpectShouldRead(positive, kRowsMightMatch);
+  // Width 8 divides the type minimum, so the upper bound alone is sufficient.
+  auto aligned = ToBoundTransform(Expressions::Truncate("id", 8));
+  ExpectShouldRead(Expressions::GreaterThan(aligned, Literal::Long(0)), kRowCannotMatch);
+
+  ICEBERG_UNWRAP_OR_FAIL(data_file_->lower_bounds[1], Literal::Long(kMin).Serialize());
+  ExpectShouldRead(Expressions::Equal(term, Literal::Long(0)), kRowsMightMatch);
+  ExpectShouldRead(positive, kRowsMightMatch);
+
+  ICEBERG_UNWRAP_OR_FAIL(data_file_->lower_bounds[1],
+                         Literal::Long(kMin + 8).Serialize());
+  ExpectShouldRead(positive, kRowCannotMatch);
+}
+
 TEST(InclusiveMetricsHourTest, PruneOnlyWithinInt32HourRange) {
   constexpr int64_t kMicrosPerHour =
       internal::kMicrosPerSecond * internal::kSecondsPerHour;
