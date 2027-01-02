@@ -42,7 +42,7 @@
 
 #include "iceberg/arrow/arrow_io_internal.h"
 #include "iceberg/arrow/arrow_status_internal.h"
-#include "iceberg/encryption/encryption_key_metadata.h"
+#include "iceberg/encryption/standard_key_metadata.h"
 #include "iceberg/parquet/parquet_metrics_internal.h"
 #include "iceberg/parquet/parquet_schema_util_internal.h"
 #include "iceberg/schema_internal.h"
@@ -314,11 +314,13 @@ class ParquetWriter::Impl {
     // Parquet modular encryption with the file's data key as the footer key. Like Java,
     // the AAD prefix is not stored in the file: readers take it from the key metadata
     // in the manifest, which binds the file to its manifest entry.
-    if (options.key_metadata != nullptr) {
-      auto key = options.key_metadata->encryption_key();
+    if (!options.key_metadata.empty()) {
+      ICEBERG_ASSIGN_OR_RAISE(auto key_metadata,
+                              StandardKeyMetadata::Parse(options.key_metadata));
+      auto key = key_metadata.encryption_key();
       ::parquet::FileEncryptionProperties::Builder encryption_builder(
           ::arrow::util::SecureString(std::string(key.begin(), key.end())));
-      if (auto aad_prefix = options.key_metadata->aad_prefix(); aad_prefix.has_value()) {
+      if (auto aad_prefix = key_metadata.aad_prefix(); aad_prefix.has_value()) {
         encryption_builder.aad_prefix(
             std::string(aad_prefix->begin(), aad_prefix->end()));
         encryption_builder.disable_aad_prefix_storage();

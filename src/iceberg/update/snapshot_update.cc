@@ -345,8 +345,10 @@ Result<SnapshotUpdate::ApplyResult> SnapshotUpdate::Apply() {
                           SnapshotUtil::OptionalLatestSnapshot(base(), target_branch_));
   // Subclasses may write manifests during Apply, before the manifest list is written.
   // Without an EncryptingFileIO they would be written in plaintext.
-  if ((base().properties.configs().contains(TableProperties::kEncryptionTableKey.key()) ||
-       (parent_snapshot && parent_snapshot->key_id.has_value())) &&
+  const bool encrypted_table =
+      base().properties.configs().contains(TableProperties::kEncryptionTableKey.key()) ||
+      (parent_snapshot && parent_snapshot->key_id.has_value());
+  if (encrypted_table &&
       std::dynamic_pointer_cast<EncryptingFileIO>(ctx_->table->io()) == nullptr) {
     return NotSupported(
         "Cannot write to encrypted table {}: its FileIO does not encrypt; configure a "
@@ -385,6 +387,12 @@ Result<SnapshotUpdate::ApplyResult> SnapshotUpdate::Apply() {
   // For encrypted tables, the manifest list key metadata is kept in table metadata,
   // encrypted by a key encryption key, and the snapshot's key-id names it.
   ICEBERG_ASSIGN_OR_RAISE(auto manifest_list_key_metadata, writer->KeyMetadata());
+  if (encrypted_table && manifest_list_key_metadata == nullptr) {
+    return NotSupported(
+        "Cannot write to encrypted table {}: the encryption manager of its FileIO does "
+        "not encrypt",
+        ctx_->table->full_name());
+  }
   std::optional<FileEncryptionKeys> manifest_list_keys;
   if (manifest_list_key_metadata != nullptr) {
     auto encrypting_io = std::dynamic_pointer_cast<EncryptingFileIO>(ctx_->table->io());

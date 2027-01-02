@@ -456,16 +456,19 @@ Status Transaction::ApplyUpdateSnapshot(SnapshotUpdate& update) {
 
   // Create a temp builder to check if this is an empty update
   auto temp_update = TableMetadataBuilder::BuildFrom(&base);
-  for (auto& key : result.encryption_keys) {
-    temp_update->AddEncryptionKey(std::move(key));
-  }
   if (base.SnapshotById(result.snapshot->snapshot_id).has_value()) {
     // Move the branch to an existing snapshot.
     temp_update->SetBranchSnapshot(result.snapshot->snapshot_id, result.target_branch);
-  } else if (result.stage_only) {
-    temp_update->AddSnapshot(result.snapshot);
   } else {
-    temp_update->SetBranchSnapshot(std::move(result.snapshot), result.target_branch);
+    // A new snapshot brings the keys of its manifest list.
+    for (auto& key : result.encryption_keys) {
+      temp_update->AddEncryptionKey(std::move(key));
+    }
+    if (result.stage_only) {
+      temp_update->AddSnapshot(result.snapshot);
+    } else {
+      temp_update->SetBranchSnapshot(std::move(result.snapshot), result.target_branch);
+    }
   }
   ICEBERG_RETURN_UNEXPECTED(temp_update->CheckErrors());
 

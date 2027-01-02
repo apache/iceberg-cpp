@@ -69,7 +69,8 @@ ICEBERG_EXPORT Result<FileIOForWriteResult> FileIOForWrite(
 ///
 /// With the EncryptingFileIO of an encrypted table, Parquet files are encrypted
 /// natively (options.key_metadata) and other formats are written as AES GCM streams
-/// (options.io). Returns the key metadata of the file, or null if it is not encrypted.
+/// (options.io); ORC files are rejected. Returns the key metadata of the file, or null
+/// if it is not encrypted.
 ICEBERG_EXPORT Result<std::shared_ptr<NativeEncryptionKeyMetadata>> PrepareEncryptedWrite(
     FileFormatType format, WriterOptions& options);
 

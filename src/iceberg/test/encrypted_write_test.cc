@@ -46,6 +46,7 @@
 #include "iceberg/deletes/dv_writer.h"
 #include "iceberg/encryption/encrypting_file_io.h"
 #include "iceberg/encryption/encrypting_file_io_internal.h"
+#include "iceberg/encryption/encryption_manager.h"
 #include "iceberg/encryption/in_memory_kms.h"
 #include "iceberg/encryption/standard_encryption_manager.h"
 #include "iceberg/encryption/standard_key_metadata.h"
@@ -226,6 +227,15 @@ TEST_F(EncryptedWriteTest, WritesEncryptedDeletionVectors) {
   EXPECT_LT(*dv.content_offset, static_cast<int64_t>(plaintext.size()));
 }
 
+TEST_F(EncryptedWriteTest, RejectsEncryptedOrcFiles) {
+  auto writer = DataWriter::Make({.path = CreateNewTempFilePathWithSuffix(".orc"),
+                                  .schema = schema_,
+                                  .spec = PartitionSpec::Unpartitioned(),
+                                  .format = FileFormatType::kOrc,
+                                  .io = io_});
+  EXPECT_THAT(writer, IsError(ErrorKind::kNotSupported));
+}
+
 TEST_F(EncryptedWriteTest, PlaintextTablesWriteWithoutKeyMetadata) {
   io_ = nullptr;
   auto writer = DataWriter::Make({.path = CreateNewTempFilePathWithSuffix(".parquet"),
@@ -309,6 +319,20 @@ class EncryptedCommitTest : public EncryptedWriteTest {
 TEST_F(EncryptedCommitTest, RejectsWritesWithoutEncryptingFileIO) {
   EXPECT_THAT(Append(plain_table_, warehouse_ + "/t/data/a.parquet"),
               IsError(ErrorKind::kNotSupported));
+}
+
+TEST_F(EncryptedCommitTest, RejectsWritesWhenFileIODoesNotEncrypt) {
+  ICEBERG_UNWRAP_OR_FAIL(auto plaintext_io,
+                         EncryptingFileIO::Combine(
+                             plain_io_, std::make_shared<PlaintextEncryptionManager>()));
+  auto table = Table::Make(ident_, plain_table_->metadata(),
+                           std::string(plain_table_->metadata_file_location()),
+                           std::move(plaintext_io), catalog_);
+  ASSERT_THAT(table, IsOk());
+  EXPECT_THAT(Append(table.value(), warehouse_ + "/t/data/a.parquet"),
+              IsError(ErrorKind::kNotSupported));
+  ICEBERG_UNWRAP_OR_FAIL(auto reloaded, catalog_->LoadTable(ident_));
+  EXPECT_EQ(reloaded->metadata()->current_snapshot_id, kInvalidSnapshotId);
 }
 
 TEST_F(EncryptedCommitTest, CommitsEncryptedManifestsAndManifestList) {

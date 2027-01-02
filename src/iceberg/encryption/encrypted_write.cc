@@ -128,13 +128,16 @@ Result<FileIOForWriteResult> FileIOForWrite(const std::shared_ptr<FileIO>& io,
 
 Result<std::shared_ptr<NativeEncryptionKeyMetadata>> PrepareEncryptedWrite(
     FileFormatType format, WriterOptions& options) {
-  // Like Java, Parquet uses its modular encryption and other formats AES GCM streams.
+  // Parquet uses its modular encryption and other formats AES GCM streams.
   auto mode = format == FileFormatType::kParquet ? FileEncryptionMode::kNative
                                                  : FileEncryptionMode::kStream;
   ICEBERG_ASSIGN_OR_RAISE(auto write_io, FileIOForWrite(options.io, options.path, mode));
+  if (write_io.key_metadata != nullptr && format == FileFormatType::kOrc) {
+    return NotSupported("Cannot write {}: ORC encryption is not supported", options.path);
+  }
   options.io = std::move(write_io.io);
-  if (mode == FileEncryptionMode::kNative) {
-    options.key_metadata = write_io.key_metadata;
+  if (mode == FileEncryptionMode::kNative && write_io.key_metadata != nullptr) {
+    options.key_metadata = write_io.key_metadata->buffer();
   }
   return std::move(write_io.key_metadata);
 }
