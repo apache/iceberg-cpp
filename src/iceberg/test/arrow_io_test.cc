@@ -21,12 +21,16 @@
 #include <array>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include <arrow/buffer.h>
 #include <arrow/filesystem/localfs.h>
+#include <arrow/io/interfaces.h>
 #include <arrow/result.h>
 #include <arrow/status.h>
 #include <gtest/gtest.h>
@@ -64,6 +68,94 @@ std::string ForeignSchemeUri(std::string local_path) {
 struct CloseState {
   bool closed = false;
 };
+
+class TrackingLocalFileSystem : public ::arrow::fs::LocalFileSystem {
+ public:
+  using ::arrow::fs::LocalFileSystem::GetFileInfo;
+  using ::arrow::fs::LocalFileSystem::OpenInputFile;
+
+  ::arrow::Result<::arrow::fs::FileInfo> GetFileInfo(const std::string& path) override {
+    if (stat_result) {
+      return *stat_result;
+    }
+    return ::arrow::fs::LocalFileSystem::GetFileInfo(path);
+  }
+
+  ::arrow::Result<std::shared_ptr<::arrow::io::RandomAccessFile>> OpenInputFile(
+      const ::arrow::fs::FileInfo& info) override {
+    auto input = input_override;
+    if (!input) {
+      ARROW_ASSIGN_OR_RAISE(input,
+                            ::arrow::fs::LocalFileSystem::OpenInputFile(info.path()));
+    }
+    opened_inputs.push_back(input);
+    return input;
+  }
+
+  std::optional<::arrow::Result<::arrow::fs::FileInfo>> stat_result;
+  std::shared_ptr<::arrow::io::RandomAccessFile> input_override;
+  // Strong references distinguish an explicit Close() from destruction.
+  std::vector<std::shared_ptr<::arrow::io::RandomAccessFile>> opened_inputs;
+};
+
+class SizeTestArrowFile : public ::arrow::io::RandomAccessFile {
+ public:
+  SizeTestArrowFile(bool fail_size, bool fail_close)
+      : fail_size_(fail_size), fail_close_(fail_close) {}
+
+  ::arrow::Result<int64_t> GetSize() override {
+    if (fail_size_) {
+      return ::arrow::Status::IOError("size failed");
+    }
+    return 5;
+  }
+
+  ::arrow::Status Close() override {
+    ++close_calls;
+    return fail_close_ ? ::arrow::Status::IOError("close failed") : ::arrow::Status::OK();
+  }
+
+  bool closed() const override { return close_calls > 0; }
+  ::arrow::Result<int64_t> Tell() const override { return 0; }
+  ::arrow::Status Seek(int64_t) override {
+    return ::arrow::Status::NotImplemented("Seek");
+  }
+  ::arrow::Result<int64_t> Read(int64_t, void*) override {
+    return ::arrow::Status::NotImplemented("Read");
+  }
+  ::arrow::Result<std::shared_ptr<::arrow::Buffer>> Read(int64_t) override {
+    return ::arrow::Status::NotImplemented("Read");
+  }
+
+  int close_calls = 0;
+
+ private:
+  bool fail_size_;
+  bool fail_close_;
+};
+
+TEST(ArrowFileIOTest, SizeClosesTemporaryInputOnFailure) {
+  for (const auto& [fail_size, fail_close] :
+       {std::pair{true, false}, std::pair{true, true}, std::pair{false, true}}) {
+    SCOPED_TRACE(::testing::Message()
+                 << "fail_size=" << fail_size << ", fail_close=" << fail_close);
+    auto fs = std::make_shared<TrackingLocalFileSystem>();
+    fs->stat_result = ::arrow::fs::FileInfo("manifest.avro", ::arrow::fs::FileType::File);
+    auto file = std::make_shared<SizeTestArrowFile>(fail_size, fail_close);
+    fs->input_override = file;
+    arrow::ArrowFileSystemFileIO io(fs);
+    ICEBERG_UNWRAP_OR_FAIL(auto input, io.NewInputFile("manifest.avro"));
+    auto result = input->Size();
+    EXPECT_THAT(result, IsError(ErrorKind::kIOError));
+    if (fail_size) {
+      EXPECT_THAT(result, HasErrorMessage("size failed"));
+    }
+    if (fail_close) {
+      EXPECT_THAT(result, HasErrorMessage("close failed"));
+    }
+    EXPECT_EQ(file->close_calls, 1);
+  }
+}
 
 class ReadFailureInputStream : public SeekableInputStream {
  public:
@@ -358,10 +450,83 @@ class LocalFileIOTest : public TempFileTestBase {
   std::string temp_filepath_;
 };
 
+TEST_F(LocalFileIOTest, SizeUsesFileInfoWithoutOpeningStream) {
+  auto fs = std::make_shared<TrackingLocalFileSystem>();
+  auto file_io = std::make_shared<arrow::ArrowFileSystemFileIO>(fs);
+  ASSERT_THAT(file_io->WriteFile(temp_filepath_, "hello"), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto input_file, file_io->NewInputFile(temp_filepath_));
+
+  EXPECT_THAT(input_file->Size(), HasValue(::testing::Eq(5)));
+  EXPECT_TRUE(fs->opened_inputs.empty());
+  EXPECT_THAT(input_file->Size(), HasValue(::testing::Eq(5)));
+  EXPECT_TRUE(fs->opened_inputs.empty());
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, input_file->Open());
+  ASSERT_EQ(fs->opened_inputs.size(), 1);
+  EXPECT_FALSE(fs->opened_inputs.back()->closed());
+  std::string data(5, ' ');
+  ASSERT_THAT(stream->ReadFully(0, std::as_writable_bytes(std::span(data))), IsOk());
+  EXPECT_EQ(data, "hello");
+  ASSERT_THAT(stream->Close(), IsOk());
+  EXPECT_TRUE(fs->opened_inputs.back()->closed());
+}
+
+TEST_F(LocalFileIOTest, UnhintedHandleObservesAnOverwrite) {
+  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "9"), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto input, file_io_->NewInputFile(temp_filepath_));
+  ASSERT_THAT(input->Size(), HasValue(::testing::Eq(1)));
+
+  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "10"), IsOk());
+  EXPECT_THAT(input->Size(), HasValue(::testing::Eq(2)));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, input->Open());
+  std::string data(2, ' ');
+  ASSERT_THAT(stream->ReadFully(0, std::as_writable_bytes(std::span(data))), IsOk());
+  EXPECT_EQ(data, "10");
+  EXPECT_THAT(stream->Close(), IsOk());
+}
+
+TEST_F(LocalFileIOTest, SizeFallsBackWhenStatIsInconclusive) {
+  ASSERT_THAT(file_io_->WriteFile(temp_filepath_, "hello"), IsOk());
+  const std::array<::arrow::Result<::arrow::fs::FileInfo>, 3> stat_results{
+      ::arrow::Status::IOError("stat failed"),
+      ::arrow::fs::FileInfo(temp_filepath_, ::arrow::fs::FileType::Unknown),
+      ::arrow::fs::FileInfo(temp_filepath_, ::arrow::fs::FileType::File)};
+  for (const auto& stat_result : stat_results) {
+    SCOPED_TRACE(stat_result.ok() ? stat_result->ToString()
+                                  : stat_result.status().ToString());
+    auto fs = std::make_shared<TrackingLocalFileSystem>();
+    fs->stat_result = stat_result;
+    arrow::ArrowFileSystemFileIO io(fs);
+    ICEBERG_UNWRAP_OR_FAIL(auto input, io.NewInputFile(temp_filepath_));
+    EXPECT_THAT(input->Size(), HasValue(::testing::Eq(5)));
+    ASSERT_EQ(fs->opened_inputs.size(), 1);
+    EXPECT_TRUE(fs->opened_inputs.back()->closed());
+    ICEBERG_UNWRAP_OR_FAIL(auto stream, input->Open());
+    ASSERT_EQ(fs->opened_inputs.size(), 2);
+    std::string data(5, ' ');
+    ASSERT_THAT(stream->ReadFully(0, std::as_writable_bytes(std::span(data))), IsOk());
+    EXPECT_EQ(data, "hello");
+    EXPECT_THAT(stream->Close(), IsOk());
+  }
+}
+
+TEST_F(LocalFileIOTest, CachedInputCreationUsesFileInfoWithoutOpeningStream) {
+  auto fs = std::make_shared<TrackingLocalFileSystem>();
+  auto file_io = std::make_shared<arrow::ArrowFileSystemFileIO>(fs);
+  ASSERT_THAT(file_io->WriteFile(temp_filepath_, "hello"), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto cache, MakeManifestCache(file_io));
+  ICEBERG_UNWRAP_OR_FAIL(auto input_file, cache->Wrap()->NewInputFile(temp_filepath_));
+  EXPECT_TRUE(fs->opened_inputs.empty());
+  // Opening loads the content into the cache and closes the underlying file.
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, input_file->Open());
+  ASSERT_EQ(fs->opened_inputs.size(), 1);
+  EXPECT_TRUE(fs->opened_inputs.back()->closed());
+  ASSERT_THAT(stream->Close(), IsOk());
+}
+
 TEST_F(LocalFileIOTest, ReadWriteFile) {
   auto read_res = file_io_->ReadFile(temp_filepath_, std::nullopt);
   EXPECT_THAT(read_res, IsError(ErrorKind::kIOError));
-  EXPECT_THAT(read_res, HasErrorMessage("Failed to open local file"));
+  EXPECT_THAT(read_res, HasErrorMessage("File does not exist"));
 
   auto write_res = file_io_->WriteFile(temp_filepath_, "hello world");
   EXPECT_THAT(write_res, IsOk());
