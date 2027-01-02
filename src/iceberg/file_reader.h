@@ -27,6 +27,7 @@
 #include <memory>
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 #include "iceberg/arrow_c_data.h"
 #include "iceberg/expression/literal.h"
@@ -129,6 +130,9 @@ struct ICEBERG_EXPORT ReaderOptions {
   std::optional<int64_t> first_row_id;
   /// \brief Data sequence number inherited by the manifest entry, if assigned.
   std::optional<int64_t> data_sequence_number;
+  /// \brief Serialized StandardKeyMetadata of a file encrypted with Parquet modular
+  /// encryption. Empty for plaintext files.
+  std::vector<uint8_t> key_metadata;
   /// \brief Format-specific or implementation-specific properties.
   ReaderProperties properties;
 

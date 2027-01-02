@@ -288,7 +288,8 @@ if(ICEBERG_BUILD_BUNDLE)
                    parquet_test.cc
                    row_number_reader_test.cc)
   if(ICEBERG_ENCRYPTION)
-    target_sources(parquet_test PRIVATE parquet_encryption_test.cc)
+    target_sources(parquet_test PRIVATE encrypted_data_read_test.cc
+                                        parquet_encryption_test.cc)
   endif()
 
   if(ICEBERG_ENCRYPTION)
