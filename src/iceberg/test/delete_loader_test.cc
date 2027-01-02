@@ -359,6 +359,10 @@ TEST_F(DeleteLoaderTest, DVWriterReportsFileScopedPositionDeleteAsRewritten) {
                                        {{"data.parquet", 100}, {"data.parquet", 200}});
   ASSERT_TRUE(previous->referenced_data_file.has_value());
 
+  // Only the path bounds identify the data file for this v2 position delete.
+  auto other = WritePositionDeletes("other_pos.parquet", {{"other.parquet", 10}});
+  other->referenced_data_file.reset();
+
   auto* loader = loader_.get();
   ICEBERG_UNWRAP_OR_FAIL(
       auto writer,
@@ -367,7 +371,7 @@ TEST_F(DeleteLoaderTest, DVWriterReportsFileScopedPositionDeleteAsRewritten) {
           .io = file_io_,
           .load_previous_deletes =
               [&](std::string_view path) -> Result<std::optional<PositionDeleteIndex>> {
-            std::vector<std::shared_ptr<DataFile>> files = {previous};
+            std::vector<std::shared_ptr<DataFile>> files = {previous, other};
             ICEBERG_ASSIGN_OR_RAISE(auto index, loader->LoadPositionDeletes(files, path));
             if (index.IsEmpty()) {
               return std::nullopt;
@@ -384,7 +388,7 @@ TEST_F(DeleteLoaderTest, DVWriterReportsFileScopedPositionDeleteAsRewritten) {
   ASSERT_EQ(result.data_files.size(), 1u);
   // New position plus the two previous positions.
   EXPECT_EQ(result.data_files[0]->record_count, 3);
-  // The previous Parquet position delete is file-scoped and must be reported.
+  // Only the delete for data.parquet was rewritten.
   ASSERT_EQ(result.rewritten_delete_files.size(), 1u);
   EXPECT_EQ(result.rewritten_delete_files[0], previous);
 }

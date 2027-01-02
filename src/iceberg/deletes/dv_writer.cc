@@ -151,9 +151,9 @@ class DVWriter::Impl {
 
     deletes.positions.Merge(*previous);
     for (const auto& delete_file : previous->delete_files()) {
-      ICEBERG_ASSIGN_OR_RAISE(bool file_scoped,
-                              ContentFileUtil::IsFileScoped(*delete_file));
-      if (file_scoped) {
+      ICEBERG_ASSIGN_OR_RAISE(auto referenced_path,
+                              ContentFileUtil::ReferencedDataFile(*delete_file));
+      if (referenced_path == path) {
         result_.rewritten_delete_files.push_back(delete_file);
       }
     }
