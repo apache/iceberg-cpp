@@ -218,7 +218,8 @@ Status AppendPartitionValues(ArrowArray* array, const StructType& partition_type
       const auto& field = partition_type.fields()[index];
       const auto actual = value.get().type()->type_id();
       const auto expected = field.type()->type_id();
-      // DayTransform returns the day count as an int for a date partition field.
+      // Accept int values for date fields: day partition values may be given as the
+      // number of days since 1970-01-01.
       if (actual != expected && !(actual == TypeId::kInt && expected == TypeId::kDate)) {
         return InvalidArrowData("Partition value has type {} but schema expects {}",
                                 value.get().type()->ToString(), field.type()->ToString());

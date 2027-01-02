@@ -297,9 +297,10 @@ class ProjectionUtil {
         ICEBERG_DCHECK(std::holds_alternative<int32_t>(literal.value()),
                        "Expected int32_t");
         if (auto value = std::get<int32_t>(literal.value()); value < 0) {
+          ICEBERG_ASSIGN_OR_RAISE(auto adjusted, PlusOne(literal));
           return UnboundPredicateImpl<BoundReference>::Make(Expression::Operation::kLt,
                                                             std::move(projected->term()),
-                                                            Literal::Int(value + 1));
+                                                            std::move(adjusted));
         }
 
         return projected;
@@ -312,9 +313,10 @@ class ProjectionUtil {
                        "Expected int32_t");
 
         if (auto value = std::get<int32_t>(literal.value()); value < 0) {
+          ICEBERG_ASSIGN_OR_RAISE(auto adjusted, PlusOne(literal));
           return UnboundPredicateImpl<BoundReference>::Make(Expression::Operation::kLtEq,
                                                             std::move(projected->term()),
-                                                            Literal::Int(value + 1));
+                                                            std::move(adjusted));
         }
         return projected;
       }
@@ -332,9 +334,10 @@ class ProjectionUtil {
         if (auto value = std::get<int32_t>(literal.value()); value < 0) {
           // match either the incorrect value (projectedValue + 1) or the correct value
           // (projectedValue)
+          ICEBERG_ASSIGN_OR_RAISE(auto adjusted, PlusOne(literal));
           return UnboundPredicateImpl<BoundReference>::Make(
               Expression::Operation::kIn, std::move(projected->term()),
-              {literal, Literal::Int(value + 1)});
+              {literal, std::move(adjusted)});
         }
         return projected;
       }
@@ -348,21 +351,18 @@ class ProjectionUtil {
                                   return std::holds_alternative<int32_t>(lit.value());
                                 }),
             "Expected int32_t");
-        std::unordered_set<int32_t> value_set;
+        std::unordered_set<Literal, LiteralHash> value_set;
         bool has_negative_value = false;
         for (const auto& lit : literals) {
-          auto value = std::get<int32_t>(lit.value());
-          value_set.insert(value);
-          if (value < 0) {
-            value_set.insert(value + 1);
+          value_set.insert(lit);
+          if (std::get<int32_t>(lit.value()) < 0) {
+            ICEBERG_ASSIGN_OR_RAISE(auto adjusted, PlusOne(lit));
+            value_set.insert(std::move(adjusted));
             has_negative_value = true;
           }
         }
         if (has_negative_value) {
-          auto values =
-              std::views::transform(value_set,
-                                    [](int32_t value) { return Literal::Int(value); }) |
-              std::ranges::to<std::vector>();
+          auto values = std::ranges::to<std::vector>(value_set);
           return UnboundPredicateImpl<BoundReference>::Make(Expression::Operation::kIn,
                                                             std::move(projected->term()),
                                                             std::move(values));
@@ -405,9 +405,10 @@ class ProjectionUtil {
         ICEBERG_DCHECK(std::holds_alternative<int32_t>(literal.value()),
                        "Expected int32_t");
         if (auto value = std::get<int32_t>(literal.value()); value <= 0) {
+          ICEBERG_ASSIGN_OR_RAISE(auto adjusted, PlusOne(literal));
           return UnboundPredicateImpl<BoundReference>::Make(Expression::Operation::kGt,
                                                             std::move(projected->term()),
-                                                            Literal::Int(value + 1));
+                                                            std::move(adjusted));
         }
         return projected;
       }
@@ -418,9 +419,10 @@ class ProjectionUtil {
         ICEBERG_DCHECK(std::holds_alternative<int32_t>(literal.value()),
                        "Expected int32_t");
         if (auto value = std::get<int32_t>(literal.value()); value <= 0) {
+          ICEBERG_ASSIGN_OR_RAISE(auto adjusted, PlusOne(literal));
           return UnboundPredicateImpl<BoundReference>::Make(Expression::Operation::kGtEq,
                                                             std::move(projected->term()),
-                                                            Literal::Int(value + 1));
+                                                            std::move(adjusted));
         }
         return projected;
       }
@@ -436,9 +438,10 @@ class ProjectionUtil {
         ICEBERG_DCHECK(std::holds_alternative<int32_t>(literal.value()),
                        "Expected int32_t");
         if (auto value = std::get<int32_t>(literal.value()); value < 0) {
+          ICEBERG_ASSIGN_OR_RAISE(auto adjusted, PlusOne(literal));
           return UnboundPredicateImpl<BoundReference>::Make(
               Expression::Operation::kNotIn, std::move(projected->term()),
-              {literal, Literal::Int(value + 1)});
+              {literal, std::move(adjusted)});
         }
         return projected;
       }
@@ -452,21 +455,18 @@ class ProjectionUtil {
                                   return std::holds_alternative<int32_t>(lit.value());
                                 }),
             "Expected int32_t");
-        std::unordered_set<int32_t> value_set;
+        std::unordered_set<Literal, LiteralHash> value_set;
         bool has_negative_value = false;
         for (const auto& lit : literals) {
-          auto value = std::get<int32_t>(lit.value());
-          value_set.insert(value);
-          if (value < 0) {
-            value_set.insert(value + 1);
+          value_set.insert(lit);
+          if (std::get<int32_t>(lit.value()) < 0) {
+            ICEBERG_ASSIGN_OR_RAISE(auto adjusted, PlusOne(lit));
+            value_set.insert(std::move(adjusted));
             has_negative_value = true;
           }
         }
         if (has_negative_value) {
-          auto values =
-              std::views::transform(value_set,
-                                    [](int32_t value) { return Literal::Int(value); }) |
-              std::ranges::to<std::vector>();
+          auto values = std::ranges::to<std::vector>(value_set);
           return UnboundPredicateImpl<BoundReference>::Make(Expression::Operation::kNotIn,
                                                             std::move(projected->term()),
                                                             std::move(values));

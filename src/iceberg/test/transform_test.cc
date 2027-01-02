@@ -22,6 +22,7 @@
 #include <format>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -529,6 +530,9 @@ TEST_P(YearTransformTest, YearTransform) {
 
   EXPECT_EQ(result.value(), param.expected)
       << "Unexpected result for source: " << param.source.ToString();
+  // Literal comparison treats int and date as equal, so check the type explicitly.
+  EXPECT_EQ(*result->type(), *param.expected.type())
+      << "Unexpected result type for source: " << param.source.ToString();
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -580,6 +584,9 @@ TEST_P(MonthTransformTest, MonthTransform) {
 
   EXPECT_EQ(result.value(), param.expected)
       << "Unexpected result for source: " << param.source.ToString();
+  // Literal comparison treats int and date as equal, so check the type explicitly.
+  EXPECT_EQ(*result->type(), *param.expected.type())
+      << "Unexpected result type for source: " << param.source.ToString();
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -613,6 +620,9 @@ TEST_P(DayTransformTest, DayTransform) {
 
   EXPECT_EQ(result.value(), param.expected)
       << "Unexpected result for source: " << param.source.ToString();
+  // Literal comparison treats int and date as equal, so check the type explicitly.
+  EXPECT_EQ(*result->type(), *param.expected.type())
+      << "Unexpected result type for source: " << param.source.ToString();
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -627,7 +637,7 @@ INSTANTIATE_TEST_SUITE_P(
                                                                 .hour = 11,
                                                                 .minute = 43,
                                                                 .second = 20})),
-                       .expected = Literal::Int(TemporalTestHelper::CreateDate(
+                       .expected = Literal::Date(TemporalTestHelper::CreateDate(
                            {.year = 2021, .month = 6, .day = 1}))},
         TransformParam{
             .str = "TimestampTz",
@@ -640,12 +650,40 @@ INSTANTIATE_TEST_SUITE_P(
                                                        .minute = 43,
                                                        .second = 20,
                                                        .tz_offset_minutes = 480})),
-            .expected = Literal::Int(
+            .expected = Literal::Date(
                 TemporalTestHelper::CreateDate({.year = 2020, .month = 12, .day = 31}))},
+        TransformParam{.str = "TimestampNs",
+                       .source_type = iceberg::timestamp_ns(),
+                       .source = Literal::TimestampNs(
+                           TemporalTestHelper::CreateTimestampNanos({.year = 2021,
+                                                                     .month = 6,
+                                                                     .day = 1,
+                                                                     .hour = 11,
+                                                                     .minute = 43,
+                                                                     .second = 20})),
+                       .expected = Literal::Date(TemporalTestHelper::CreateDate(
+                           {.year = 2021, .month = 6, .day = 1}))},
+        TransformParam{
+            .str = "TimestampTzNs",
+            .source_type = iceberg::timestamptz_ns(),
+            .source = Literal::TimestampTzNs(
+                TemporalTestHelper::CreateTimestampTzNanos({.year = 2021,
+                                                            .month = 1,
+                                                            .day = 1,
+                                                            .hour = 7,
+                                                            .minute = 43,
+                                                            .second = 20,
+                                                            .tz_offset_minutes = 480})),
+            .expected = Literal::Date(
+                TemporalTestHelper::CreateDate({.year = 2020, .month = 12, .day = 31}))},
+        TransformParam{.str = "TimestampBeforeEpoch",
+                       .source_type = iceberg::timestamp(),
+                       .source = Literal::Timestamp(-1),
+                       .expected = Literal::Date(-1)},
         TransformParam{.str = "Date",
                        .source_type = iceberg::date(),
                        .source = Literal::Date(30000),
-                       .expected = Literal::Int(30000)}),
+                       .expected = Literal::Date(30000)}),
     [](const ::testing::TestParamInfo<TransformParam>& info) { return info.param.str; });
 
 class HourTransformTest : public ::testing::TestWithParam<TransformParam> {};
@@ -663,6 +701,9 @@ TEST_P(HourTransformTest, HourTransform) {
 
   EXPECT_EQ(result.value(), param.expected)
       << "Unexpected result for source: " << param.source.ToString();
+  // Literal comparison treats int and date as equal, so check the type explicitly.
+  EXPECT_EQ(*result->type(), *param.expected.type())
+      << "Unexpected result type for source: " << param.source.ToString();
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -773,6 +814,8 @@ TEST_P(NullLiteralTransformTest, NullLiteralTransform) {
       << "Expected transform to return null type for source: " << param.source.ToString();
   EXPECT_EQ(transform_result->ToString(), param.expected.ToString())
       << "Unexpected result for source: " << param.source.ToString();
+  EXPECT_EQ(*transform_result->type(), *param.expected.type())
+      << "Unexpected result type for source: " << param.source.ToString();
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -792,7 +835,7 @@ INSTANTIATE_TEST_SUITE_P(
                       TransformParam{.str = "day",
                                      .source_type = iceberg::timestamp(),
                                      .source = Literal::Null(iceberg::timestamp()),
-                                     .expected = Literal::Null(iceberg::int32())},
+                                     .expected = Literal::Null(iceberg::date())},
                       TransformParam{.str = "hour",
                                      .source_type = iceberg::timestamp(),
                                      .source = Literal::Null(iceberg::timestamp()),
@@ -2321,6 +2364,78 @@ TEST_F(TransformProjectStrictTest, VoidStrictReturnsNull) {
 
   ICEBERG_UNWRAP_OR_FAIL(auto projected, transform->ProjectStrict("part", bound_pred));
   EXPECT_EQ(projected, nullptr);
+}
+
+TEST(TemporalProjectionBeforeEpochTest, DayYieldsDateOthersYieldInt) {
+  using Operation = Expression::Operation;
+
+  const Schema schema({SchemaField::MakeRequired(1, "value", timestamp())}, 0);
+  const std::vector<std::pair<std::shared_ptr<Transform>, std::shared_ptr<Type>>>
+      transforms{{Transform::Day(), date()},
+                 {Transform::Hour(), int32()},
+                 {Transform::Month(), int32()},
+                 {Transform::Year(), int32()}};
+
+  struct Case {
+    std::shared_ptr<UnboundPredicateImpl<BoundReference>> predicate;
+    bool strict;
+    Operation expected_op;
+    std::vector<int32_t> expected_values;
+  };
+  // One microsecond before the epoch is transformed to -1 by every temporal transform.
+  const auto before_epoch = Literal::Timestamp(-1);
+  const auto epoch = Literal::Timestamp(0);
+  const std::vector<Case> cases{
+      {.predicate = Expressions::LessThan("value", epoch),
+       .strict = false,
+       .expected_op = Operation::kLtEq,
+       .expected_values = {0}},
+      {.predicate = Expressions::Equal("value", before_epoch),
+       .strict = false,
+       .expected_op = Operation::kIn,
+       .expected_values = {-1, 0}},
+      {.predicate = Expressions::In("value", {before_epoch, epoch}),
+       .strict = false,
+       .expected_op = Operation::kIn,
+       .expected_values = {-1, 0}},
+      {.predicate = Expressions::GreaterThan("value", before_epoch),
+       .strict = true,
+       .expected_op = Operation::kGt,
+       .expected_values = {0}},
+      {.predicate = Expressions::NotEqual("value", before_epoch),
+       .strict = true,
+       .expected_op = Operation::kNotIn,
+       .expected_values = {-1, 0}},
+      {.predicate = Expressions::NotIn("value", {before_epoch, epoch}),
+       .strict = true,
+       .expected_op = Operation::kNotIn,
+       .expected_values = {-1, 0}},
+  };
+
+  for (const auto& [transform, expected_type] : transforms) {
+    for (const auto& test_case : cases) {
+      SCOPED_TRACE(std::format("{} {} projection of {}", transform->ToString(),
+                               test_case.strict ? "strict" : "inclusive",
+                               test_case.predicate->ToString()));
+      ICEBERG_UNWRAP_OR_FAIL(auto bound,
+                             test_case.predicate->Bind(schema, /*case_sensitive=*/true));
+      auto bound_pred = std::dynamic_pointer_cast<BoundPredicate>(bound);
+      ASSERT_NE(bound_pred, nullptr);
+
+      ICEBERG_UNWRAP_OR_FAIL(
+          auto projected, test_case.strict ? transform->ProjectStrict("part", bound_pred)
+                                           : transform->Project("part", bound_pred));
+      ASSERT_NE(projected, nullptr);
+      EXPECT_EQ(projected->op(), test_case.expected_op);
+
+      std::vector<int32_t> values;
+      for (const auto& literal : projected->literals()) {
+        EXPECT_EQ(*literal.type(), *expected_type);
+        values.push_back(std::get<int32_t>(literal.value()));
+      }
+      EXPECT_THAT(values, testing::UnorderedElementsAreArray(test_case.expected_values));
+    }
+  }
 }
 
 }  // namespace iceberg
