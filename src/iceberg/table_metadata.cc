@@ -86,22 +86,26 @@ Status ValidateIdentifierFields(const std::vector<std::shared_ptr<Schema>>& sche
   return {};
 }
 
-// Encryption properties require format version 3, and the table key ID of an encrypted
-// table cannot be changed or removed: files written with the old key could no longer
-// be read, or new files would be written in plaintext.
+// New tables can set encryption properties only with format version 3. The table key ID
+// of an encrypted table cannot be changed or removed: files written with the old key
+// could no longer be read, or new files would be written in plaintext.
 Status ValidateEncryptionProperties(const TableMetadata* base,
                                     const TableMetadata& metadata) {
-  const auto& configs = metadata.properties.configs();
-  if (metadata.format_version < 3) {
+  if (base == nullptr) {
+    if (metadata.format_version >= 3) {
+      return {};
+    }
+    std::vector<std::string> invalid;
     for (const auto& key : {TableProperties::kEncryptionTableKey.key(),
                             TableProperties::kEncryptionDekLength.key()}) {
-      if (configs.contains(key)) {
-        return ValidationFailed("Invalid property for v{}: {} requires format version 3",
-                                metadata.format_version, key);
+      if (metadata.properties.configs().contains(key)) {
+        invalid.emplace_back(key);
       }
     }
-  }
-  if (base == nullptr) {
+    if (!invalid.empty()) {
+      return ValidationFailed("Invalid properties for v{}: {}", metadata.format_version,
+                              invalid);
+    }
     return {};
   }
   auto base_key_id = base->properties.Get(TableProperties::kEncryptionTableKey);
@@ -110,10 +114,10 @@ Status ValidateEncryptionProperties(const TableMetadata* base,
   }
   auto key_id = metadata.properties.Get(TableProperties::kEncryptionTableKey);
   if (key_id.empty()) {
-    return ValidationFailed("Cannot remove the key ID of an encrypted table");
+    return ValidationFailed("Cannot remove key ID from an encrypted table");
   }
   if (key_id != base_key_id) {
-    return ValidationFailed("Cannot change the key ID of an encrypted table");
+    return ValidationFailed("Cannot modify key ID of an encrypted table");
   }
   return {};
 }
