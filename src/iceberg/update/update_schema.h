@@ -307,6 +307,9 @@ class ICEBERG_EXPORT UpdateSchema : public PendingUpdate {
   /// Only supports updating existing field docs with fields docs from the provided
   /// new schema using UpdateColumnDoc().
   ///
+  /// Write defaults from the provided new schema are applied using
+  /// UpdateColumnDefault(); initial defaults of existing fields are not changed.
+  ///
   /// \param new_schema A schema used in conjunction with the existing schema to
   ///        create a union schema.
   /// \return Reference to this for method chaining.

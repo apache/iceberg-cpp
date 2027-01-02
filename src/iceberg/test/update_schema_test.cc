@@ -19,6 +19,7 @@
 
 #include "iceberg/update/update_schema.h"
 
+#include <algorithm>
 #include <array>
 #include <format>
 #include <limits>
@@ -34,8 +35,10 @@
 #include "iceberg/catalog/memory/in_memory_catalog.h"
 #include "iceberg/constants.h"
 #include "iceberg/expression/literal.h"
+#include "iceberg/partition_spec.h"
 #include "iceberg/schema.h"
 #include "iceberg/schema_field.h"
+#include "iceberg/sort_order.h"
 #include "iceberg/table.h"
 #include "iceberg/table_identifier.h"
 #include "iceberg/table_metadata.h"
@@ -2851,6 +2854,481 @@ TEST_F(UpdateSchemaTest, TestCaseInsensitiveMoveAfterNewlyAddedField) {
   EXPECT_GE(count_pos, 0);
   EXPECT_EQ(ts_pos, x_pos + 1);
   EXPECT_EQ(count_pos, ts_pos + 1);
+}
+
+/// Starts each test from a v3 table with a chosen schema, mirroring Java's
+/// TestSchemaUnionByFieldName.
+class UpdateSchemaUnionByNameTest : public UpdateSchemaTest {
+ protected:
+  void SetUp() override {
+    table_ident_ = TableIdentifier{.name = TableName()};
+    table_location_ = "/warehouse/" + TableName();
+    InitializeFileIO();
+  }
+
+  void RegisterTableWithSchema(std::vector<SchemaField> fields, int32_t last_column_id) {
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto metadata, ReadTableMetadataFromResource("TableMetadataV3ValidMinimal.json"));
+    metadata->schemas = {std::make_shared<Schema>(std::move(fields))};
+    metadata->current_schema_id = Schema::kInitialSchemaId;
+    metadata->last_column_id = last_column_id;
+    metadata->partition_specs = {PartitionSpec::Unpartitioned()};
+    metadata->default_spec_id = PartitionSpec::Unpartitioned()->spec_id();
+    metadata->last_partition_id = PartitionSpec::kLegacyPartitionDataIdStart - 1;
+    metadata->sort_orders = {SortOrder::Unsorted()};
+    metadata->default_sort_order_id = SortOrder::kUnsortedOrderId;
+    RegisterTable(std::move(metadata));
+  }
+
+  Result<UpdateSchema::ApplyResult> ApplyUnion(std::vector<SchemaField> new_fields) {
+    ICEBERG_ASSIGN_OR_RAISE(auto update, table_->NewUpdateSchema());
+    update->UnionByNameWith(std::make_shared<Schema>(std::move(new_fields)));
+    return update->Apply();
+  }
+
+  static void ExpectSameFields(const Schema& actual, const Schema& expected) {
+    EXPECT_TRUE(std::ranges::equal(actual.fields(), expected.fields()))
+        << "actual: " << actual.ToString() << "\nexpected: " << expected.ToString();
+  }
+
+  void ExpectUnion(std::vector<SchemaField> new_fields, const Schema& expected) {
+    ICEBERG_UNWRAP_OR_FAIL(auto result, ApplyUnion(std::move(new_fields)));
+    ExpectSameFields(*result.schema, expected);
+  }
+
+  void ExpectUnionIsNewSchema(std::vector<SchemaField> new_fields) {
+    Schema expected(new_fields);
+    ExpectUnion(std::move(new_fields), expected);
+  }
+
+  static std::vector<std::shared_ptr<Type>> PrimitiveTypes() {
+    return {string(),       time(),
+            timestamp(),    timestamp_tz(),
+            uuid(),         date(),
+            boolean(),      binary(),
+            float64(),      int32(),
+            fixed(10),      decimal(10, 2),
+            int64(),        float32(),
+            variant(),      unknown(),
+            timestamp_ns(), timestamptz_ns(),
+            geometry(),     geometry("srid:3857"),
+            geography(),    geography("srid:4269")};
+  }
+
+  static std::vector<SchemaField> PrimitiveFields(int32_t last_id) {
+    std::vector<SchemaField> fields;
+    for (const auto& type : PrimitiveTypes()) {
+      fields.push_back(SchemaField::MakeOptional(++last_id, type->ToString(), type));
+    }
+    return fields;
+  }
+};
+
+TEST_F(UpdateSchemaUnionByNameTest, AddTopLevelPrimitives) {
+  RegisterTableWithSchema({}, 0);
+  ExpectUnionIsNewSchema(PrimitiveFields(0));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, AddFieldWithDefault) {
+  RegisterTableWithSchema({}, 0);
+  ExpectUnionIsNewSchema(
+      {SchemaField(1, "test", int64(), /*optional=*/true, "description",
+                   std::make_shared<Literal>(Literal::Long(34)),
+                   std::make_shared<Literal>(Literal::Long(35)))});
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, AddFieldWithOnlyInitialDefault) {
+  RegisterTableWithSchema({}, 0);
+  ExpectUnionIsNewSchema({SchemaField(1, "test", int64(), /*optional=*/true, "",
+                                      std::make_shared<Literal>(Literal::Long(34)),
+                                      /*write_default=*/nullptr)});
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, AddTopLevelListOfPrimitives) {
+  RegisterTableWithSchema({}, 0);
+  for (const auto& type : PrimitiveTypes()) {
+    SCOPED_TRACE(type->ToString());
+    ExpectUnionIsNewSchema({SchemaField::MakeOptional(
+        1, "aList", list(SchemaField::MakeOptional(2, "element", type)))});
+  }
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, AddTopLevelMapOfPrimitives) {
+  RegisterTableWithSchema({}, 0);
+  for (const auto& type : PrimitiveTypes()) {
+    if (type->type_id() == TypeId::kUnknown) {
+      // Unknown must be optional, but map keys are required.
+      continue;
+    }
+    SCOPED_TRACE(type->ToString());
+    ExpectUnionIsNewSchema(
+        {SchemaField::MakeOptional(1, "aMap",
+                                   map(SchemaField::MakeRequired(2, "key", type),
+                                       SchemaField::MakeOptional(3, "value", type)))});
+  }
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, AddTopLevelStructOfPrimitives) {
+  RegisterTableWithSchema({}, 0);
+  for (const auto& type : PrimitiveTypes()) {
+    SCOPED_TRACE(type->ToString());
+    ExpectUnionIsNewSchema({SchemaField::MakeOptional(
+        1, "aStruct", struct_({SchemaField::MakeOptional(2, "primitive", type)}))});
+  }
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, AddNestedPrimitive) {
+  RegisterTableWithSchema({SchemaField::MakeOptional(1, "aStruct", struct_({}))}, 1);
+  for (const auto& type : PrimitiveTypes()) {
+    SCOPED_TRACE(type->ToString());
+    ExpectUnionIsNewSchema({SchemaField::MakeOptional(
+        1, "aStruct", struct_({SchemaField::MakeOptional(2, "primitive", type)}))});
+  }
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, AddNestedPrimitives) {
+  RegisterTableWithSchema({SchemaField::MakeOptional(1, "aStruct", struct_({}))}, 1);
+  ExpectUnionIsNewSchema(
+      {SchemaField::MakeOptional(1, "aStruct", struct_(PrimitiveFields(1)))});
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, AddNestedLists) {
+  RegisterTableWithSchema({}, 0);
+  std::shared_ptr<Type> type = decimal(11, 2);
+  for (int32_t id = 10; id >= 2; --id) {
+    type = list(SchemaField::MakeOptional(id, "element", type));
+  }
+  ExpectUnionIsNewSchema({SchemaField::MakeOptional(1, "aList", type)});
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, AddNestedStruct) {
+  RegisterTableWithSchema({}, 0);
+  std::shared_ptr<Type> type =
+      struct_({SchemaField::MakeOptional(7, "aString", string())});
+  for (int32_t id = 6; id >= 2; --id) {
+    type = struct_({SchemaField::MakeOptional(id, std::format("struct{}", id), type)});
+  }
+  ExpectUnionIsNewSchema({SchemaField::MakeOptional(1, "struct1", type)});
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, AddNestedMaps) {
+  RegisterTableWithSchema({}, 0);
+  std::shared_ptr<Type> type = map(SchemaField::MakeRequired(12, "key", string()),
+                                   SchemaField::MakeOptional(13, "value", string()));
+  for (int32_t id = 10; id >= 2; id -= 2) {
+    type = map(SchemaField::MakeRequired(id, "key", string()),
+               SchemaField::MakeOptional(id + 1, "value", type));
+  }
+  ExpectUnionIsNewSchema({SchemaField::MakeOptional(1, "struct", type)});
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, DetectInvalidTopLevelList) {
+  RegisterTableWithSchema(
+      {SchemaField::MakeOptional(
+          1, "aList", list(SchemaField::MakeOptional(2, "element", string())))},
+      2);
+  auto result = ApplyUnion({SchemaField::MakeOptional(
+      1, "aList", list(SchemaField::MakeOptional(2, "element", int64())))});
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage(
+                          "Cannot change column type: aList.element: string -> long"));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, DetectInvalidTopLevelMapValue) {
+  RegisterTableWithSchema(
+      {SchemaField::MakeOptional(1, "aMap",
+                                 map(SchemaField::MakeRequired(2, "key", string()),
+                                     SchemaField::MakeOptional(3, "value", string())))},
+      3);
+  auto result = ApplyUnion(
+      {SchemaField::MakeOptional(1, "aMap",
+                                 map(SchemaField::MakeRequired(2, "key", string()),
+                                     SchemaField::MakeOptional(3, "value", int64())))});
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result,
+              HasErrorMessage("Cannot change column type: aMap.value: string -> long"));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, DetectInvalidTopLevelMapKey) {
+  RegisterTableWithSchema(
+      {SchemaField::MakeOptional(1, "aMap",
+                                 map(SchemaField::MakeRequired(2, "key", string()),
+                                     SchemaField::MakeOptional(3, "value", string())))},
+      3);
+  auto result = ApplyUnion(
+      {SchemaField::MakeOptional(1, "aMap",
+                                 map(SchemaField::MakeRequired(2, "key", uuid()),
+                                     SchemaField::MakeOptional(3, "value", string())))});
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result,
+              HasErrorMessage("Cannot change column type: aMap.key: string -> uuid"));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, UpdateColumnDoc) {
+  RegisterTableWithSchema({SchemaField::MakeRequired(1, "aCol", int32())}, 1);
+  ExpectUnionIsNewSchema({SchemaField::MakeRequired(1, "aCol", int32(), "description")});
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, MissingDocKeepsExistingDoc) {
+  RegisterTableWithSchema({SchemaField::MakeRequired(1, "aCol", int32(), "description")},
+                          1);
+  ExpectUnion({SchemaField::MakeRequired(1, "aCol", int32())},
+              Schema({SchemaField::MakeRequired(1, "aCol", int32(), "description")}));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, UpdateColumnDefaults) {
+  RegisterTableWithSchema({SchemaField::MakeRequired(1, "aCol", int32())}, 1);
+  // The initial default of an existing column is not modified.
+  ExpectUnion({SchemaField(1, "aCol", int32(), /*optional=*/false, "",
+                           std::make_shared<Literal>(Literal::Int(34)),
+                           std::make_shared<Literal>(Literal::Int(35)))},
+              Schema({SchemaField(1, "aCol", int32(), /*optional=*/false, "",
+                                  /*initial_default=*/nullptr,
+                                  std::make_shared<Literal>(Literal::Int(35)))}));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, MakeColumnOptional) {
+  RegisterTableWithSchema({SchemaField::MakeRequired(1, "aCol", int32()),
+                           SchemaField::MakeOptional(2, "bCol", int32())},
+                          2);
+  // Optional in the new schema relaxes the column; required never tightens it.
+  ExpectUnion({SchemaField::MakeOptional(1, "aCol", int32()),
+               SchemaField::MakeRequired(2, "bCol", int32())},
+              Schema({SchemaField::MakeOptional(1, "aCol", int32()),
+                      SchemaField::MakeOptional(2, "bCol", int32())}));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, TypePromoteIntegerToLong) {
+  RegisterTableWithSchema({SchemaField::MakeRequired(1, "aCol", int32())}, 1);
+  ExpectUnionIsNewSchema({SchemaField::MakeRequired(1, "aCol", int64())});
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, TypePromoteFloatToDouble) {
+  RegisterTableWithSchema({SchemaField::MakeRequired(1, "aCol", float32())}, 1);
+  ExpectUnionIsNewSchema({SchemaField::MakeRequired(1, "aCol", float64())});
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, IgnoreTypePromoteDoubleToFloat) {
+  RegisterTableWithSchema({SchemaField::MakeRequired(1, "aCol", float64())}, 1);
+  ExpectUnion({SchemaField::MakeRequired(1, "aCol", float32())},
+              Schema({SchemaField::MakeRequired(1, "aCol", float64())}));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, IgnoreTypePromoteLongToInt) {
+  RegisterTableWithSchema({SchemaField::MakeRequired(1, "aCol", int64())}, 1);
+  ExpectUnion({SchemaField::MakeRequired(1, "aCol", int32())},
+              Schema({SchemaField::MakeRequired(1, "aCol", int64())}));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, IgnoreTypePromoteDecimalToNarrowerPrecision) {
+  RegisterTableWithSchema({SchemaField::MakeRequired(1, "aCol", decimal(20, 1))}, 1);
+  ExpectUnion({SchemaField::MakeRequired(1, "aCol", decimal(10, 1))},
+              Schema({SchemaField::MakeRequired(1, "aCol", decimal(20, 1))}));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, TypePromoteDecimalToFixedScaleWithWiderPrecision) {
+  RegisterTableWithSchema({SchemaField::MakeRequired(1, "aCol", decimal(20, 1))}, 1);
+  ExpectUnionIsNewSchema({SchemaField::MakeRequired(1, "aCol", decimal(22, 1))});
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, AddPrimitiveToNestedStruct) {
+  auto make_schema = [](std::vector<SchemaField> element_fields) {
+    return std::vector<SchemaField>{SchemaField::MakeRequired(
+        1, "struct1",
+        struct_({SchemaField::MakeOptional(
+            2, "struct2",
+            struct_({SchemaField::MakeOptional(
+                3, "list",
+                list(SchemaField::MakeOptional(
+                    4, "element", struct_(std::move(element_fields)))))}))}))};
+  };
+  RegisterTableWithSchema(make_schema({SchemaField::MakeOptional(5, "value", string())}),
+                          5);
+  ExpectUnion(make_schema({SchemaField::MakeOptional(5, "time", time())}),
+              Schema(make_schema({SchemaField::MakeOptional(5, "value", string()),
+                                  SchemaField::MakeOptional(6, "time", time())})));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, AddFieldToMapValueStruct) {
+  auto make_schema = [](std::vector<SchemaField> value_fields) {
+    return std::vector<SchemaField>{SchemaField::MakeOptional(
+        1, "locations",
+        map(SchemaField::MakeRequired(2, "key", string()),
+            SchemaField::MakeOptional(3, "value", struct_(std::move(value_fields)))))};
+  };
+  RegisterTableWithSchema(make_schema({SchemaField::MakeOptional(4, "lat", float32())}),
+                          4);
+  ExpectUnion(make_schema({SchemaField::MakeOptional(4, "lat", float64()),
+                           SchemaField::MakeOptional(5, "long", float64())}),
+              Schema(make_schema({SchemaField::MakeOptional(4, "lat", float64()),
+                                  SchemaField::MakeOptional(5, "long", float64())})));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, ReplaceListWithPrimitive) {
+  RegisterTableWithSchema(
+      {SchemaField::MakeOptional(
+          1, "aColumn", list(SchemaField::MakeOptional(2, "element", string())))},
+      2);
+  auto result = ApplyUnion({SchemaField::MakeOptional(1, "aColumn", string())});
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("Cannot change column type: aColumn: list<"));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, ReplacePrimitiveWithStruct) {
+  RegisterTableWithSchema({SchemaField::MakeOptional(1, "aColumn", string())}, 1);
+  auto result = ApplyUnion({SchemaField::MakeOptional(
+      1, "aColumn", struct_({SchemaField::MakeOptional(2, "nested", string())}))});
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result,
+              HasErrorMessage("Cannot change column type: aColumn: string -> struct<"));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, ReplaceListWithMap) {
+  RegisterTableWithSchema(
+      {SchemaField::MakeOptional(
+          1, "aColumn", list(SchemaField::MakeOptional(2, "element", string())))},
+      2);
+  auto result = ApplyUnion(
+      {SchemaField::MakeOptional(1, "aColumn",
+                                 map(SchemaField::MakeRequired(2, "key", string()),
+                                     SchemaField::MakeOptional(3, "value", string())))});
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("Cannot change column type: aColumn: list<"));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, MirroredSchemas) {
+  std::vector<SchemaField> schema{
+      SchemaField::MakeOptional(
+          9, "struct1", struct_({SchemaField::MakeOptional(8, "string1", string())})),
+      SchemaField::MakeOptional(6, "list1",
+                                list(SchemaField::MakeOptional(7, "element", string()))),
+      SchemaField::MakeOptional(5, "string2", string()),
+      SchemaField::MakeOptional(4, "string3", string()),
+      SchemaField::MakeOptional(3, "string4", string()),
+      SchemaField::MakeOptional(2, "string5", string()),
+      SchemaField::MakeOptional(1, "string6", string())};
+  RegisterTableWithSchema(schema, 9);
+
+  // Same schema, but with field IDs in reverse order. Fields are matched by name.
+  ExpectUnion(
+      {SchemaField::MakeOptional(
+           1, "struct1", struct_({SchemaField::MakeOptional(2, "string1", string())})),
+       SchemaField::MakeOptional(3, "list1",
+                                 list(SchemaField::MakeOptional(4, "element", string()))),
+       SchemaField::MakeOptional(5, "string2", string()),
+       SchemaField::MakeOptional(6, "string3", string()),
+       SchemaField::MakeOptional(7, "string4", string()),
+       SchemaField::MakeOptional(8, "string5", string()),
+       SchemaField::MakeOptional(9, "string6", string())},
+      Schema(schema));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, AddNewTopLevelStruct) {
+  std::vector<SchemaField> schema{SchemaField::MakeOptional(
+      1, "map1",
+      map(SchemaField::MakeRequired(2, "key", string()),
+          SchemaField::MakeOptional(
+              3, "value",
+              list(SchemaField::MakeOptional(
+                  4, "element",
+                  struct_({SchemaField::MakeOptional(5, "string1", string())}))))))};
+  RegisterTableWithSchema(schema, 5);
+
+  auto observed = schema;
+  observed.push_back(SchemaField::MakeOptional(
+      6, "struct1",
+      struct_({SchemaField::MakeOptional(
+          7, "d1", struct_({SchemaField::MakeOptional(8, "d2", string())}))})));
+  ExpectUnionIsNewSchema(std::move(observed));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, AppendNestedStruct) {
+  auto s1_with = [](std::vector<SchemaField> s2_fields) {
+    return std::vector<SchemaField>{SchemaField::MakeRequired(
+        1, "s1",
+        struct_({SchemaField::MakeOptional(2, "s2", struct_(std::move(s2_fields)))}))};
+  };
+  auto s3 = SchemaField::MakeOptional(
+      3, "s3", struct_({SchemaField::MakeOptional(4, "s4", string())}));
+  RegisterTableWithSchema(s1_with({s3}), 4);
+
+  auto repeat = SchemaField::MakeOptional(
+      5, "repeat",
+      struct_({SchemaField::MakeOptional(
+          6, "s1",
+          struct_({SchemaField::MakeOptional(
+              7, "s2",
+              struct_({SchemaField::MakeOptional(
+                  8, "s3",
+                  struct_({SchemaField::MakeOptional(9, "s4", string())}))}))}))}));
+  ExpectUnionIsNewSchema(s1_with({s3, repeat}));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, AppendNestedLists) {
+  auto make_schema = [](std::vector<SchemaField> s3_fields) {
+    return std::vector<SchemaField>{SchemaField::MakeRequired(
+        1, "s1",
+        struct_(
+            {SchemaField::MakeOptional(2, "s2",
+                                       struct_({SchemaField::MakeOptional(
+                                           3, "s3", struct_(std::move(s3_fields)))}))}))};
+  };
+  RegisterTableWithSchema(
+      make_schema({SchemaField::MakeOptional(
+          4, "list1", list(SchemaField::MakeOptional(5, "element", string())))}),
+      5);
+
+  ExpectUnion(
+      make_schema({SchemaField::MakeOptional(
+          4, "list2", list(SchemaField::MakeOptional(5, "element", string())))}),
+      Schema(make_schema(
+          {SchemaField::MakeOptional(
+               4, "list1", list(SchemaField::MakeOptional(5, "element", string()))),
+           SchemaField::MakeOptional(
+               6, "list2", list(SchemaField::MakeOptional(7, "element", string())))})));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, CaseInsensitiveMatch) {
+  RegisterTableWithSchema(
+      {SchemaField::MakeOptional(
+          1, "Data", struct_({SchemaField::MakeOptional(2, "Count", int32())}))},
+      2);
+  ICEBERG_UNWRAP_OR_FAIL(auto update, table_->NewUpdateSchema());
+  update->CaseSensitive(false).UnionByNameWith(
+      std::make_shared<Schema>(std::vector<SchemaField>{SchemaField::MakeOptional(
+          1, "data",
+          struct_({SchemaField::MakeOptional(2, "count", int64()),
+                   SchemaField::MakeOptional(3, "total", int64())}))}));
+  ICEBERG_UNWRAP_OR_FAIL(auto result, update->Apply());
+  ExpectSameFields(*result.schema,
+                   Schema({SchemaField::MakeOptional(
+                       1, "Data",
+                       struct_({SchemaField::MakeOptional(2, "Count", int64()),
+                                SchemaField::MakeOptional(3, "total", int64())}))}));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, NullSchema) {
+  RegisterTableWithSchema({}, 0);
+  ICEBERG_UNWRAP_OR_FAIL(auto update, table_->NewUpdateSchema());
+  update->UnionByNameWith(nullptr);
+  auto result = update->Apply();
+  EXPECT_THAT(result, IsError(ErrorKind::kValidationFailed));
+  EXPECT_THAT(result, HasErrorMessage("Cannot union with a null schema"));
+}
+
+TEST_F(UpdateSchemaUnionByNameTest, CommitUnion) {
+  RegisterTableWithSchema({SchemaField::MakeRequired(1, "id", int32())}, 1);
+  ICEBERG_UNWRAP_OR_FAIL(auto update, table_->NewUpdateSchema());
+  update->UnionByNameWith(std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeOptional(1, "id", int64()),
+                               SchemaField::MakeOptional(2, "data", string())}));
+  ASSERT_THAT(update->Commit(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto reloaded, catalog_->LoadTable(table_ident_));
+  ICEBERG_UNWRAP_OR_FAIL(auto schema, reloaded->schema());
+  ExpectSameFields(*schema, Schema({SchemaField::MakeOptional(1, "id", int64()),
+                                    SchemaField::MakeOptional(2, "data", string())}));
+  EXPECT_EQ(reloaded->metadata()->last_column_id, 2);
 }
 
 }  // namespace iceberg
