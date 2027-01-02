@@ -609,12 +609,12 @@ TEST(TableMetadataBuilderTest, NewTableEncryptionPropertiesRequireV3) {
   builder->SetProperties({{"encryption.key-id", "keyA"}});
   EXPECT_THAT(builder->Build(), IsError(ErrorKind::kValidationFailed));
   EXPECT_THAT(builder->Build(),
-              HasErrorMessage("Invalid properties for v2: [\"encryption.key-id\"]"));
+              HasErrorMessage("Invalid properties for v2: [encryption.key-id]"));
 
   builder = make_builder(2);
   builder->SetProperties({{"encryption.data-key-length", "16"}});
   EXPECT_THAT(builder->Build(), HasErrorMessage("Invalid properties for v2: "
-                                                "[\"encryption.data-key-length\"]"));
+                                                "[encryption.data-key-length]"));
 
   builder = make_builder(3);
   builder->SetProperties(
