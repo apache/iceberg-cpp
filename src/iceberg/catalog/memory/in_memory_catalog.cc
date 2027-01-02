@@ -373,8 +373,8 @@ InMemoryCatalog::~InMemoryCatalog() = default;
 
 Result<std::shared_ptr<FileIO>> InMemoryCatalog::TableFileIO(
     const TableMetadata& metadata) const {
-  // The catalog keeps the committed metadata location itself, so the table key ID in
-  // that metadata is trusted.
+  // The table key ID comes from the metadata file. This catalog is meant for tests;
+  // production catalogs must take the key ID from the catalog service instead.
   return internal::TableFileIO(file_io_, metadata, kms_);
 }
 

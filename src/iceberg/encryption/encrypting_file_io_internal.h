@@ -42,8 +42,9 @@ namespace iceberg::internal {
 /// encrypted files then fails with a clear error. Otherwise returns an EncryptingFileIO
 /// over a new encryption manager for the table's key ID and `encryption-keys`.
 ///
-/// The table key ID is taken from `metadata`, so the catalog must trust the metadata
-/// file it loaded, e.g. because it keeps the committed metadata location itself.
+/// The table key ID is taken from `metadata`. Metadata files are on storage that can
+/// be tampered with, so production catalogs should take the key ID from the catalog
+/// service, as the Java Hive catalog takes it from the metastore.
 ICEBERG_EXPORT Result<std::shared_ptr<FileIO>> TableFileIO(
     std::shared_ptr<FileIO> io, const TableMetadata& metadata,
     const std::shared_ptr<KeyManagementClient>& kms);
