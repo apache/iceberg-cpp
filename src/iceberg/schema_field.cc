@@ -155,6 +155,7 @@ Status ValidateDefault(const SchemaField& field, const Literal& value,
     case TypeId::kVariant:
     case TypeId::kGeometry:
     case TypeId::kGeography:
+    case TypeId::kFile:
       return InvalidSchema("Invalid {} value for {}: type {} cannot have a default value",
                            kind, field.name(), *field.type());
     default:
@@ -211,6 +212,14 @@ Status SchemaField::Validate() const {
   }
   if (type_ == nullptr) [[unlikely]] {
     return InvalidSchema("SchemaField cannot have null type");
+  }
+  if (type_->is_file()) {
+    const auto base_id = internal::checked_cast<const FileType&>(*type_).base_id();
+    if (base_id != field_id_) {
+      return InvalidSchema(
+          "Invalid file column {}: file base ID {} does not match field ID {}", name_,
+          base_id, field_id_);
+    }
   }
   if (initial_default_ != nullptr) {
     ICEBERG_RETURN_UNEXPECTED(

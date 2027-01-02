@@ -170,7 +170,7 @@ std::string StatsNameComponent(std::string_view name) {
 ///
 /// \param dotted_prefix prefix of the canonical name, used to look up metrics modes
 /// \param stats_prefix prefix of the stats struct name; names are joined with '_'
-void CollectFieldStats(const StructType& struct_type, const std::string& dotted_prefix,
+void CollectFieldStats(const NestedType& struct_type, const std::string& dotted_prefix,
                        const std::string& stats_prefix, const ModeFn& mode_fn,
                        bool for_read, std::vector<FieldStats>& stats_fields) {
   for (const auto& field : struct_type.fields()) {
@@ -178,8 +178,8 @@ void CollectFieldStats(const StructType& struct_type, const std::string& dotted_
     std::string stats_name = stats_prefix + StatsNameComponent(field.name());
     const auto& type = *field.type();
 
-    if (type.type_id() == TypeId::kStruct) {
-      CollectFieldStats(internal::checked_cast<const StructType&>(type),
+    if (type.is_struct() || type.is_file()) {
+      CollectFieldStats(internal::checked_cast<const NestedType&>(type),
                         dotted_name + ".", stats_name + "_", mode_fn, for_read,
                         stats_fields);
       continue;

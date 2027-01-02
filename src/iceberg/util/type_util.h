@@ -64,7 +64,7 @@ class NameToIdVisitor {
                const std::string& short_path);
   Status Visit(const MapType& type, const std::string& path,
                const std::string& short_path);
-  Status Visit(const StructType& type, const std::string& path,
+  Status Visit(const NestedType& type, const std::string& path,
                const std::string& short_path);
   Status Visit(const PrimitiveType& type, const std::string& path,
                const std::string& short_path);
@@ -89,7 +89,7 @@ class PositionPathVisitor {
  public:
   Status Visit(const PrimitiveType& type);
   Status Visit(const VariantType& type);
-  Status Visit(const StructType& type);
+  Status Visit(const NestedType& type);
   Status Visit(const ListType& type);
   Status Visit(const MapType& type);
   std::unordered_map<int32_t, std::vector<size_t>> Finish();
@@ -123,6 +123,8 @@ class PruneColumnVisitor {
   Result<std::shared_ptr<Type>> Visit(const std::shared_ptr<MapType>& type) const;
 
  private:
+  Result<std::shared_ptr<Type>> PruneFields(
+      const std::shared_ptr<NestedType>& type) const;
   const std::unordered_set<int32_t>& selected_ids_;
   const bool select_full_types_;
 };

@@ -249,6 +249,10 @@ Status ToAvroNodeVisitor::Visit(const UnknownType&, ::avro::NodePtr* node) {
   return {};
 }
 
+Status ToAvroNodeVisitor::Visit(const FileType&, ::avro::NodePtr*) {
+  return NotSupported("Writing Iceberg file type to Avro is not supported");
+}
+
 Status ToAvroNodeVisitor::Visit(const VariantType&, ::avro::NodePtr*) {
   return NotSupported("Writing Iceberg variant type to Avro is not supported");
 }
@@ -906,6 +910,8 @@ Result<FieldProjection> ProjectNested(const Type& expected_type,
   }
 
   switch (expected_type.type_id()) {
+    case TypeId::kFile:
+      return NotSupported("Reading Iceberg file type from Avro is not supported");
     case TypeId::kStruct:
       return ProjectStruct(internal::checked_cast<const StructType&>(expected_type),
                            avro_node, options);

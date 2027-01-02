@@ -60,6 +60,17 @@ TEST(PartitionSpecTest, Basics) {
   }
 }
 
+TEST(PartitionSpecTest, FileCannotBePartitionSource) {
+  auto type = file(1);
+  Schema schema({SchemaField::MakeOptional(1, "doc", type)});
+  for (const auto& transform : {Transform::Identity(), Transform::Void()}) {
+    EXPECT_FALSE(transform->CanTransform(*type));
+    PartitionField field(1, 1000, "part", transform);
+    EXPECT_THAT(PartitionSpec::Make(schema, 1, {field}, false),
+                IsError(ErrorKind::kInvalidArgument));
+  }
+}
+
 TEST(PartitionSpecTest, IsUnpartitioned) {
   ICEBERG_UNWRAP_OR_FAIL(auto empty_spec, PartitionSpec::Make(100, {}));
   EXPECT_TRUE(empty_spec->IsUnpartitioned());

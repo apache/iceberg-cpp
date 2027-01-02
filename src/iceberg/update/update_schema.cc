@@ -35,6 +35,7 @@
 #include "iceberg/name_mapping.h"
 #include "iceberg/schema.h"
 #include "iceberg/schema_field.h"
+#include "iceberg/schema_internal.h"
 #include "iceberg/table_metadata.h"
 #include "iceberg/table_properties.h"
 #include "iceberg/transaction.h"
@@ -184,6 +185,12 @@ class ApplyChangesVisitor {
   Result<std::shared_ptr<Type>> VisitPrimitive(const PrimitiveType& primitive_type,
                                                const std::shared_ptr<Type>& base_type,
                                                int32_t parent_id) {
+    return base_type;
+  }
+
+  Result<std::shared_ptr<Type>> VisitFile(const FileType& file_type,
+                                          const std::shared_ptr<Type>& base_type,
+                                          int32_t parent_id) {
     return base_type;
   }
 
@@ -784,7 +791,13 @@ UpdateSchema& UpdateSchema::AddColumnInternal(std::optional<std::string_view> pa
       "Incompatible change: cannot add required column without a default value: {}",
       full_name);
 
-  int32_t new_id = AssignNewColumnId();
+  const SchemaField added(Schema::kInvalidColumnId, name, type, is_optional, doc);
+  ICEBERG_BUILDER_ASSIGN_OR_RETURN(
+      auto fresh, internal::AssignFieldIds(std::span{&added, 1}, [this](int32_t) {
+        return ++last_column_id_;
+      }));
+  const int32_t new_id = fresh.front().field_id();
+  auto type_with_fresh_ids = fresh.front().type();
 
   added_name_to_id_[CaseSensitivityAwareName(full_name)] = new_id;
   // Needed for same-update lookups by user-facing path.
@@ -792,9 +805,6 @@ UpdateSchema& UpdateSchema::AddColumnInternal(std::optional<std::string_view> pa
   if (parent_id != kTableRootId) {
     id_to_parent_[new_id] = parent_id;
   }
-
-  AssignFreshIdVisitor id_assigner([this]() { return AssignNewColumnId(); });
-  auto type_with_fresh_ids = id_assigner.Visit(type);
 
   std::shared_ptr<const Literal> initial_default;
   std::shared_ptr<const Literal> write_default;
@@ -825,11 +835,19 @@ UpdateSchema& UpdateSchema::AddColumnInternal(std::optional<std::string_view> pa
   return *this;
 }
 
-int32_t UpdateSchema::AssignNewColumnId() { return ++last_column_id_; }
-
 Result<std::optional<std::reference_wrapper<const SchemaField>>> UpdateSchema::FindField(
     std::string_view name) const {
-  return schema_->FindFieldByName(name, case_sensitive_);
+  ICEBERG_ASSIGN_OR_RAISE(auto field, schema_->FindFieldByName(name, case_sensitive_));
+  if (field) {
+    auto it = id_to_parent_.find(field->get().field_id());
+    if (it != id_to_parent_.end()) {
+      ICEBERG_ASSIGN_OR_RAISE(auto parent, schema_->FindFieldById(it->second));
+      if (parent && parent->get().type()->is_file()) {
+        return InvalidArgument("Cannot change a nested field of a file column: {}", name);
+      }
+    }
+  }
+  return field;
 }
 
 Result<std::optional<std::reference_wrapper<const SchemaField>>>

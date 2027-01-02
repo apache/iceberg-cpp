@@ -341,6 +341,7 @@ Status ValidateScalarAgainstType(const Scalar& scalar, const Type& type) {
                                         internal::checked_cast<const MapType&>(type));
     }
     case TypeId::kVariant:
+    case TypeId::kFile:
     case TypeId::kGeometry:
     case TypeId::kGeography:
       return NotSupported("Scalar validation for type {} is not supported",

@@ -189,6 +189,7 @@ Status AppendLiteral(ArrowArray* array, const Literal& literal) {
       return AppendBytes(array, std::get<Uuid>(literal.value()).bytes());
     case TypeId::kUnknown:
     case TypeId::kStruct:
+    case TypeId::kFile:
     case TypeId::kList:
     case TypeId::kMap:
     case TypeId::kVariant:

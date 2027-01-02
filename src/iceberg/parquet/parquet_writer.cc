@@ -179,6 +179,10 @@ class FieldMetricsCollector {
 
   Status VisitMap(const MapType& /*type*/, const ::arrow::Array& /*array*/) { return {}; }
 
+  Status VisitFile(const FileType& type, const ::arrow::Array& array) {
+    return VisitStruct(type.as_struct(), array);
+  }
+
   Status VisitVariant(const VariantType& /*type*/, const ::arrow::Array& /*array*/) {
     return {};
   }

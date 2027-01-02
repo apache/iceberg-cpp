@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -84,6 +85,7 @@ TEST_P(TypeTest, IsNested) {
 
 TEST_P(TypeTest, TypeKindPredicates) {
   const auto& test_case = GetParam();
+  ASSERT_EQ(test_case.type_id == iceberg::TypeId::kFile, test_case.type->is_file());
   ASSERT_EQ(test_case.type_id == iceberg::TypeId::kStruct, test_case.type->is_struct());
   ASSERT_EQ(test_case.type_id == iceberg::TypeId::kList, test_case.type->is_list());
   ASSERT_EQ(test_case.type_id == iceberg::TypeId::kMap, test_case.type->is_map());
@@ -263,7 +265,15 @@ const static TypeTestCase kVariantType = {
     .repr = "variant",
 };
 
-const static std::array<TypeTestCase, 4> kNestedTypes = {{
+const static std::array<TypeTestCase, 5> kNestedTypes = {{
+    {
+        .name = "file",
+        .type = iceberg::file(10),
+        .type_id = iceberg::TypeId::kFile,
+        .primitive = false,
+        .nested = true,
+        .repr = "file",
+    },
     {
         .name = "list_int",
         .type = std::make_shared<iceberg::ListType>(1, iceberg::int32(), true),
@@ -337,6 +347,33 @@ TEST(TypeTest, Equality) {
       }
     }
   }
+}
+
+TEST(TypeTest, FileFields) {
+  using iceberg::SchemaField;
+  auto type = iceberg::file(10);
+  EXPECT_EQ(10, type->base_id());
+  EXPECT_EQ(*type, *iceberg::file(10));
+  EXPECT_NE(*type, *iceberg::file(11));
+  EXPECT_NE(*type, type->as_struct());
+  EXPECT_EQ("file", iceberg::ToString(type->type_id()));
+  EXPECT_THAT(type->fields(),
+              ::testing::ElementsAre(
+                  SchemaField::MakeOptional(11, "uri", iceberg::string()),
+                  SchemaField::MakeOptional(12, "offset", iceberg::int64()),
+                  SchemaField::MakeOptional(13, "size", iceberg::int64()),
+                  SchemaField::MakeOptional(14, "content_type", iceberg::string()),
+                  SchemaField::MakeOptional(15, "checksum", iceberg::string()),
+                  SchemaField::MakeOptional(16, "inline", iceberg::binary())));
+  EXPECT_THAT(type->GetFieldById(11), ::testing::Optional(type->fields().front()));
+  EXPECT_THAT(type->GetFieldByIndex(5), ::testing::Optional(type->fields().back()));
+  EXPECT_THAT(type->GetFieldByName("URI", false),
+              ::testing::Optional(type->fields().front()));
+  EXPECT_EQ(std::nullopt, type->GetFieldById(10));
+  EXPECT_EQ(std::nullopt, type->GetFieldById(17));
+  EXPECT_EQ(std::nullopt, type->GetFieldByName("URI"));
+  EXPECT_THAT(iceberg::FileType::Make(std::numeric_limits<int32_t>::max()),
+              iceberg::IsError(iceberg::ErrorKind::kInvalidArgument));
 }
 
 TEST(TypeTest, GeospatialTypes) {

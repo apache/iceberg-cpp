@@ -444,6 +444,14 @@ TEST(ContentStatsUtilTest, NestedStructs) {
             (std::vector<int32_t>{10'801, 10'802, 10'803, 10'804, 10'806}));
 }
 
+TEST(ContentStatsUtilTest, FileStatsUseImplicitFields) {
+  Schema schema({SchemaField::MakeOptional(1, "doc", file(1))});
+  auto stats = Util::StatsWriteType(schema, *ConfigWithDefault("full"));
+  EXPECT_THAT(FieldNames(*stats),
+              ::testing::ElementsAre("doc_uri", "doc_offset", "doc_size",
+                                     "doc_content_type", "doc_checksum", "doc_inline"));
+}
+
 TEST(ContentStatsUtilTest, ListsAndMapsAreSkipped) {
   Schema schema({
       SchemaField::MakeRequired(1, "id", int64()),

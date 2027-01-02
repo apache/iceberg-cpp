@@ -292,6 +292,10 @@ class CollectMetricsVisitor {
 
   Status VisitMap(const MapType& /*type*/, const std::string& /*prefix*/) { return {}; }
 
+  Status VisitFile(const FileType& type, const std::string& prefix) {
+    return VisitStruct(type.as_struct(), prefix);
+  }
+
   Status VisitVariant(const VariantType& /*type*/, const std::string& /*prefix*/) {
     return {};
   }

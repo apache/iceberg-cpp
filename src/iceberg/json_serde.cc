@@ -594,12 +594,23 @@ Result<std::unique_ptr<SortOrder>> SortOrderFromJson(const nlohmann::json& json)
   return SortOrder::Make(parsed.order_id, std::move(parsed.fields));
 }
 
+namespace {
+
+Result<nlohmann::json> FieldTypeToJson(const SchemaField& field) {
+  if (field.type()->is_file()) {
+    ICEBERG_RETURN_UNEXPECTED(field.Validate());
+  }
+  return ToJson(*field.type());
+}
+
+}  // namespace
+
 Result<nlohmann::json> ToJson(const SchemaField& field) {
   nlohmann::json json;
   json[kId] = field.field_id();
   json[kName] = field.name();
   json[kRequired] = !field.optional();
-  ICEBERG_ASSIGN_OR_RAISE(json[kType], ToJson(*field.type()));
+  ICEBERG_ASSIGN_OR_RAISE(json[kType], FieldTypeToJson(field));
   if (!field.doc().empty()) {
     json[kDoc] = field.doc();
   }
@@ -614,6 +625,8 @@ Result<nlohmann::json> ToJson(const SchemaField& field) {
 
 Result<nlohmann::json> ToJson(const Type& type) {
   switch (type.type_id()) {
+    case TypeId::kFile:
+      return "file";
     case TypeId::kStruct: {
       const auto& struct_type = internal::checked_cast<const StructType&>(type);
       nlohmann::json json;
@@ -634,7 +647,7 @@ Result<nlohmann::json> ToJson(const Type& type) {
       const auto& element_field = list_type.fields().front();
       json[kElementId] = element_field.field_id();
       json[kElementRequired] = !element_field.optional();
-      ICEBERG_ASSIGN_OR_RAISE(json[kElement], ToJson(*element_field.type()));
+      ICEBERG_ASSIGN_OR_RAISE(json[kElement], FieldTypeToJson(element_field));
       return json;
     }
     case TypeId::kMap: {
@@ -644,12 +657,12 @@ Result<nlohmann::json> ToJson(const Type& type) {
 
       const auto& key_field = map_type.key();
       json[kKeyId] = key_field.field_id();
-      ICEBERG_ASSIGN_OR_RAISE(json[kKey], ToJson(*key_field.type()));
+      ICEBERG_ASSIGN_OR_RAISE(json[kKey], FieldTypeToJson(key_field));
 
       const auto& value_field = map_type.value();
       json[kValueId] = value_field.field_id();
       json[kValueRequired] = !value_field.optional();
-      ICEBERG_ASSIGN_OR_RAISE(json[kValue], ToJson(*value_field.type()));
+      ICEBERG_ASSIGN_OR_RAISE(json[kValue], FieldTypeToJson(value_field));
       return json;
     }
     case TypeId::kBoolean:
@@ -777,11 +790,13 @@ Result<std::unique_ptr<Type>> StructTypeFromJson(const nlohmann::json& json) {
   return std::make_unique<StructType>(std::move(fields));
 }
 
+Result<std::unique_ptr<Type>> ParseType(const nlohmann::json& json,
+                                        std::optional<int32_t> field_id);
+
 Result<std::unique_ptr<Type>> ListTypeFromJson(const nlohmann::json& json) {
-  ICEBERG_ASSIGN_OR_RAISE(
-      auto element_type,
-      GetJsonValue<nlohmann::json>(json, kElement).and_then(TypeFromJson));
   ICEBERG_ASSIGN_OR_RAISE(auto element_id, GetJsonInteger<int32_t>(json, kElementId));
+  ICEBERG_ASSIGN_OR_RAISE(auto element, GetJsonValue<nlohmann::json>(json, kElement));
+  ICEBERG_ASSIGN_OR_RAISE(auto element_type, ParseType(element, element_id));
   ICEBERG_ASSIGN_OR_RAISE(auto element_required,
                           GetJsonValue<bool>(json, kElementRequired));
 
@@ -792,13 +807,12 @@ Result<std::unique_ptr<Type>> ListTypeFromJson(const nlohmann::json& json) {
 }
 
 Result<std::unique_ptr<Type>> MapTypeFromJson(const nlohmann::json& json) {
-  ICEBERG_ASSIGN_OR_RAISE(
-      auto key_type, GetJsonValue<nlohmann::json>(json, kKey).and_then(TypeFromJson));
-  ICEBERG_ASSIGN_OR_RAISE(
-      auto value_type, GetJsonValue<nlohmann::json>(json, kValue).and_then(TypeFromJson));
-
   ICEBERG_ASSIGN_OR_RAISE(auto key_id, GetJsonInteger<int32_t>(json, kKeyId));
   ICEBERG_ASSIGN_OR_RAISE(auto value_id, GetJsonInteger<int32_t>(json, kValueId));
+  ICEBERG_ASSIGN_OR_RAISE(auto key, GetJsonValue<nlohmann::json>(json, kKey));
+  ICEBERG_ASSIGN_OR_RAISE(auto value, GetJsonValue<nlohmann::json>(json, kValue));
+  ICEBERG_ASSIGN_OR_RAISE(auto key_type, ParseType(key, key_id));
+  ICEBERG_ASSIGN_OR_RAISE(auto value_type, ParseType(value, value_id));
   ICEBERG_ASSIGN_OR_RAISE(auto value_required, GetJsonValue<bool>(json, kValueRequired));
 
   SchemaField key_field(key_id, std::string(MapType::kKeyName), std::move(key_type),
@@ -810,13 +824,18 @@ Result<std::unique_ptr<Type>> MapTypeFromJson(const nlohmann::json& json) {
   return std::unique_ptr<Type>(std::move(type));
 }
 
-}  // namespace
-
-Result<std::unique_ptr<Type>> TypeFromJson(const nlohmann::json& json) {
+Result<std::unique_ptr<Type>> ParseType(const nlohmann::json& json,
+                                        std::optional<int32_t> field_id) {
   if (json.is_string()) {
     const auto type_name = json.get<std::string>();
     const auto normalized_type_name = StringUtils::ToLower(type_name);
-    if (normalized_type_name == "boolean") {
+    if (normalized_type_name == "file") {
+      if (!field_id) {
+        return JsonParseError("Cannot parse file type without an enclosing field ID");
+      }
+      ICEBERG_ASSIGN_OR_RAISE(auto type, FileType::Make(*field_id));
+      return std::unique_ptr<Type>(std::move(type));
+    } else if (normalized_type_name == "boolean") {
       return std::make_unique<BooleanType>();
     } else if (normalized_type_name == "int") {
       return std::make_unique<IntType>();
@@ -932,8 +951,6 @@ Result<std::unique_ptr<Type>> TypeFromJson(const nlohmann::json& json) {
   }
 }
 
-namespace {
-
 // The spec's JSON single-value form for `timestamptz` / `timestamptz_ns` default
 // values requires a UTC offset. The shared timestamp parser accepts any offset and
 // silently normalizes to UTC, which would let C++ accept default metadata that Java
@@ -961,10 +978,14 @@ Status ValidateTimestamptzDefaultIsUtc(const Type& type, const nlohmann::json& v
 
 }  // namespace
 
+Result<std::unique_ptr<Type>> TypeFromJson(const nlohmann::json& json) {
+  return ParseType(json, std::nullopt);
+}
+
 Result<std::unique_ptr<SchemaField>> FieldFromJson(const nlohmann::json& json) {
-  ICEBERG_ASSIGN_OR_RAISE(
-      auto type, GetJsonValue<nlohmann::json>(json, kType).and_then(TypeFromJson));
   ICEBERG_ASSIGN_OR_RAISE(auto field_id, GetJsonInteger<int32_t>(json, kId));
+  ICEBERG_ASSIGN_OR_RAISE(auto field_type, GetJsonValue<nlohmann::json>(json, kType));
+  ICEBERG_ASSIGN_OR_RAISE(auto type, ParseType(field_type, field_id));
   ICEBERG_ASSIGN_OR_RAISE(auto name, GetJsonValue<std::string>(json, kName));
   ICEBERG_ASSIGN_OR_RAISE(auto required, GetJsonValue<bool>(json, kRequired));
   ICEBERG_ASSIGN_OR_RAISE(auto doc, GetJsonValueOrDefault<std::string>(json, kDoc));

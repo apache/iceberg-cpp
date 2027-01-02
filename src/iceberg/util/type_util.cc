@@ -24,6 +24,7 @@
 
 #include "iceberg/result.h"
 #include "iceberg/schema.h"
+#include "iceberg/schema_internal.h"
 #include "iceberg/util/checked_cast.h"
 #include "iceberg/util/formatter_internal.h"
 #include "iceberg/util/macros.h"
@@ -70,7 +71,7 @@ Status NameToIdVisitor::Visit(const ListType& type, const std::string& path,
   const auto& field = type.fields()[0];
   std::string new_path = BuildPath(path, field.name(), case_sensitive_);
   std::string new_short_path;
-  if (field.type()->is_struct()) {
+  if (field.type()->is_struct() || field.type()->is_file()) {
     new_short_path = short_path;
   } else {
     new_short_path = BuildPath(short_path, field.name(), case_sensitive_);
@@ -92,7 +93,8 @@ Status NameToIdVisitor::Visit(const MapType& type, const std::string& path,
   const auto& fields = type.fields();
   for (const auto& field : fields) {
     new_path = BuildPath(path, field.name(), case_sensitive_);
-    if (field.name() == MapType::kValueName && field.type()->is_struct()) {
+    if (field.name() == MapType::kValueName &&
+        (field.type()->is_struct() || field.type()->is_file())) {
       new_short_path = short_path;
     } else {
       new_short_path = BuildPath(short_path, field.name(), case_sensitive_);
@@ -109,7 +111,7 @@ Status NameToIdVisitor::Visit(const MapType& type, const std::string& path,
   return {};
 }
 
-Status NameToIdVisitor::Visit(const StructType& type, const std::string& path,
+Status NameToIdVisitor::Visit(const NestedType& type, const std::string& path,
                               const std::string& short_path) {
   const auto& fields = type.fields();
   std::string new_path, new_short_path;
@@ -186,7 +188,7 @@ Status PositionPathVisitor::Visit(const VariantType& type) {
   return RecordPosition(type);
 }
 
-Status PositionPathVisitor::Visit(const StructType& type) {
+Status PositionPathVisitor::Visit(const NestedType& type) {
   // The root schema has no field id; nested structs do and can be tested for null.
   if (!current_path_.empty()) {
     ICEBERG_RETURN_UNEXPECTED(RecordPosition(type));
@@ -218,7 +220,8 @@ Result<std::shared_ptr<Type>> PruneColumnVisitor::Visit(
     const std::shared_ptr<Type>& type) const {
   switch (type->type_id()) {
     case TypeId::kStruct:
-      return Visit(internal::checked_pointer_cast<StructType>(type));
+    case TypeId::kFile:
+      return PruneFields(internal::checked_pointer_cast<NestedType>(type));
     case TypeId::kList:
       return Visit(internal::checked_pointer_cast<ListType>(type));
     case TypeId::kMap:
@@ -230,14 +233,26 @@ Result<std::shared_ptr<Type>> PruneColumnVisitor::Visit(
 
 Result<std::shared_ptr<Type>> PruneColumnVisitor::Visit(const SchemaField& field) const {
   if (selected_ids_.contains(field.field_id())) {
-    return (select_full_types_ || !field.type()->is_nested()) ? field.type()
-                                                              : Visit(field.type());
+    if (select_full_types_ || !field.type()->is_nested()) {
+      return field.type();
+    }
+    ICEBERG_ASSIGN_OR_RAISE(auto projected, Visit(field.type()));
+    if (field.type()->is_file() && !projected) {
+      // Selecting just the parent ID preserves nullability without reading bytes.
+      return struct_({});
+    }
+    return projected;
   }
   return Visit(field.type());
 }
 
 Result<std::shared_ptr<Type>> PruneColumnVisitor::Visit(
     const std::shared_ptr<StructType>& type) const {
+  return PruneFields(type);
+}
+
+Result<std::shared_ptr<Type>> PruneColumnVisitor::PruneFields(
+    const std::shared_ptr<NestedType>& type) const {
   bool same_types = true;
   std::vector<SchemaField> selected_fields;
   for (const auto& field : type->fields()) {
@@ -306,7 +321,7 @@ Status GetProjectedIdsVisitor::VisitNested(const NestedType& type) {
     ICEBERG_RETURN_UNEXPECTED(Visit(*field.type()));
   }
   for (auto& field : type.fields()) {
-    if ((include_struct_ids_ && field.type()->is_struct()) ||
+    if ((include_struct_ids_ && (field.type()->is_struct() || field.type()->is_file())) ||
         !field.type()->is_nested()) {
       ids_.insert(field.field_id());
     }
@@ -333,6 +348,7 @@ std::unordered_map<int32_t, int32_t> IndexParents(const StructType& root_struct)
   std::function<void(const Type&)> visit = [&](const Type& type) -> void {
     switch (type.type_id()) {
       case TypeId::kStruct:
+      case TypeId::kFile:
       case TypeId::kList:
       case TypeId::kMap: {
         const auto& nested_type = static_cast<const NestedType&>(type);
@@ -356,6 +372,63 @@ std::unordered_map<int32_t, int32_t> IndexParents(const StructType& root_struct)
   return id_to_parent;
 }
 
+namespace {
+
+Result<std::shared_ptr<FileType>> AssignFileIds(const FileType& type, int32_t new_id,
+                                                const Schema::GetId& get_id) {
+  ICEBERG_ASSIGN_OR_RAISE(auto fresh_file, FileType::Make(new_id));
+  for (const auto& child : type.fields()) {
+    const int32_t expected = new_id + (child.field_id() - type.base_id());
+    if (get_id(child.field_id()) != expected) {
+      return InvalidSchema("File type requires consecutive field IDs after {}", new_id);
+    }
+  }
+  return fresh_file;
+}
+
+}  // namespace
+
+Result<std::vector<SchemaField>> internal::AssignFieldIds(
+    std::span<const SchemaField> fields, const std::function<int32_t(int32_t)>& get_id) {
+  // Assign siblings before descending into containers. A file always occupies
+  // one contiguous block, including when it is a map key or value.
+  std::vector<SchemaField> assigned;
+  assigned.reserve(fields.size());
+  for (const auto& field : fields) {
+    const int32_t new_id = get_id(field.field_id());
+    auto type = field.type();
+    if (type->is_file()) {
+      ICEBERG_ASSIGN_OR_RAISE(
+          type, AssignFileIds(checked_cast<const FileType&>(*type), new_id, get_id));
+    }
+    assigned.emplace_back(new_id, field.name(), std::move(type), field.optional(),
+                          field.doc(), field.initial_default(), field.write_default());
+  }
+
+  for (auto& field : assigned) {
+    if (!field.type()->is_nested() || field.type()->is_file()) {
+      continue;
+    }
+    const auto& nested = checked_cast<const NestedType&>(*field.type());
+    ICEBERG_ASSIGN_OR_RAISE(auto children, AssignFieldIds(nested.fields(), get_id));
+    switch (nested.type_id()) {
+      case TypeId::kStruct:
+        field = field.WithType(std::make_shared<StructType>(std::move(children)));
+        break;
+      case TypeId::kList:
+        field = field.WithType(std::make_shared<ListType>(std::move(children[0])));
+        break;
+      case TypeId::kMap:
+        field = field.WithType(
+            std::make_shared<MapType>(std::move(children[0]), std::move(children[1])));
+        break;
+      default:
+        return InvalidSchema("Cannot assign field IDs for {}", nested);
+    }
+  }
+  return assigned;
+}
+
 AssignFreshIdVisitor::AssignFreshIdVisitor(std::function<int32_t()> next_id)
     : next_id_(std::move(next_id)) {}
 
@@ -368,61 +441,44 @@ std::shared_ptr<Type> AssignFreshIdVisitor::Visit(
       return Visit(*internal::checked_pointer_cast<MapType>(type));
     case TypeId::kList:
       return Visit(*internal::checked_pointer_cast<ListType>(type));
+    case TypeId::kFile: {
+      ICEBERG_ASSIGN_OR_THROW(
+          auto file_type,
+          AssignFileIds(internal::checked_cast<const FileType&>(*type), next_id_(),
+                        [this](int32_t) { return next_id_(); }));
+      return file_type;
+    }
     default:
       return type;
   }
 }
 
 std::shared_ptr<StructType> AssignFreshIdVisitor::Visit(const StructType& type) const {
-  auto fresh_ids =
-      type.fields() |
-      std::views::transform([&](const auto& /* unused */) { return next_id_(); }) |
-      std::ranges::to<std::vector<int32_t>>();
-  std::vector<SchemaField> fresh_fields;
-  for (size_t i = 0; i < type.fields().size(); ++i) {
-    const auto& field = type.fields()[i];
-    fresh_fields.emplace_back(
-        fresh_ids[i], std::string(field.name()), Visit(field.type()), field.optional(),
-        std::string(field.doc()), field.initial_default(), field.write_default());
-  }
-  return std::make_shared<StructType>(std::move(fresh_fields));
+  ICEBERG_ASSIGN_OR_THROW(
+      auto fields,
+      internal::AssignFieldIds(type.fields(), [this](int32_t) { return next_id_(); }));
+  return std::make_shared<StructType>(std::move(fields));
 }
 
 std::shared_ptr<ListType> AssignFreshIdVisitor::Visit(const ListType& type) const {
-  const auto& elem_field = type.fields()[0];
-  int32_t fresh_id = next_id_();
-  SchemaField fresh_elem_field(fresh_id, std::string(elem_field.name()),
-                               Visit(elem_field.type()), elem_field.optional(),
-                               std::string(elem_field.doc()),
-                               elem_field.initial_default(), elem_field.write_default());
-  return std::make_shared<ListType>(std::move(fresh_elem_field));
+  ICEBERG_ASSIGN_OR_THROW(
+      auto fields,
+      internal::AssignFieldIds(type.fields(), [this](int32_t) { return next_id_(); }));
+  return std::make_shared<ListType>(std::move(fields[0]));
 }
 
 std::shared_ptr<MapType> AssignFreshIdVisitor::Visit(const MapType& type) const {
-  const auto& key_field = type.fields()[0];
-  const auto& value_field = type.fields()[1];
-
-  int32_t fresh_key_id = next_id_();
-  int32_t fresh_value_id = next_id_();
-
-  SchemaField fresh_key_field(fresh_key_id, std::string(key_field.name()),
-                              Visit(key_field.type()), key_field.optional(),
-                              std::string(key_field.doc()), key_field.initial_default(),
-                              key_field.write_default());
-  SchemaField fresh_value_field(
-      fresh_value_id, std::string(value_field.name()), Visit(value_field.type()),
-      value_field.optional(), std::string(value_field.doc()),
-      value_field.initial_default(), value_field.write_default());
-  return std::make_shared<MapType>(std::move(fresh_key_field),
-                                   std::move(fresh_value_field));
+  ICEBERG_ASSIGN_OR_THROW(
+      auto fields,
+      internal::AssignFieldIds(type.fields(), [this](int32_t) { return next_id_(); }));
+  return std::make_shared<MapType>(std::move(fields[0]), std::move(fields[1]));
 }
 
 Result<std::shared_ptr<Schema>> AssignFreshIds(int32_t schema_id, const Schema& schema,
                                                std::function<int32_t()> next_id) {
-  auto fresh_type = AssignFreshIdVisitor(std::move(next_id))
-                        .Visit(internal::checked_cast<const StructType&>(schema));
-  std::vector<SchemaField> fields =
-      fresh_type->fields() | std::ranges::to<std::vector<SchemaField>>();
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto fields,
+      internal::AssignFieldIds(schema.fields(), [&](int32_t) { return next_id(); }));
   ICEBERG_ASSIGN_OR_RAISE(auto identifier_field_names, schema.IdentifierFieldNames());
   return Schema::Make(std::move(fields), schema_id, identifier_field_names);
 }

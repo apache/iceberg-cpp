@@ -236,6 +236,42 @@ TEST(SchemaJsonTest, RoundTrip) {
   ASSERT_EQ(schema_json.dump(), json);
 }
 
+TEST(SchemaJsonTest, FileFieldsDeriveIdsFromEnclosingField) {
+  auto json = nlohmann::json::parse(R"({
+    "type": "struct", "schema-id": 1, "fields": [
+      {"id": 1, "name": "photo", "required": false, "type": "FiLe"},
+      {"id": 8, "name": "photos", "required": false, "type": {
+        "type": "list", "element-id": 9, "element-required": false, "element": "file"
+      }},
+      {"id": 16, "name": "copies", "required": false, "type": {
+        "type": "map", "key-id": 17, "key": "file",
+        "value-id": 24, "value-required": true, "value": "file"
+      }}
+    ]
+  })");
+  ICEBERG_UNWRAP_OR_FAIL(auto schema, SchemaFromJson(json));
+  EXPECT_EQ(*schema->fields()[0].type(), *file(1));
+  EXPECT_THAT(schema->FindFieldByName("photos.uri"),
+              ::testing::Optional(SchemaField::MakeOptional(10, "uri", string())));
+  EXPECT_THAT(schema->FindFieldByName("copies.inline"),
+              ::testing::Optional(SchemaField::MakeOptional(30, "inline", binary())));
+  EXPECT_THAT(schema->FindColumnNameById(10),
+              ::testing::Optional(std::string("photos.element.uri")));
+  EXPECT_THAT(schema->FindColumnNameById(23),
+              ::testing::Optional(std::string("copies.key.inline")));
+  EXPECT_THAT(schema->FindColumnNameById(30),
+              ::testing::Optional(std::string("copies.value.inline")));
+  ICEBERG_UNWRAP_OR_FAIL(auto encoded, ToJson(*schema));
+  json["fields"][0]["type"] = "file";
+  EXPECT_EQ(encoded, json);
+
+  json["fields"][1]["id"] = 7;
+  EXPECT_THAT(SchemaFromJson(json), HasErrorMessage("Duplicate field id"));
+  EXPECT_THAT(TypeFromJson("file"), HasErrorMessage("enclosing field ID"));
+  EXPECT_THAT(ToJson(SchemaField::MakeOptional(10, "bad", file(1))),
+              HasErrorMessage("does not match field ID"));
+}
+
 TEST(SchemaJsonTest, FieldWithDefaultValuesRoundTrip) {
   constexpr std::string_view json =
       R"({"fields":[{"id":1,"initial-default":42,"name":"id","required":true,"type":"int","write-default":7},{"id":2,"initial-default":"n/a","name":"name","required":false,"type":"string"}],"schema-id":1,"type":"struct"})";

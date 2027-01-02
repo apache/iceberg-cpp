@@ -57,6 +57,9 @@ class ICEBERG_EXPORT Type : public iceberg::util::Formattable {
   /// \brief Is this a struct type?
   bool is_struct() const { return type_id() == TypeId::kStruct; }
 
+  /// \brief Is this a file type?
+  bool is_file() const { return type_id() == TypeId::kFile; }
+
   /// \brief Is this a list type?
   bool is_list() const { return type_id() == TypeId::kList; }
 
@@ -150,6 +153,41 @@ class ICEBERG_EXPORT StructType : public NestedType {
   Lazy<InitFieldById> field_by_id_;
   Lazy<InitFieldByName> field_by_name_;
   Lazy<InitFieldByLowerCaseName> field_by_lowercase_name_;
+};
+
+/// \brief An inline byte range or a reference to one in an external file (v4).
+/// The six implicit fields occupy the IDs immediately following the enclosing
+/// field's ID. They cannot be evolved independently.
+class ICEBERG_EXPORT FileType : public NestedType {
+ public:
+  constexpr static TypeId kTypeId = TypeId::kFile;
+  constexpr static int32_t kNumNestedFields = 6;
+
+  static Result<std::unique_ptr<FileType>> Make(int32_t base_id);
+  ~FileType() override = default;
+
+  int32_t base_id() const { return base_id_; }
+  const StructType& as_struct() const { return fields_; }
+  TypeId type_id() const override { return kTypeId; }
+  std::string ToString() const override;
+
+  std::span<const SchemaField> fields() const override { return fields_.fields(); }
+  Result<std::optional<SchemaFieldConstRef>> GetFieldById(
+      int32_t field_id) const override;
+  Result<std::optional<SchemaFieldConstRef>> GetFieldByIndex(
+      int32_t index) const override;
+  Result<std::optional<SchemaFieldConstRef>> GetFieldByName(
+      std::string_view name, bool case_sensitive) const override;
+  using NestedType::GetFieldByName;
+
+ protected:
+  bool Equals(const Type& other) const override;
+
+ private:
+  explicit FileType(int32_t base_id);
+
+  int32_t base_id_;
+  StructType fields_;
 };
 
 /// \brief A data type representing a list of values.
@@ -686,6 +724,10 @@ ICEBERG_EXPORT std::shared_ptr<GeographyType> geography(std::string crs);
 /// \throws IcebergError if crs is empty.
 ICEBERG_EXPORT std::shared_ptr<GeographyType> geography(std::string crs,
                                                         EdgeAlgorithm algorithm);
+
+/// \brief Create a FileType for a field with ID base_id.
+/// \throws IcebergError if the derived IDs would overlap reserved metadata IDs.
+ICEBERG_EXPORT std::shared_ptr<FileType> file(int32_t base_id);
 
 /// \brief Create a StructType with the given fields.
 /// \param fields The fields of the struct.

@@ -207,6 +207,9 @@ class ICEBERG_EXPORT Schema : public StructType {
   friend bool operator==(const Schema& lhs, const Schema& rhs) { return lhs.Equals(rhs); }
 
  private:
+  Status ReassignIds(const GetId& get_id);
+  Status ValidateFields() const;
+
   using StructType::Equals;
   /// \brief Compare two schemas for equality.
   bool Equals(const Schema& other) const;

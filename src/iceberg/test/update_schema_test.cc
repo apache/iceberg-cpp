@@ -43,6 +43,7 @@
 #include "iceberg/test/matchers.h"
 #include "iceberg/test/mock_io.h"
 #include "iceberg/test/test_resource.h"
+#include "iceberg/transaction.h"
 #include "iceberg/type.h"
 #include "iceberg/update/update_properties.h"
 #include "iceberg/util/checked_cast.h"
@@ -122,6 +123,45 @@ TEST_F(UpdateSchemaTest, AddOptionalColumn) {
   EXPECT_EQ(new_field.type(), int32());
   EXPECT_TRUE(new_field.optional());
   EXPECT_EQ(new_field.doc(), "A new integer column");
+}
+
+TEST(UpdateFileSchemaTest, ReserveIdsAndProtectImplicitFields) {
+  // Exercise schema evolution without creating a v4 table.
+  auto metadata = std::make_shared<TableMetadata>();
+  metadata->format_version = 4;
+  metadata->current_schema_id = 0;
+  metadata->last_column_id = 7;
+  metadata->schemas.push_back(std::make_shared<Schema>(
+      std::vector<SchemaField>{SchemaField::MakeOptional(1, "doc", file(1))}));
+  auto ctx = std::make_shared<TransactionContext>();
+  ctx->ResetMetadataBuilder(metadata);
+  ICEBERG_UNWRAP_OR_FAIL(auto update, UpdateSchema::Make(ctx));
+  update->RenameColumn("doc", "document")
+      .AddColumn("photo", file(0))
+      .AddColumn("caption", string());
+  ICEBERG_UNWRAP_OR_FAIL(auto result, update->Apply());
+  EXPECT_EQ(result.new_last_column_id, 15);
+  EXPECT_THAT(result.schema->FindColumnNameById(2),
+              ::testing::Optional(std::string("document.uri")));
+  EXPECT_THAT(result.schema->FindColumnNameById(14),
+              ::testing::Optional(std::string("photo.inline")));
+  EXPECT_THAT(result.schema->FindColumnNameById(15),
+              ::testing::Optional(std::string("caption")));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto rename, UpdateSchema::Make(ctx));
+  EXPECT_THAT(rename->RenameColumn("doc.uri", "url").Apply(),
+              HasErrorMessage("nested field of a file column"));
+  ICEBERG_UNWRAP_OR_FAIL(auto drop, UpdateSchema::Make(ctx));
+  EXPECT_THAT(drop->DeleteColumn("doc.inline").Apply(),
+              HasErrorMessage("nested field of a file column"));
+  ICEBERG_UNWRAP_OR_FAIL(auto add, UpdateSchema::Make(ctx));
+  EXPECT_FALSE(add->AddColumn("doc", "extra", string()).Apply());
+}
+
+TEST_F(UpdateSchemaTest, AddFileRequiresV4) {
+  ICEBERG_UNWRAP_OR_FAIL(auto update, table_->NewUpdateSchema());
+  EXPECT_THAT(update->AddColumn("photo", file(0)).Apply(),
+              HasErrorMessage("not supported until v4"));
 }
 
 TEST_F(UpdateSchemaTest, AddRequiredColumnFails) {
