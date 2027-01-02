@@ -128,9 +128,10 @@ inline Status VisitTypeIdInline(TypeId id, VISITOR* visitor, ARGS&&... args) {
 /// \brief Visit a type using a categorical visitor pattern
 ///
 /// This function provides a simplified visitor interface that groups Iceberg types into
-/// five categories based on their structural properties:
+/// six categories based on their structural properties:
 ///
 /// - **Struct types**: Complex types with named fields (StructType)
+/// - **File types**: Byte ranges with fixed implicit fields (FileType)
 /// - **List types**: Sequential container types (ListType)
 /// - **Map types**: Key-value container types (MapType)
 /// - **Variant type**: Semi-structured type that is neither nested nor primitive
@@ -141,8 +142,9 @@ inline Status VisitTypeIdInline(TypeId id, VISITOR* visitor, ARGS&&... args) {
 /// types and leaf types, but don't require separate handling for each primitive type
 /// variant (e.g., Int vs Long vs String).
 ///
-/// \tparam VISITOR Visitor class that must implement five Visit methods:
+/// \tparam VISITOR Visitor class that must implement six Visit methods:
 ///   - `VisitStruct(const StructType&, ARGS...)` for struct types
+///   - `VisitFile(const FileType&, ARGS...)` for file types
 ///   - `VisitList(const ListType&, ARGS...)` for list types
 ///   - `VisitMap(const MapType&, ARGS...)` for map types
 ///   - `VisitVariant(const VariantType&, ARGS...)` for the variant type

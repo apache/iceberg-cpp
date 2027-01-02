@@ -46,6 +46,7 @@ namespace iceberg {
   ACTION(Geometry);                            \
   ACTION(Geography);                           \
   ACTION(Struct);                              \
+  ACTION(File);                                \
   ACTION(List);                                \
   ACTION(Map);
 
@@ -53,6 +54,7 @@ namespace iceberg {
 ///
 /// This macro generates switch cases that dispatch to visitor methods based on type:
 /// - Struct types -> calls ACTION with Struct
+/// - File types -> calls ACTION with File
 /// - List types -> calls ACTION with List
 /// - Map types -> calls ACTION with Map
 /// - Variant type -> calls ACTION with Variant
@@ -64,6 +66,8 @@ namespace iceberg {
 #define ICEBERG_TYPE_SWITCH_WITH_PRIMITIVE_DEFAULT(ACTION) \
   case ::iceberg::TypeId::kStruct:                         \
     ACTION(Struct)                                         \
+  case ::iceberg::TypeId::kFile:                           \
+    ACTION(File)                                           \
   case ::iceberg::TypeId::kList:                           \
     ACTION(List)                                           \
   case ::iceberg::TypeId::kMap:                            \

@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <format>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -141,6 +142,49 @@ StructType::InitFieldByLowerCaseName(const StructType& self) {
     }
   }
   return field_by_lowercase_name;
+}
+
+Result<std::unique_ptr<FileType>> FileType::Make(int32_t base_id) {
+  // Iceberg reserves the highest 200 IDs for metadata columns.
+  constexpr int32_t kMaxFieldId = std::numeric_limits<int32_t>::max() - 200;
+  if (base_id > kMaxFieldId - kNumNestedFields) {
+    return InvalidArgument("Cannot reserve {} field IDs after file field ID {}",
+                           kNumNestedFields, base_id);
+  }
+  return std::unique_ptr<FileType>(new FileType(base_id));
+}
+
+FileType::FileType(int32_t base_id)
+    : base_id_(base_id),
+      fields_({SchemaField::MakeOptional(base_id + 1, "uri", string()),
+               SchemaField::MakeOptional(base_id + 2, "offset", int64()),
+               SchemaField::MakeOptional(base_id + 3, "size", int64()),
+               SchemaField::MakeOptional(base_id + 4, "content_type", string()),
+               SchemaField::MakeOptional(base_id + 5, "checksum", string()),
+               SchemaField::MakeOptional(base_id + 6, "inline", binary())}) {}
+
+std::string FileType::ToString() const { return "file"; }
+
+bool FileType::Equals(const Type& other) const {
+  return other.is_file() && base_id_ == static_cast<const FileType&>(other).base_id_;
+}
+
+Result<std::optional<NestedType::SchemaFieldConstRef>> FileType::GetFieldById(
+    int32_t field_id) const {
+  if (field_id <= base_id_ || field_id > base_id_ + kNumNestedFields) {
+    return std::nullopt;
+  }
+  return fields()[field_id - base_id_ - 1];
+}
+
+Result<std::optional<NestedType::SchemaFieldConstRef>> FileType::GetFieldByIndex(
+    int32_t index) const {
+  return fields_.GetFieldByIndex(index);
+}
+
+Result<std::optional<NestedType::SchemaFieldConstRef>> FileType::GetFieldByName(
+    std::string_view name, bool case_sensitive) const {
+  return fields_.GetFieldByName(name, case_sensitive);
 }
 
 Result<std::unique_ptr<ListType>> ListType::Make(SchemaField element) {
@@ -528,6 +572,14 @@ std::shared_ptr<GeographyType> geography(std::string crs, EdgeAlgorithm algorith
   return std::move(type.value());
 }
 
+std::shared_ptr<FileType> file(int32_t base_id) {
+  auto type = FileType::Make(base_id);
+  if (!type.has_value()) {
+    throw IcebergError(type.error().message);
+  }
+  return std::move(type.value());
+}
+
 std::shared_ptr<MapType> map(SchemaField key, SchemaField value) {
   auto type = MapType::Make(std::move(key), std::move(value));
   if (!type.has_value()) {
@@ -552,6 +604,8 @@ std::string_view ToString(TypeId id) {
   switch (id) {
     case TypeId::kStruct:
       return "struct";
+    case TypeId::kFile:
+      return "file";
     case TypeId::kList:
       return "list";
     case TypeId::kMap:

@@ -329,6 +329,18 @@ TEST(CreateMappingTest, FlatSchemaToMapping) {
   EXPECT_EQ(result.value()->AsMappedFields(), *expected);
 }
 
+TEST(CreateMappingTest, FileFields) {
+  Schema schema({SchemaField::MakeOptional(10, "doc", file(10))});
+  auto mapping = CreateMapping(schema);
+  ASSERT_TRUE(mapping.has_value());
+  auto uri = (*mapping)->Find("doc.uri");
+  ASSERT_TRUE(uri.has_value());
+  EXPECT_EQ(uri->get().field_id, 11);
+  auto bytes = (*mapping)->Find("doc.inline");
+  ASSERT_TRUE(bytes.has_value());
+  EXPECT_EQ(bytes->get().field_id, 16);
+}
+
 TEST(CreateMappingTest, NestedStructSchemaToMapping) {
   Schema schema(std::vector<SchemaField>{
       SchemaField::MakeRequired(1, "id", iceberg::int64()),

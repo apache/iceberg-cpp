@@ -212,7 +212,15 @@ const static TypeTestCase kVariantType = {
     .repr = "variant",
 };
 
-const static std::array<TypeTestCase, 4> kNestedTypes = {{
+const static std::array<TypeTestCase, 5> kNestedTypes = {{
+    {
+        .name = "file",
+        .type = iceberg::file(10),
+        .type_id = iceberg::TypeId::kFile,
+        .primitive = false,
+        .nested = true,
+        .repr = "file",
+    },
     {
         .name = "list_int",
         .type = std::make_shared<iceberg::ListType>(1, iceberg::int32(), true),

@@ -60,6 +60,7 @@ enum class TypeId {
   kVariant,
   kGeometry,
   kGeography,
+  kFile,
 };
 
 /// \brief The time unit.  In Iceberg V3 nanoseconds are also supported.
@@ -82,6 +83,7 @@ class BinaryType;
 class BooleanType;
 class DateType;
 class DecimalType;
+class FileType;
 class FixedType;
 class FloatType;
 class DoubleType;

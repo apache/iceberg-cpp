@@ -257,6 +257,10 @@ namespace {
 // Visitor class for creating name mappings from schema types
 class CreateMappingVisitor {
  public:
+  Result<std::unique_ptr<MappedFields>> Visit(const FileType& type) const {
+    return Visit(type.as_struct());
+  }
+
   Result<std::unique_ptr<MappedFields>> Visit(const StructType& type) const {
     std::vector<MappedField> fields;
     fields.reserve(type.fields().size());

@@ -171,6 +171,47 @@ TEST(AssignFreshIdVisitorTest, NestedSchema) {
   EXPECT_EQ(*expect_nested_struct_type, *nested_struct_type);
 }
 
+TEST(AssignFreshIdVisitorTest, ReserveFileIdsBeforeSiblings) {
+  Schema schema({
+      SchemaField::MakeOptional(10, "photo", file(10)),
+      SchemaField::MakeOptional(20, "photos",
+                                std::make_shared<ListType>(21, file(21), true)),
+      SchemaField::MakeOptional(30, "copies",
+                                map(SchemaField::MakeRequired(31, "key", file(31)),
+                                    SchemaField::MakeOptional(38, "value", file(38)))),
+  });
+  int32_t last_id = 0;
+  ICEBERG_UNWRAP_OR_FAIL(auto fresh,
+                         AssignFreshIds(1, schema, [&] { return ++last_id; }));
+  EXPECT_EQ(*fresh->fields()[0].type(), *file(1));
+  EXPECT_EQ(fresh->fields()[1].field_id(), 8);
+  EXPECT_EQ(fresh->fields()[2].field_id(), 9);
+  EXPECT_THAT(fresh->FindColumnNameById(16),
+              testing::Optional(std::string("photos.element.inline")));
+  EXPECT_THAT(fresh->FindColumnNameById(23),
+              testing::Optional(std::string("copies.key.inline")));
+  EXPECT_THAT(fresh->FindColumnNameById(24),
+              testing::Optional(std::string("copies.value")));
+  EXPECT_THAT(fresh->FindColumnNameById(30),
+              testing::Optional(std::string("copies.value.inline")));
+  EXPECT_EQ(last_id, 30);
+  EXPECT_EQ(fresh->HighestFieldId(), last_id);
+  EXPECT_THAT(AssignFreshIds(1, schema, [&] { return last_id += 2; }),
+              HasErrorMessage("consecutive field IDs"));
+}
+
+TEST(AssignFreshIdVisitorTest, ReassignFileIds) {
+  auto field = SchemaField::MakeOptional(10, "photo", file(10));
+  Schema schema({field}, 1, [](int32_t id) { return id + 100; });
+  EXPECT_EQ(*schema.fields()[0].type(), *file(110));
+  EXPECT_EQ(schema.IdsToReassigned().size(), 7);
+  EXPECT_EQ(schema.IdsToReassigned().at(11), 111);
+  EXPECT_EQ(schema.IdsToOriginal().at(116), 16);
+  EXPECT_THAT(
+      Schema::Make({field}, 1, std::vector<int32_t>{}, [](int32_t id) { return id * 2; }),
+      HasErrorMessage("consecutive field IDs"));
+}
+
 TEST(AssignFreshIdVisitorTest, GetIdMaps) {
   ICEBERG_UNWRAP_OR_FAIL(auto schema, CreateNestedSchema());
   std::vector<SchemaField> fields(schema->fields().begin(), schema->fields().end());

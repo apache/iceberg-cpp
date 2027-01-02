@@ -19,8 +19,11 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
+#include <span>
+#include <vector>
 
 #include <nanoarrow/nanoarrow.h>
 
@@ -29,6 +32,15 @@
 #include "iceberg/type_fwd.h"
 
 namespace iceberg {
+
+namespace internal {
+
+/// \brief Rebuild fields with new IDs, reserving each file's implicit ID block
+/// before assigning the next sibling ID.
+Result<std::vector<SchemaField>> AssignFieldIds(
+    std::span<const SchemaField> fields, const std::function<int32_t(int32_t)>& get_id);
+
+}  // namespace internal
 
 /// \brief Canonical Arrow extension name used for Iceberg UUID values.
 inline constexpr const char* kArrowUuidExtensionName = "arrow.uuid";

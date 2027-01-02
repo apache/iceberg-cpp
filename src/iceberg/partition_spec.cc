@@ -183,6 +183,9 @@ Status PartitionSpec::Validate(const Schema& schema, bool allow_missing_fields) 
       continue;
     }
     const auto& field_transform = partition_field.transform();
+    if (source_field && source_field->get().type()->is_file()) {
+      return InvalidArgument("Cannot partition by a file column: {}", partition_field);
+    }
 
     // In the case of a Version 1 partition-spec field gets deleted, it is replaced with a
     // void transform, see: https://iceberg.apache.org/spec/#partition-transforms. We

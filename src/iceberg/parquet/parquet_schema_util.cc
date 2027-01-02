@@ -186,6 +186,7 @@ Result<::parquet::schema::NodePtr> ToParquetPrimitive(
       logical_type = ::parquet::LogicalType::Null();
       break;
     case TypeId::kVariant:
+    case TypeId::kFile:
     case TypeId::kStruct:
     case TypeId::kList:
     case TypeId::kMap:
@@ -243,6 +244,8 @@ Result<::parquet::schema::NodePtr> ToParquetNode(const SchemaField& field) {
     }
     case TypeId::kVariant:
       return NotSupported("Cannot write Iceberg variant type to Parquet");
+    case TypeId::kFile:
+      return NotSupported("Cannot write Iceberg file type to Parquet");
     default:
       return InvalidSchema("Expected nested Iceberg type, got {}", type);
   }
@@ -476,6 +479,7 @@ Status ValidateParquetTypeCompatibility(
     case TypeId::kUnknown:
       return {};
     case TypeId::kVariant:
+    case TypeId::kFile:
       return NotSupported("Reading Iceberg type {} from Parquet is not supported",
                           expected_type);
     case TypeId::kStruct:

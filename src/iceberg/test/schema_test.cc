@@ -27,10 +27,13 @@
 
 #include "iceberg/expression/literal.h"
 #include "iceberg/result.h"
+#include "iceberg/row/struct_like.h"
 #include "iceberg/schema_field.h"
+#include "iceberg/schema_util.h"
 #include "iceberg/table_metadata.h"
 #include "iceberg/test/matchers.h"
 #include "iceberg/util/formatter.h"  // IWYU pragma: keep
+#include "iceberg/util/type_util.h"
 
 template <typename... Args>
 std::shared_ptr<iceberg::StructType> MakeStructType(Args&&... args) {
@@ -178,6 +181,70 @@ TEST(SchemaTest, ValidateRejectsV3TypesBeforeFormatV3) {
   EXPECT_THAT(
       unknown_schema.Validate(iceberg::TableMetadata::kSupportedTableFormatVersion),
       iceberg::IsOk());
+}
+
+TEST(SchemaTest, FileValidation) {
+  using iceberg::Schema;
+  using iceberg::SchemaField;
+  const auto field = SchemaField::MakeRequired(10, "photo", iceberg::file(10));
+  Schema schema({field});
+  EXPECT_THAT(schema.Validate(3), iceberg::HasErrorMessage("not supported until v4"));
+  EXPECT_THAT(schema.Validate(4), iceberg::IsOk());
+  EXPECT_FALSE(Schema::Make({field}, 0, std::vector<int32_t>{10}).has_value());
+  EXPECT_FALSE(Schema::Make({field}, 0, std::vector<int32_t>{11}).has_value());
+  EXPECT_THAT(Schema::Make({field, SchemaField::MakeOptional(16, "id", iceberg::int32())},
+                           0, std::vector<int32_t>{}),
+              iceberg::HasErrorMessage("Duplicate field id"));
+  EXPECT_THAT(Schema::Make({SchemaField::MakeOptional(1, "bad", iceberg::file(2))}, 0,
+                           std::vector<int32_t>{}),
+              iceberg::HasErrorMessage("does not match field ID"));
+  auto value = std::make_shared<const iceberg::Literal>(iceberg::Literal::String("a"));
+  EXPECT_FALSE(SchemaField(1, "bad", iceberg::file(1), true, "", value).Validate());
+  EXPECT_FALSE(
+      SchemaField(1, "bad", iceberg::file(1), true, "", nullptr, value).Validate());
+}
+
+TEST(SchemaTest, FileLookupAndProjection) {
+  using iceberg::Schema;
+  using iceberg::SchemaField;
+  auto type = iceberg::file(10);
+  Schema schema({SchemaField::MakeOptional(10, "photo", type)});
+  EXPECT_EQ(schema.HighestFieldId(), 16);
+  EXPECT_THAT(schema.FindFieldByName("photo.content_type"),
+              ::testing::Optional(type->fields()[3]));
+  EXPECT_THAT(schema.FindFieldById(16), ::testing::Optional(type->fields().back()));
+  EXPECT_THAT(schema.FindColumnNameById(11),
+              ::testing::Optional(std::string("photo.uri")));
+  EXPECT_THAT(schema.GetAccessorById(11), iceberg::IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(auto leaves,
+                         iceberg::GetProjectedIdsVisitor::GetProjectedIds(schema));
+  EXPECT_THAT(leaves, ::testing::UnorderedElementsAre(11, 12, 13, 14, 15, 16));
+  ICEBERG_UNWRAP_OR_FAIL(auto ids,
+                         iceberg::GetProjectedIdsVisitor::GetProjectedIds(schema, true));
+  EXPECT_THAT(ids, ::testing::UnorderedElementsAre(10, 11, 12, 13, 14, 15, 16));
+
+  ICEBERG_UNWRAP_OR_FAIL(auto full, schema.Select(std::vector<std::string>{"photo"}));
+  EXPECT_EQ(*full, schema);
+  ICEBERG_UNWRAP_OR_FAIL(auto all, schema.Project({11, 12, 13, 14, 15, 16}));
+  EXPECT_EQ(*all, schema);
+  ICEBERG_UNWRAP_OR_FAIL(auto partial, schema.Project({11, 13}));
+  Schema expected({SchemaField::MakeOptional(
+      10, "photo", iceberg::struct_({type->fields()[0], type->fields()[2]}))});
+  EXPECT_EQ(*partial, expected);
+  ICEBERG_UNWRAP_OR_FAIL(auto projection, iceberg::Project(*partial, schema, false));
+  ASSERT_EQ(projection.fields.size(), 1);
+  ASSERT_EQ(projection.fields[0].children.size(), 2);
+  EXPECT_THAT(projection.fields[0].children[1].from, ::testing::VariantWith<size_t>(2));
+  Schema same_layout({SchemaField::MakeOptional(
+      10, "photo", iceberg::struct_({type->fields().begin(), type->fields().end()}))});
+  EXPECT_FALSE(iceberg::Project(schema, same_layout, false));
+  EXPECT_FALSE(iceberg::Project(same_layout, schema, false));
+  EXPECT_FALSE(iceberg::Project(schema, *partial, false));
+  EXPECT_FALSE(
+      iceberg::Project(*partial, schema, false, iceberg::ProjectionMode::kWrite));
+  ICEBERG_UNWRAP_OR_FAIL(auto empty, schema.Project({10}));
+  ASSERT_EQ(empty->fields().size(), 1);
+  EXPECT_EQ(*empty->fields()[0].type(), *iceberg::struct_({}));
 }
 
 TEST(SchemaTest, ValidateRejectsInitialDefaultBeforeFormatV3) {

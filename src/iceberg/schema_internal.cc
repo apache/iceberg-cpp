@@ -77,9 +77,9 @@ ArrowErrorCode ToArrowSchema(const Type& type, bool optional, std::string_view n
   }
 
   switch (type.type_id()) {
+    case TypeId::kFile:
     case TypeId::kStruct: {
-      const auto& struct_type = static_cast<const StructType&>(type);
-      const auto& fields = struct_type.fields();
+      const auto& fields = static_cast<const NestedType&>(type).fields();
       NANOARROW_RETURN_NOT_OK(ArrowSchemaSetTypeStruct(schema, fields.size()));
 
       for (size_t i = 0; i < fields.size(); i++) {

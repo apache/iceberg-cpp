@@ -217,6 +217,20 @@ TEST(ToArrowSchemaTest, StructType) {
                                           kStrFieldName, /*nullable=*/true, kStrFieldId));
 }
 
+TEST(ToArrowSchemaTest, FileType) {
+  Schema schema({SchemaField::MakeRequired(10, "doc", file(10))});
+  ArrowSchema arrow_schema;
+  ASSERT_THAT(ToArrowSchema(schema, &arrow_schema), IsOk());
+  auto imported = ::arrow::ImportSchema(&arrow_schema).ValueOrDie();
+  auto type = imported->field(0)->type();
+  ASSERT_EQ(type->id(), ::arrow::Type::STRUCT);
+  ASSERT_EQ(type->num_fields(), 6);
+  EXPECT_EQ(type->field(0)->name(), "uri");
+  EXPECT_EQ(type->field(0)->metadata()->Get(kParquetFieldIdKey), "11");
+  EXPECT_EQ(type->field(5)->name(), "inline");
+  EXPECT_EQ(type->field(5)->metadata()->Get(kParquetFieldIdKey), "16");
+}
+
 TEST(ToArrowSchemaTest, ListType) {
   constexpr std::string_view kListFieldName = "list_field";
   constexpr std::string_view kElemFieldName = "element";

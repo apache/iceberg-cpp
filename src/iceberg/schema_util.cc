@@ -149,7 +149,11 @@ Result<FieldProjection> ProjectNested(const Type& expected_type, const Type& sou
   if (!expected_type.is_nested()) {
     return InvalidSchema("Expected a nested type, but got {}", expected_type);
   }
-  if (expected_type.type_id() != source_type.type_id()) {
+  // A partial file projection is a struct containing just the selected fields.
+  // An ordinary struct cannot be promoted to a file, even if its layout matches.
+  const bool partial_file =
+      mode == ProjectionMode::kRead && source_type.is_file() && expected_type.is_struct();
+  if (expected_type.type_id() != source_type.type_id() && !partial_file) {
     return InvalidSchema("Expected {}, but got {}", expected_type, source_type);
   }
 
@@ -157,6 +161,10 @@ Result<FieldProjection> ProjectNested(const Type& expected_type, const Type& sou
       internal::checked_cast<const NestedType&>(expected_type).fields();
   const auto& source_fields =
       internal::checked_cast<const NestedType&>(source_type).fields();
+
+  if (partial_file && expected_fields.size() >= source_fields.size()) {
+    return InvalidSchema("Cannot project a file as a full struct");
+  }
 
   // Build a map from field id to source field info including its local offset in
   // the current nesting level.
@@ -184,7 +192,12 @@ Result<FieldProjection> ProjectNested(const Type& expected_type, const Type& sou
     int32_t field_id = expected_field.field_id();
     FieldProjection child_projection;
 
-    if (auto iter = source_field_map.find(field_id); iter != source_field_map.cend()) {
+    auto iter = source_field_map.find(field_id);
+    if (partial_file &&
+        (iter == source_field_map.cend() || expected_field != *iter->second.field)) {
+      return InvalidSchema("Invalid file sub-field projection: {}", expected_field);
+    }
+    if (iter != source_field_map.cend()) {
       ICEBERG_ASSIGN_OR_RAISE(child_projection,
                               ProjectField(expected_field, *iter->second.field,
                                            iter->second.local_index, prune_source, mode));

@@ -402,9 +402,6 @@ class ICEBERG_EXPORT UpdateSchema : public PendingUpdate {
   /// \return Reference to this for method chaining.
   UpdateSchema& UpdateColumnRequirementInternal(std::string_view name, bool is_optional);
 
-  /// \brief Assign a new column ID and increment the counter.
-  int32_t AssignNewColumnId();
-
   /// \brief Find a field by name using case-sensitive or case-insensitive search.
   Result<std::optional<std::reference_wrapper<const SchemaField>>> FindField(
       std::string_view name) const;

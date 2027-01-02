@@ -124,6 +124,12 @@ TEST(SanitizeFieldNameTest, EdgeCases) {
   EXPECT_EQ(SanitizeFieldName(".field"), "_x2Efield");
 }
 
+TEST(ToAvroNodeVisitorTest, FileType) {
+  ::avro::NodePtr node;
+  EXPECT_THAT(ToAvroNodeVisitor{}.Visit(*file(1), &node),
+              IsError(ErrorKind::kNotSupported));
+}
+
 TEST(ToAvroNodeVisitorTest, BooleanType) {
   ::avro::NodePtr node;
   EXPECT_THAT(ToAvroNodeVisitor{}.Visit(BooleanType{}, &node), IsOk());
