@@ -1507,6 +1507,12 @@ TEST_F(MergingSnapshotUpdateTest, AddManifestCopiesManifestWithAssignedSnapshotI
   ICEBERG_UNWRAP_OR_FAIL(auto data_manifests, snapshot_reader.DataManifests(file_io_));
   ASSERT_EQ(data_manifests.size(), 1U);
   EXPECT_NE(data_manifests[0].manifest_path, path);
+  EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kAddedDataFiles), "1");
+  EXPECT_EQ(snapshot->summary.at(SnapshotSummaryFields::kAddedRecords), "100");
+  EXPECT_EQ(snapshot->summary.count(SnapshotSummaryFields::kAddedFileSize), 0U);
+  EXPECT_EQ(snapshot->summary.count(SnapshotSummaryFields::kChangedPartitionCountProp),
+            0U);
+  EXPECT_EQ(snapshot->summary.count(SnapshotSummaryFields::kPartitionSummaryProp), 0U);
 }
 
 TEST_F(MergingSnapshotUpdateTest, ReplayRejectsRemovedPartitionSpec) {
