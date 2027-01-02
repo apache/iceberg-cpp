@@ -107,9 +107,8 @@ Result<PositionDeleteIndex> DVUtil::ReadDV(const std::shared_ptr<DataFile>& dele
 
 Result<puffin::BlobMetadata> DVUtil::WriteDVBlob(puffin::PuffinWriter& writer,
                                                  std::string_view referenced_data_file,
-                                                 PositionDeleteIndex& positions) {
-  ICEBERG_ASSIGN_OR_RAISE(auto data, positions.Serialize());
-
+                                                 std::vector<uint8_t> data,
+                                                 int64_t cardinality) {
   puffin::Blob blob{
       .type = std::string(puffin::StandardBlobTypes::kDeletionVectorV1),
       .input_fields = {MetadataColumns::kFilePositionColumnId},
@@ -119,7 +118,7 @@ Result<puffin::BlobMetadata> DVUtil::WriteDVBlob(puffin::PuffinWriter& writer,
       .requested_compression = puffin::PuffinCompressionCodec::kNone,
   };
   blob.properties.emplace("referenced-data-file", std::string(referenced_data_file));
-  blob.properties.emplace("cardinality", std::format("{}", positions.Cardinality()));
+  blob.properties.emplace("cardinality", std::format("{}", cardinality));
   return writer.Write(blob);
 }
 
