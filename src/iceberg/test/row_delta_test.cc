@@ -28,7 +28,9 @@
 #include <gtest/gtest.h>
 
 #include "iceberg/avro/avro_register.h"
+#include "iceberg/expression/expressions.h"
 #include "iceberg/manifest/manifest_entry.h"
+#include "iceberg/metadata_columns.h"
 #include "iceberg/partition_spec.h"
 #include "iceberg/row/partition_values.h"
 #include "iceberg/schema.h"
@@ -39,6 +41,7 @@
 #include "iceberg/test/update_test_base.h"
 #include "iceberg/update/delete_files.h"
 #include "iceberg/update/fast_append.h"
+#include "iceberg/update/update_properties.h"
 
 namespace iceberg {
 
@@ -380,6 +383,30 @@ TEST_F(RowDeltaTest, ValidateDeletedFilesAllowsMissingDeletesOnEmptyTable) {
   row_delta->RemoveDeletes(delete_file);
 
   EXPECT_THAT(row_delta->Commit(), IsOk());
+}
+
+TEST_F(RowDeltaTest, ValidatePositionDeletesAcrossUpgradeToV3) {
+  AppendFileAToTable();
+  ICEBERG_UNWRAP_OR_FAIL(auto start, table_->current_snapshot());
+
+  auto pos = MakeDeleteFile("/delete/a.parquet", 1L);
+  ICEBERG_UNWRAP_OR_FAIL(pos->lower_bounds[MetadataColumns::kDeleteFilePathColumnId],
+                         Literal::String(file_a_->file_path).Serialize());
+  ICEBERG_UNWRAP_OR_FAIL(pos->lower_bounds[2], Literal::Long(1L).Serialize());  // y = 1
+  pos->upper_bounds = pos->lower_bounds;
+  ICEBERG_UNWRAP_OR_FAIL(auto delta, table_->NewRowDelta());
+  ASSERT_THAT(delta->AddDeletes(pos).Commit(), IsOk());
+  ASSERT_THAT(table_->Refresh(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto props, table_->NewUpdateProperties());
+  ASSERT_THAT(props->Set("format-version", "3").Commit(), IsOk());
+  ASSERT_THAT(table_->Refresh(), IsOk());
+
+  ICEBERG_UNWRAP_OR_FAIL(auto stale, table_->NewRowDelta());
+  stale->ValidateFromSnapshot(start->snapshot_id);
+  stale->ConflictDetectionFilter(Expressions::Equal("y", Literal::Long(2L)));
+  stale->AddDeletes(MakeDeletionVector("/delete/a.puffin", file_a_->file_path, 1L));
+  ExpectCommitError(stale->Commit(), ErrorKind::kValidationFailed, pos->file_path);
 }
 
 TEST_F(RowDeltaTest, AddDeletionVectorValidatesConcurrentDVs) {
