@@ -23,6 +23,8 @@
 #include <utility>
 
 #include "iceberg/data/writer.h"  // IWYU pragma: keep
+#include "iceberg/encryption/encrypted_write_internal.h"
+#include "iceberg/encryption/encryption_key_metadata.h"
 #include "iceberg/file_writer.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/partition_spec.h"
@@ -40,10 +42,14 @@ class EqualityDeleteWriter::Impl {
         .properties = WriterProperties::FromMap(options.properties),
     };
 
+    ICEBERG_ASSIGN_OR_RAISE(auto key_metadata, internal::PrepareEncryptedWrite(
+                                                   options.format, writer_options));
     ICEBERG_ASSIGN_OR_RAISE(auto writer,
                             WriterFactoryRegistry::Open(options.format, writer_options));
 
-    return std::unique_ptr<Impl>(new Impl(std::move(options), std::move(writer)));
+    auto impl = std::unique_ptr<Impl>(new Impl(std::move(options), std::move(writer)));
+    impl->key_metadata_ = std::move(key_metadata);
+    return impl;
   }
 
   Status Write(ArrowArray* data) { return writer_->Write(data); }
@@ -78,7 +84,6 @@ class EqualityDeleteWriter::Impl {
       upper_bounds_map[col_id] = std::move(serialized);
     }
 
-    // TODO(anyone): add encryption key metadata for encrypted delete files
     auto data_file = std::make_shared<DataFile>(DataFile{
         .content = DataFile::Content::kEqualityDeletes,
         .file_path = options_.path,
@@ -102,6 +107,8 @@ class EqualityDeleteWriter::Impl {
     });
 
     WriteResult result;
+    ICEBERG_ASSIGN_OR_RAISE(data_file->key_metadata,
+                            internal::KeyMetadataWithLength(key_metadata_, length));
     result.data_files.push_back(std::move(data_file));
     return result;
   }
@@ -116,6 +123,8 @@ class EqualityDeleteWriter::Impl {
 
   EqualityDeleteWriterOptions options_;
   std::unique_ptr<Writer> writer_;
+  // Set when the file is encrypted.
+  std::shared_ptr<NativeEncryptionKeyMetadata> key_metadata_;
   bool closed_ = false;
 };
 

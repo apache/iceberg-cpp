@@ -32,6 +32,8 @@
 #include "iceberg/deletes/dv_util_internal.h"
 #include "iceberg/deletes/position_delete_index.h"
 #include "iceberg/deletes/roaring_position_bitmap.h"
+#include "iceberg/encryption/encrypted_write_internal.h"
+#include "iceberg/encryption/encryption_key_metadata.h"
 #include "iceberg/file_format.h"
 #include "iceberg/file_io.h"  // IWYU pragma: keep
 #include "iceberg/manifest/manifest_entry.h"
@@ -112,7 +114,12 @@ class DVWriter::Impl {
       ICEBERG_RETURN_UNEXPECTED(LoadPreviousDeletes(path, deletes));
     }
 
-    ICEBERG_ASSIGN_OR_RAISE(auto output_file, options_.io->NewOutputFile(options_.path));
+    // Deletion vectors of encrypted tables are AES GCM streams.
+    ICEBERG_ASSIGN_OR_RAISE(
+        auto write_io, internal::FileIOForWrite(options_.io, std::string(options_.path),
+                                                internal::FileEncryptionMode::kStream));
+    key_metadata_ = std::move(write_io.key_metadata);
+    ICEBERG_ASSIGN_OR_RAISE(auto output_file, write_io.io->NewOutputFile(options_.path));
     const std::string output_path(options_.path);
     ICEBERG_ASSIGN_OR_RAISE(
         auto writer, puffin::PuffinWriter::Make(
@@ -176,6 +183,8 @@ class DVWriter::Impl {
     ICEBERG_CHECK(blob_metadata != blobs_by_path_.end(),
                   "Missing deletion vector blob for {}", referenced_data_file);
 
+    ICEBERG_ASSIGN_OR_RAISE(auto key_metadata,
+                            internal::KeyMetadataWithLength(key_metadata_, size));
     return std::make_shared<DataFile>(DataFile{
         .content = DataFile::Content::kPositionDeletes,
         .file_path = path,
@@ -183,7 +192,7 @@ class DVWriter::Impl {
         .partition = deletes->second.partition,
         .record_count = deletes->second.positions.Cardinality(),
         .file_size_in_bytes = size,
-        // TODO(gangwu): support encryption key metadata
+        .key_metadata = std::move(key_metadata),
         .referenced_data_file = std::string(referenced_data_file),
         .content_offset = blob_metadata->second.offset,
         .content_size_in_bytes = blob_metadata->second.length,
@@ -197,6 +206,8 @@ class DVWriter::Impl {
   std::map<std::string, Deletes, StringLess> deletes_by_path_;
   std::map<std::string, puffin::BlobMetadata, StringLess> blobs_by_path_;
   DeleteWriteResult result_;
+  // Set when the Puffin file is encrypted.
+  std::shared_ptr<NativeEncryptionKeyMetadata> key_metadata_;
   bool closed_ = false;
 };
 

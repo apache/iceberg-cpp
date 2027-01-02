@@ -22,6 +22,8 @@
 #include <optional>
 
 #include "iceberg/constants.h"
+#include "iceberg/encryption/encrypted_write_internal.h"
+#include "iceberg/encryption/encryption_key_metadata.h"
 #include "iceberg/manifest/manifest_entry.h"
 #include "iceberg/manifest/manifest_list.h"
 #include "iceberg/manifest/v1_metadata_internal.h"
@@ -54,11 +56,13 @@ std::optional<int64_t> OriginalFileSequenceNumber(
 ManifestWriter::ManifestWriter(std::unique_ptr<Writer> writer,
                                std::unique_ptr<ManifestEntryAdapter> adapter,
                                std::string_view manifest_location,
-                               std::optional<int64_t> first_row_id)
+                               std::optional<int64_t> first_row_id,
+                               std::shared_ptr<NativeEncryptionKeyMetadata> key_metadata)
     : writer_(std::move(writer)),
       adapter_(std::move(adapter)),
       manifest_location_(manifest_location),
       first_row_id_(first_row_id),
+      key_metadata_(std::move(key_metadata)),
       partition_summary_(
           std::make_unique<PartitionSummary>(*adapter_->partition_type())) {}
 
@@ -249,7 +253,10 @@ Result<ManifestFile> ManifestWriter::ToManifestFile() const {
   }
 
   ICEBERG_ASSIGN_OR_RAISE(auto partitions, partition_summary_->Summaries());
+  // For encrypted manifests, the stored (encrypted) length, as in Java.
   ICEBERG_ASSIGN_OR_RAISE(auto manifest_length, writer_->length());
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto key_metadata, internal::KeyMetadataWithLength(key_metadata_, manifest_length));
 
   return ManifestFile{
       .manifest_path = manifest_location_,
@@ -270,6 +277,7 @@ Result<ManifestFile> ManifestWriter::ToManifestFile() const {
       .existing_rows_count = existing_rows_count_,
       .deleted_rows_count = delete_rows_count_,
       .partitions = std::move(partitions),
+      .key_metadata = std::move(key_metadata),
       .first_row_id = first_row_id_,
   };
 }
@@ -332,18 +340,26 @@ Result<std::unique_ptr<ManifestWriter>> ManifestWriter::MakeWriter(
   ICEBERG_RETURN_UNEXPECTED(adapter->Init());
   ICEBERG_RETURN_UNEXPECTED(adapter->StartAppending());
 
+  // Manifests of encrypted tables are AES GCM streams.
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto write_io, internal::FileIOForWrite(file_io, std::string(manifest_location),
+                                              internal::FileEncryptionMode::kStream));
   auto schema = adapter->schema();
   ICEBERG_ASSIGN_OR_RAISE(
       auto writer,
-      OpenFileWriter(manifest_location, std::move(schema), std::move(file_io),
+      OpenFileWriter(manifest_location, std::move(schema), std::move(write_io.io),
                      adapter->metadata(), "manifest_entry"));
-  return std::unique_ptr<ManifestWriter>(new ManifestWriter(
-      std::move(writer), std::move(adapter), manifest_location, writer_first_row_id));
+  return std::unique_ptr<ManifestWriter>(
+      new ManifestWriter(std::move(writer), std::move(adapter), manifest_location,
+                         writer_first_row_id, std::move(write_io.key_metadata)));
 }
 
-ManifestListWriter::ManifestListWriter(std::unique_ptr<Writer> writer,
-                                       std::unique_ptr<ManifestFileAdapter> adapter)
-    : writer_(std::move(writer)), adapter_(std::move(adapter)) {}
+ManifestListWriter::ManifestListWriter(
+    std::unique_ptr<Writer> writer, std::unique_ptr<ManifestFileAdapter> adapter,
+    std::shared_ptr<NativeEncryptionKeyMetadata> key_metadata)
+    : writer_(std::move(writer)),
+      adapter_(std::move(adapter)),
+      key_metadata_(std::move(key_metadata)) {}
 
 ManifestListWriter::~ManifestListWriter() = default;
 
@@ -368,7 +384,19 @@ Status ManifestListWriter::Close() {
     ICEBERG_ASSIGN_OR_RAISE(auto array, adapter_->FinishAppending());
     ICEBERG_RETURN_UNEXPECTED(writer_->Write(array));
   }
-  return writer_->Close();
+  ICEBERG_RETURN_UNEXPECTED(writer_->Close());
+  closed_ = true;
+  return {};
+}
+
+Result<std::shared_ptr<NativeEncryptionKeyMetadata>> ManifestListWriter::KeyMetadata()
+    const {
+  ICEBERG_PRECHECK(closed_, "Cannot get key metadata before closing the writer");
+  if (key_metadata_ == nullptr) {
+    return nullptr;
+  }
+  ICEBERG_ASSIGN_OR_RAISE(auto length, writer_->length());
+  return key_metadata_->CopyWithLength(length);
 }
 
 std::optional<int64_t> ManifestListWriter::next_row_id() const {
@@ -409,13 +437,17 @@ Result<std::unique_ptr<ManifestListWriter>> ManifestListWriter::MakeWriter(
   ICEBERG_RETURN_UNEXPECTED(adapter->Init());
   ICEBERG_RETURN_UNEXPECTED(adapter->StartAppending());
 
+  // Manifest lists of encrypted tables are AES GCM streams.
+  ICEBERG_ASSIGN_OR_RAISE(auto write_io, internal::FileIOForWrite(
+                                             file_io, std::string(manifest_list_location),
+                                             internal::FileEncryptionMode::kStream));
   auto schema = adapter->schema();
   ICEBERG_ASSIGN_OR_RAISE(
       auto writer,
-      OpenFileWriter(manifest_list_location, std::move(schema), std::move(file_io),
+      OpenFileWriter(manifest_list_location, std::move(schema), std::move(write_io.io),
                      adapter->metadata(), "manifest_file"));
-  return std::unique_ptr<ManifestListWriter>(
-      new ManifestListWriter(std::move(writer), std::move(adapter)));
+  return std::unique_ptr<ManifestListWriter>(new ManifestListWriter(
+      std::move(writer), std::move(adapter), std::move(write_io.key_metadata)));
 }
 
 }  // namespace iceberg

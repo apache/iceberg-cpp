@@ -36,14 +36,6 @@
 
 namespace iceberg {
 
-/// \brief The two keys produced by registering a manifest list's key metadata.
-struct ICEBERG_BUNDLE_EXPORT FileEncryptionKeys {
-  /// The key encryption key, wrapped by the table master key in the KMS.
-  EncryptedKey key_encryption_key;
-  /// The manifest list key metadata, encrypted by the key encryption key.
-  EncryptedKey file_key;
-};
-
 /// \brief Standard Iceberg envelope encryption.
 ///
 /// Key hierarchy:
@@ -88,6 +80,10 @@ class ICEBERG_BUNDLE_EXPORT StandardEncryptionManager : public EncryptionManager
 
   Result<FileEncryptionKeys> RegisterKeyMetadata(
       const NativeEncryptionKeyMetadata& key_metadata);
+
+  /// \brief Same as RegisterKeyMetadata().
+  Result<FileEncryptionKeys> RegisterManifestListKeyMetadata(
+      const NativeEncryptionKeyMetadata& key_metadata) override;
 
   /// \brief All keys: those from table metadata and those created by this manager.
   std::vector<EncryptedKey> encryption_keys() const;

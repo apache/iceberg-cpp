@@ -28,12 +28,21 @@
 #include <string_view>
 #include <vector>
 
+#include "iceberg/encryption/encrypted_key.h"
 #include "iceberg/encryption/type_fwd.h"
 #include "iceberg/iceberg_export.h"
 #include "iceberg/result.h"
 #include "iceberg/type_fwd.h"
 
 namespace iceberg {
+
+/// \brief The two keys produced by registering a manifest list's key metadata.
+struct ICEBERG_EXPORT FileEncryptionKeys {
+  /// The key encryption key, wrapped by the table master key in the KMS.
+  EncryptedKey key_encryption_key;
+  /// The manifest list key metadata, encrypted by the key encryption key.
+  EncryptedKey file_key;
+};
 
 /// \brief Encrypts and decrypts the files of one table.
 ///
@@ -75,6 +84,15 @@ class ICEBERG_EXPORT EncryptionManager {
   /// table's `encryption-keys`. The default implementation returns NotSupported.
   virtual Result<std::vector<uint8_t>> DecryptManifestListKeyMetadata(
       std::string_view manifest_list_key_id);
+
+  /// \brief Encrypt the key metadata of a new manifest list for table metadata.
+  ///
+  /// Returns the key that holds the encrypted key metadata, which the snapshot's
+  /// `key-id` names, and the key encryption key that encrypts it. Both are added to the
+  /// table's `encryption-keys` with the snapshot. The default implementation returns
+  /// NotSupported.
+  virtual Result<FileEncryptionKeys> RegisterManifestListKeyMetadata(
+      const NativeEncryptionKeyMetadata& key_metadata);
 };
 
 /// \brief An EncryptionManager for unencrypted tables; wraps files without encrypting

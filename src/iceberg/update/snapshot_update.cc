@@ -27,6 +27,10 @@
 #include <unordered_set>
 
 #include "iceberg/constants.h"
+#include "iceberg/encryption/encrypting_file_io.h"
+#include "iceberg/encryption/encrypting_file_io_internal.h"
+#include "iceberg/encryption/encryption_key_metadata.h"
+#include "iceberg/encryption/encryption_manager.h"
 #include "iceberg/file_io.h"
 #include "iceberg/inheritable_metadata.h"
 #include "iceberg/logging/log_macros.h"
@@ -127,11 +131,19 @@ Result<ManifestFile> AddMetadata(const ManifestFile& manifest, std::shared_ptr<F
   ICEBERG_ASSIGN_OR_RAISE(auto partition_type, spec->PartitionType(*schema));
 
   ICEBERG_ASSIGN_OR_RAISE(auto inheritable_metadata, InheritableMetadataFactory::Empty());
+  // Manifests written for an encrypted table are AES GCM streams.
+  std::optional<std::span<const uint8_t>> key_metadata;
+  if (!manifest.key_metadata.empty()) {
+    key_metadata = manifest.key_metadata;
+  }
+  ICEBERG_ASSIGN_OR_RAISE(
+      auto manifest_io,
+      internal::FileIOForFile(io, manifest.manifest_path, key_metadata));
   ICEBERG_ASSIGN_OR_RAISE(
       auto reader,
       ManifestReader::Make(manifest.manifest_path, manifest.manifest_length,
-                           std::move(io), schema, spec, std::move(inheritable_metadata),
-                           manifest.first_row_id));
+                           std::move(manifest_io), schema, spec,
+                           std::move(inheritable_metadata), manifest.first_row_id));
   ICEBERG_ASSIGN_OR_RAISE(auto entries, reader->Entries());
 
   PartitionSummary stats(*partition_type);
@@ -332,9 +344,16 @@ Result<SnapshotUpdate::ApplyResult> SnapshotUpdate::Apply() {
   ICEBERG_ASSIGN_OR_RAISE(auto parent_snapshot,
                           SnapshotUtil::OptionalLatestSnapshot(base(), target_branch_));
   // Subclasses may write manifests during Apply, before the manifest list is written.
-  if (base().properties.configs().contains(TableProperties::kEncryptionTableKey.key()) ||
-      (parent_snapshot && parent_snapshot->key_id.has_value())) {
-    return NotSupported("Cannot write snapshots to encrypted tables yet");
+  // Without an EncryptingFileIO they would be written in plaintext.
+  const bool encrypted_table =
+      base().properties.configs().contains(TableProperties::kEncryptionTableKey.key()) ||
+      (parent_snapshot && parent_snapshot->key_id.has_value());
+  if (encrypted_table &&
+      std::dynamic_pointer_cast<EncryptingFileIO>(ctx_->table->io()) == nullptr) {
+    return NotSupported(
+        "Cannot write to encrypted table {}: its FileIO does not encrypt; configure a "
+        "KMS client for the catalog",
+        ctx_->table->full_name());
   }
 
   int64_t sequence_number = base().NextSequenceNumber();
@@ -365,6 +384,26 @@ Result<SnapshotUpdate::ApplyResult> SnapshotUpdate::Apply() {
                                                   base().next_row_id));
   ICEBERG_RETURN_UNEXPECTED(writer->AddAll(manifests));
   ICEBERG_RETURN_UNEXPECTED(writer->Close());
+  // For encrypted tables, the manifest list key metadata is kept in table metadata,
+  // encrypted by a key encryption key, and the snapshot's key-id names it.
+  ICEBERG_ASSIGN_OR_RAISE(auto manifest_list_key_metadata, writer->KeyMetadata());
+  if (encrypted_table && manifest_list_key_metadata == nullptr) {
+    return NotSupported(
+        "Cannot write to encrypted table {}: the encryption manager of its FileIO does "
+        "not encrypt",
+        ctx_->table->full_name());
+  }
+  std::optional<FileEncryptionKeys> manifest_list_keys;
+  if (manifest_list_key_metadata != nullptr) {
+    auto encrypting_io = std::dynamic_pointer_cast<EncryptingFileIO>(ctx_->table->io());
+    ICEBERG_CHECK(encrypting_io != nullptr,
+                  "Encrypted manifest list requires an "
+                  "EncryptingFileIO");
+    ICEBERG_ASSIGN_OR_RAISE(
+        manifest_list_keys,
+        encrypting_io->encryption_manager()->RegisterManifestListKeyMetadata(
+            *manifest_list_key_metadata));
+  }
 
   std::optional<int64_t> next_row_id;
   std::optional<int64_t> assigned_rows;
@@ -402,14 +441,22 @@ Result<SnapshotUpdate::ApplyResult> SnapshotUpdate::Apply() {
     timestamp_ms = parent_snapshot->timestamp_ms + std::chrono::milliseconds(1);
   }
   ICEBERG_ASSIGN_OR_RAISE(
-      staged_snapshot_,
+      auto snapshot,
       Snapshot::Make(sequence_number, SnapshotId(), parent_snapshot_id, timestamp_ms,
                      std::move(op), std::move(summary), base().current_schema_id,
                      std::move(manifest_list_path), next_row_id, assigned_rows));
+  std::vector<EncryptedKey> encryption_keys;
+  if (manifest_list_keys.has_value()) {
+    snapshot->key_id = manifest_list_keys->file_key.key_id;
+    encryption_keys = {std::move(manifest_list_keys->key_encryption_key),
+                       std::move(manifest_list_keys->file_key)};
+  }
+  staged_snapshot_ = std::move(snapshot);
 
   return ApplyResult{.snapshot = staged_snapshot_,
                      .target_branch = target_branch_,
-                     .stage_only = stage_only_};
+                     .stage_only = stage_only_,
+                     .encryption_keys = std::move(encryption_keys)};
 }
 
 Status SnapshotUpdate::PrepareForReplay() {

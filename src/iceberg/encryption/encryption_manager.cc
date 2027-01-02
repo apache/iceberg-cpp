@@ -60,6 +60,13 @@ Result<std::vector<uint8_t>> EncryptionManager::DecryptManifestListKeyMetadata(
       manifest_list_key_id);
 }
 
+Result<FileEncryptionKeys> EncryptionManager::RegisterManifestListKeyMetadata(
+    const NativeEncryptionKeyMetadata& /*key_metadata*/) {
+  return NotSupported(
+      "Cannot encrypt manifest list key metadata: not supported by this encryption "
+      "manager");
+}
+
 Result<std::unique_ptr<InputFile>> PlaintextEncryptionManager::Decrypt(
     std::unique_ptr<EncryptedInputFile> encrypted) {
   ICEBERG_PRECHECK(encrypted != nullptr, "Encrypted input file cannot be null");
