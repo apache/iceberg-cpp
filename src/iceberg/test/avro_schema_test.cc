@@ -261,6 +261,13 @@ TEST(ToAvroNodeVisitorTest, UnknownType) {
   EXPECT_EQ(node->type(), ::avro::AVRO_NULL);
 }
 
+TEST(ToAvroNodeVisitorTest, RejectsVector) {
+  auto field = SchemaField::MakeOptional(1, "embedding",
+                                         iceberg::vector(VectorElementType::kFloat32, 3));
+  ::avro::NodePtr node;
+  EXPECT_THAT(ToAvroNodeVisitor{}.Visit(field, &node), IsError(ErrorKind::kNotSupported));
+}
+
 TEST(ToAvroNodeVisitorTest, StructType) {
   StructType struct_type{{SchemaField{/*field_id=*/1, "bool_field", iceberg::boolean(),
                                       /*optional=*/false},

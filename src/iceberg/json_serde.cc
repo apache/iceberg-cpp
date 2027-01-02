@@ -694,8 +694,8 @@ Result<nlohmann::json> ToJson(const Type& type) {
     case TypeId::kVariant:
       return "variant";
     case TypeId::kGeometry:
-      return type.ToString();
     case TypeId::kGeography:
+    case TypeId::kVector:
       return type.ToString();
   }
   std::unreachable();
@@ -872,6 +872,18 @@ Result<std::unique_ptr<Type>> TypeFromJson(const nlohmann::json& json) {
         return std::make_unique<DecimalType>(precision, scale);
       }
       return JsonParseError("Invalid decimal type: {}", type_name);
+    } else if (normalized_type_name.starts_with("vector")) {
+      static const std::regex kVectorRegex(R"(vector\(\s*(\w+)\s*,\s*(\d+)\s*\))");
+      std::smatch match;
+      if (!std::regex_match(normalized_type_name, match, kVectorRegex)) {
+        return JsonParseError("Invalid vector type: {}", type_name);
+      }
+      ICEBERG_ASSIGN_OR_RAISE(auto element_type,
+                              VectorElementTypeFromString(match[1].str()));
+      ICEBERG_ASSIGN_OR_RAISE(auto dimension,
+                              StringUtils::ParseNumber<int32_t>(match[2].str()));
+      ICEBERG_ASSIGN_OR_RAISE(auto type, VectorType::Make(element_type, dimension));
+      return std::unique_ptr<Type>(std::move(type));
     } else if (normalized_type_name.starts_with("geometry")) {
       static const std::regex kGeometryRegex(R"(geometry\s*(?:\(\s*([^)]*?)\s*\))?)",
                                              std::regex_constants::icase);

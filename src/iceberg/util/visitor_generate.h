@@ -45,6 +45,7 @@ namespace iceberg {
   ACTION(Variant);                             \
   ACTION(Geometry);                            \
   ACTION(Geography);                           \
+  ACTION(Vector);                              \
   ACTION(Struct);                              \
   ACTION(List);                                \
   ACTION(Map);

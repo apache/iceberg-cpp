@@ -105,7 +105,7 @@ TEST_P(TypeTest, StdFormat) {
   ASSERT_EQ(test_case.repr, std::format("{}", *test_case.type));
 }
 
-const static std::array<TypeTestCase, 21> kPrimitiveTypes = {{
+const static std::array<TypeTestCase, 22> kPrimitiveTypes = {{
     {
         .name = "boolean",
         .type = iceberg::boolean(),
@@ -253,6 +253,13 @@ const static std::array<TypeTestCase, 21> kPrimitiveTypes = {{
         .primitive = true,
         .repr = "geography(OGC:CRS84, spherical)",
     },
+    {
+        .name = "vector",
+        .type = iceberg::vector(iceberg::VectorElementType::kFloat32, 768),
+        .type_id = iceberg::TypeId::kVector,
+        .primitive = true,
+        .repr = "vector(float32, 768)",
+    },
 }};
 
 const static TypeTestCase kVariantType = {
@@ -337,6 +344,32 @@ TEST(TypeTest, Equality) {
       }
     }
   }
+}
+
+TEST(TypeTest, VectorParameters) {
+  using iceberg::VectorElementType;
+  const auto type = iceberg::vector(VectorElementType::kFloat32, 768);
+  EXPECT_EQ(iceberg::ToString(type->type_id()), "vector");
+  EXPECT_EQ(type->element_type(), VectorElementType::kFloat32);
+  EXPECT_EQ(type->dimension(), 768);
+  EXPECT_EQ(*type, *iceberg::vector(VectorElementType::kFloat32, 768));
+  for (const auto& other : {iceberg::vector(VectorElementType::kFloat64, 768),
+                            iceberg::vector(VectorElementType::kFloat32, 1536)}) {
+    EXPECT_NE(*type, *other);
+    EXPECT_FALSE(iceberg::IsPromotionAllowed(type, other));
+  }
+}
+
+TEST(TypeTest, InvalidVectorParameters) {
+  using iceberg::VectorElementType;
+  for (int dimension : {0, -1}) {
+    EXPECT_THAT(iceberg::VectorType::Make(VectorElementType::kInt8, dimension),
+                iceberg::IsError(iceberg::ErrorKind::kInvalidArgument));
+    EXPECT_THROW(iceberg::vector(VectorElementType::kInt8, dimension),
+                 iceberg::IcebergError);
+  }
+  EXPECT_THAT(iceberg::VectorType::Make(static_cast<VectorElementType>(-1), 1),
+              iceberg::IsError(iceberg::ErrorKind::kInvalidArgument));
 }
 
 TEST(TypeTest, GeospatialTypes) {

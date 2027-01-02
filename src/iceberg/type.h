@@ -617,6 +617,31 @@ class ICEBERG_EXPORT GeographyType : public PrimitiveType {
   EdgeAlgorithm algorithm_{kDefaultAlgorithm};
 };
 
+/// \brief A fixed-length vector of non-null, finite numeric values (Iceberg v4).
+class ICEBERG_EXPORT VectorType : public PrimitiveType {
+ public:
+  constexpr static const TypeId kTypeId = TypeId::kVector;
+
+  static Result<std::unique_ptr<VectorType>> Make(VectorElementType element_type,
+                                                  int32_t dimension);
+  ~VectorType() override = default;
+
+  VectorElementType element_type() const;
+  int32_t dimension() const;
+
+  TypeId type_id() const override;
+  std::string ToString() const override;
+
+ protected:
+  bool Equals(const Type& other) const override;
+
+ private:
+  VectorType(VectorElementType element_type, int32_t dimension);
+
+  VectorElementType element_type_;
+  int32_t dimension_;
+};
+
 /// @}
 
 /// \defgroup type-factories Factory functions for creating data types
@@ -687,6 +712,11 @@ ICEBERG_EXPORT std::shared_ptr<GeographyType> geography(std::string crs);
 ICEBERG_EXPORT std::shared_ptr<GeographyType> geography(std::string crs,
                                                         EdgeAlgorithm algorithm);
 
+/// \brief Create a VectorType with the given element type and positive dimension.
+/// \throws IcebergError if the element type or dimension is invalid.
+ICEBERG_EXPORT std::shared_ptr<VectorType> vector(VectorElementType element_type,
+                                                  int32_t dimension);
+
 /// \brief Create a StructType with the given fields.
 /// \param fields The fields of the struct.
 /// \return A shared pointer to the StructType instance.
@@ -721,5 +751,12 @@ ICEBERG_EXPORT std::string_view ToString(EdgeAlgorithm algorithm);
 
 /// \brief Parse a lowercase edge algorithm name.
 ICEBERG_EXPORT Result<EdgeAlgorithm> EdgeAlgorithmFromString(std::string_view name);
+
+/// \brief Get the lowercase name of a vector element type.
+ICEBERG_EXPORT std::string_view ToString(VectorElementType element_type);
+
+/// \brief Parse a case-insensitive vector element type name.
+ICEBERG_EXPORT Result<VectorElementType> VectorElementTypeFromString(
+    std::string_view name);
 
 }  // namespace iceberg

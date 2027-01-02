@@ -19,6 +19,7 @@
 
 #include "iceberg/type.h"
 
+#include <array>
 #include <cstdint>
 #include <format>
 #include <iterator>
@@ -431,6 +432,36 @@ bool GeographyType::Equals(const Type& other) const {
          algorithm_ == geography.algorithm_;
 }
 
+Result<std::unique_ptr<VectorType>> VectorType::Make(VectorElementType element_type,
+                                                     int32_t dimension) {
+  if (iceberg::ToString(element_type).empty()) {
+    return InvalidArgument("Invalid vector element type: {}",
+                           static_cast<int>(element_type));
+  }
+  if (dimension < 1) {
+    return InvalidArgument("Vector dimension must be positive: {}", dimension);
+  }
+  return std::unique_ptr<VectorType>(new VectorType(element_type, dimension));
+}
+
+VectorType::VectorType(VectorElementType element_type, int32_t dimension)
+    : element_type_(element_type), dimension_(dimension) {}
+
+VectorElementType VectorType::element_type() const { return element_type_; }
+int32_t VectorType::dimension() const { return dimension_; }
+TypeId VectorType::type_id() const { return kTypeId; }
+std::string VectorType::ToString() const {
+  return std::format("vector({}, {})", element_type_, dimension_);
+}
+bool VectorType::Equals(const Type& other) const {
+  if (other.type_id() != kTypeId) {
+    return false;
+  }
+  const auto& other_vector = static_cast<const VectorType&>(other);
+  return element_type_ == other_vector.element_type_ &&
+         dimension_ == other_vector.dimension_;
+}
+
 FixedType::FixedType(int32_t length) : length_(length) {
   ICEBERG_CHECK_OR_DIE(length >= 0, "FixedType: length must be >= 0, was {}", length);
 }
@@ -528,6 +559,14 @@ std::shared_ptr<GeographyType> geography(std::string crs, EdgeAlgorithm algorith
   return std::move(type.value());
 }
 
+std::shared_ptr<VectorType> vector(VectorElementType element_type, int32_t dimension) {
+  auto type = VectorType::Make(element_type, dimension);
+  if (!type.has_value()) {
+    throw IcebergError(type.error().message);
+  }
+  return std::move(type.value());
+}
+
 std::shared_ptr<MapType> map(SchemaField key, SchemaField value) {
   auto type = MapType::Make(std::move(key), std::move(value));
   if (!type.has_value()) {
@@ -596,6 +635,8 @@ std::string_view ToString(TypeId id) {
       return "geometry";
     case TypeId::kGeography:
       return "geography";
+    case TypeId::kVector:
+      return "vector";
   }
 
   std::unreachable();
@@ -636,6 +677,39 @@ Result<EdgeAlgorithm> EdgeAlgorithmFromString(std::string_view name) {
     return EdgeAlgorithm::kKarney;
   }
   return InvalidArgument("Invalid edge interpolation algorithm: {}", name);
+}
+
+namespace {
+
+constexpr auto kVectorElementTypes =
+    std::to_array<std::pair<VectorElementType, std::string_view>>({
+        {VectorElementType::kInt8, "int8"},
+        {VectorElementType::kInt16, "int16"},
+        {VectorElementType::kInt32, "int32"},
+        {VectorElementType::kInt64, "int64"},
+        {VectorElementType::kFloat16, "float16"},
+        {VectorElementType::kFloat32, "float32"},
+        {VectorElementType::kFloat64, "float64"},
+    });
+
+}  // namespace
+
+std::string_view ToString(VectorElementType element_type) {
+  for (const auto& [type, name] : kVectorElementTypes) {
+    if (type == element_type) {
+      return name;
+    }
+  }
+  return {};
+}
+
+Result<VectorElementType> VectorElementTypeFromString(std::string_view name) {
+  for (const auto& [type, type_name] : kVectorElementTypes) {
+    if (StringUtils::EqualsIgnoreCase(name, type_name)) {
+      return type;
+    }
+  }
+  return InvalidArgument("Invalid vector element type: {}", name);
 }
 
 }  // namespace iceberg

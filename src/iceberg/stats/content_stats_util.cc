@@ -113,7 +113,7 @@ std::shared_ptr<StructType> MakeFieldStatsType(const std::shared_ptr<Type>& type
 
   std::vector<SchemaField> fields;
 
-  if (HasBounds(mode)) {
+  if (HasBounds(mode) && Util::TypeHasBounds(*type)) {
     std::shared_ptr<Type> lower_type = type;
     std::shared_ptr<Type> upper_type = type;
     if (IsGeo(*type)) {
@@ -294,6 +294,10 @@ Result<int32_t> ContentStatsUtil::StatOffset(int32_t stats_id) {
     return InvalidArgument("Invalid stats field ID: {}", stats_id);
   }
   return stats_id % kNumReservedFieldStatsIds;
+}
+
+bool ContentStatsUtil::TypeHasBounds(const Type& type) {
+  return !type.is_nested() && type.type_id() != TypeId::kVector;
 }
 
 std::shared_ptr<StructType> ContentStatsUtil::FieldStatsType(const SchemaField& field,

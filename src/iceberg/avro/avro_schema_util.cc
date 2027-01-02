@@ -263,6 +263,10 @@ Status ToAvroNodeVisitor::Visit(const GeographyType&, ::avro::NodePtr* node) {
   return {};
 }
 
+Status ToAvroNodeVisitor::Visit(const VectorType&, ::avro::NodePtr*) {
+  return NotSupported("Writing Iceberg vector type to Avro is not supported");
+}
+
 Status ToAvroNodeVisitor::Visit(const StructType& type, ::avro::NodePtr* node) {
   *node = std::make_shared<::avro::NodeRecord>();
 
@@ -666,6 +670,7 @@ Status ValidateAvroSchemaEvolution(const Type& expected_type,
     case TypeId::kUnknown:
       return {};
     case TypeId::kVariant:
+    case TypeId::kVector:
       return NotSupported("Reading Iceberg type {} from Avro is not supported",
                           expected_type);
     default:

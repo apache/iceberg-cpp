@@ -41,9 +41,7 @@ std::shared_ptr<Type> IdentityTransform::ResultType() const { return source_type
 
 Result<std::unique_ptr<TransformFunction>> IdentityTransform::Make(
     std::shared_ptr<Type> const& source_type) {
-  if (!source_type || source_type->is_variant() ||
-      source_type->type_id() == TypeId::kGeometry ||
-      source_type->type_id() == TypeId::kGeography || !source_type->is_primitive()) {
+  if (!source_type || !iceberg::Transform::Identity()->CanTransform(*source_type)) {
     return NotSupported("{} is not a valid input type for identity transform",
                         source_type ? source_type->ToString() : "null");
   }

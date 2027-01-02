@@ -63,6 +63,7 @@ class ToAvroNodeVisitor {
   Status Visit(const VariantType&, ::avro::NodePtr*);
   Status Visit(const GeometryType&, ::avro::NodePtr*);
   Status Visit(const GeographyType&, ::avro::NodePtr*);
+  Status Visit(const VectorType&, ::avro::NodePtr*);
   Status Visit(const StructType& type, ::avro::NodePtr* node);
   Status Visit(const ListType& type, ::avro::NodePtr* node);
   Status Visit(const MapType& type, ::avro::NodePtr* node);

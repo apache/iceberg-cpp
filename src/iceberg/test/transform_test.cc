@@ -53,10 +53,11 @@ TEST(TransformTest, Transform) {
   ASSERT_TRUE(identity_transform);
 }
 
-TEST(TransformTest, IdentityDoesNotSupportV3Types) {
+TEST(TransformTest, IdentityRejectsUnsupportedTypes) {
   const auto transform = Transform::Identity();
   const std::vector<std::shared_ptr<Type>> unsupported_types = {
-      iceberg::variant(), iceberg::geometry(), iceberg::geography()};
+      iceberg::variant(), iceberg::geometry(), iceberg::geography(),
+      iceberg::vector(VectorElementType::kFloat32, 3)};
 
   for (const auto& type : unsupported_types) {
     EXPECT_FALSE(transform->CanTransform(*type));

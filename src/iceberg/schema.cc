@@ -253,6 +253,9 @@ Status Schema::ValidateIdentifierFields(
           field.type()->type_id() != TypeId::kFloat,
       "Cannot add field {} as an identifier field: must not be float or double field",
       field_id);
+  ICEBERG_PRECHECK(
+      field.type()->type_id() != TypeId::kVector,
+      "Cannot add field {} as an identifier field: must not be a vector field", field_id);
 
   // check whether the nested field is in a chain of required struct fields
   // exploring from root for better error message for list and map types
