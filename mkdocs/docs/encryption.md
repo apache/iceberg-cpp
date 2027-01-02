@@ -61,9 +61,11 @@ The property names are those of Java.
 Encryption requires table format version 3. The table key ID cannot be changed or
 removed once set.
 
-Tables loaded from a catalog with a KMS client get an `EncryptingFileIO`, which scans,
-writers and commits use to decrypt and encrypt files. A catalog without a KMS client
-can load an encrypted table, but reading its files or committing to it fails.
+Scans, writers and commits decrypt and encrypt the files of a table whose FileIO is an
+`EncryptingFileIO`. The in-memory catalog gives encrypted tables one when it has a KMS
+client. With other catalogs, pair the table's FileIO with an encryption manager using
+`EncryptingFileIO::Combine`. Reading the files of an encrypted table, or committing to
+it, fails without an `EncryptingFileIO`.
 
 ## KMS clients
 
@@ -83,7 +85,7 @@ class MyKms : public iceberg::KeyManagementClient {
 
 iceberg::KmsRegistry::Register("my-kms", [] { return std::make_unique<MyKms>(); });
 
-// Catalogs create the client from their properties.
+// The in-memory catalog creates the client from its properties.
 auto catalog = iceberg::InMemoryCatalog::Make(
     "catalog", file_io, warehouse, {{"encryption.kms-impl", "my-kms"}});
 ```
@@ -93,11 +95,13 @@ memory and is meant for tests only.
 
 ## Security
 
-- The table key ID must come from a trusted source. The in-memory and SQL catalogs
-  keep the committed metadata location themselves and trust the key ID in that
-  metadata.
-- The REST catalog creates its KMS client from the client-side catalog properties
-  only, never from configuration returned by the server.
+- The table key ID must come from a trusted source. Metadata files are on storage that
+  can be tampered with: someone who removes the key ID from a metadata file could make
+  writers produce plaintext files. The in-memory catalog takes the key ID from the
+  metadata file and is meant for tests. Production catalogs should take it from the
+  catalog service, as the Java Hive catalog takes it from the metastore.
+- Create KMS clients from client-side configuration, not from configuration returned
+  by a server.
 
 ## Not supported yet
 
