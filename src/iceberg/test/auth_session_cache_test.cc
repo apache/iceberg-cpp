@@ -45,6 +45,7 @@ namespace iceberg::rest::auth {
 namespace {
 
 using internal::AuthSessionCache;
+using internal::RefreshMode;
 using namespace std::chrono_literals;
 
 constexpr auto kTimeout = std::chrono::milliseconds(1000);
@@ -132,6 +133,7 @@ AuthSessionCache::Loader OAuth2Loader(std::atomic<int>& calls, const FakeClock& 
         auto session,
         internal::OAuth2Session::Make(token_response,
                                       {.token_endpoint = "http://localhost/oauth/tokens",
+                                       .refresh_mode = RefreshMode::kClientCredentials,
                                        .refresh_executor = refresh_executor},
                                       std::make_shared<HttpClient>(), clock.Now()));
     return session;

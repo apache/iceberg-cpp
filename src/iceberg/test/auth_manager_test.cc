@@ -57,6 +57,8 @@ namespace iceberg::rest::auth {
 
 namespace {
 
+using internal::RefreshMode;
+
 /// Helper to parse OAuthTokenResponse from a JSON string.
 Result<OAuthTokenResponse> ParseTokenResponse(const std::string& str) {
   ICEBERG_ASSIGN_OR_RAISE(auto json, iceberg::FromJsonString(str));
@@ -520,6 +522,12 @@ TEST_F(AuthManagerTest, OAuth2TableTokenSessionIsCachedByToken) {
   };
   ICEBERG_UNWRAP_OR_FAIL(auto manager, AuthManagers::Load("test-catalog", properties));
   ICEBERG_UNWRAP_OR_FAIL(auto parent, manager->CatalogSession(client_, properties));
+  // Without recovery credentials the table token alone still determines reuse.
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto context, manager->ContextualSession(
+                        {.session_id = "tenant",
+                         .credentials = {{AuthProperties::kToken.key(), "user-token"}}},
+                        parent));
   TableIdentifier table{.ns = Namespace{{"db"}}, .name = "table"};
 
   ICEBERG_UNWRAP_OR_FAIL(
@@ -527,7 +535,7 @@ TEST_F(AuthManagerTest, OAuth2TableTokenSessionIsCachedByToken) {
       manager->TableSession(table, {{AuthProperties::kToken.key(), "token-a"}}, parent));
   ICEBERG_UNWRAP_OR_FAIL(
       auto second,
-      manager->TableSession(table, {{AuthProperties::kToken.key(), "token-a"}}, parent));
+      manager->TableSession(table, {{AuthProperties::kToken.key(), "token-a"}}, context));
   ICEBERG_UNWRAP_OR_FAIL(
       auto other,
       manager->TableSession(table, {{AuthProperties::kToken.key(), "token-b"}}, parent));
@@ -725,7 +733,32 @@ Result<std::shared_ptr<AuthSession>> RefreshingSession(
                                  &executor);
 }
 
+std::shared_ptr<const internal::ExchangeRecoveryAuth> RecoveryAuth(
+    const std::shared_ptr<AuthSession>& session) {
+  return dynamic_cast<const internal::OAuth2Session&>(*session).recovery_auth();
+}
+
+class CustomParent : public AuthSession {
+ public:
+  Result<HttpRequest> Authenticate(HttpRequest request) override { return request; }
+  std::optional<OAuth2SessionInfo> OAuth2Info() const override {
+    return OAuth2SessionInfo{.credential = "custom:secret"};
+  }
+};
+
 }  // namespace
+
+TEST(OAuth2SessionTest, OnlyScheduledRefreshRequiresExecutor) {
+  auto make_session = [](RefreshMode mode) {
+    return internal::MakeOAuth2Session(ExpiredInitialToken(), {.refresh_mode = mode},
+                                       std::make_shared<RefreshHttpClient>(),
+                                       /*schedule_refresh=*/true);
+  };
+
+  EXPECT_THAT(make_session(RefreshMode::kDisabled), IsOk());
+  EXPECT_THAT(make_session(RefreshMode::kClientCredentials),
+              IsError(ErrorKind::kInvalidArgument));
+}
 
 TEST(OAuth2SessionTest, RefreshesAndReschedulesThroughPublicFactory) {
   MockExecutor executor;
@@ -791,6 +824,48 @@ class OAuth2ManagerTest : public ::testing::Test {
     auto task = queued_.get_future();
     ASSERT_EQ(task.wait_for(std::chrono::seconds(5)), std::future_status::ready);
     std::move(task.get())();
+  }
+
+  void CheckTokenSessionsWithoutScheduling(RefreshMode expected_mode) {
+    EXPECT_CALL(executor_, Submit).Times(0);
+    // Make any unintended refresh immediately due, including after the exchange.
+    properties_[AuthProperties::kToken.key()] = MakeJwt(R"({"sub":"catalog","exp":0})");
+    const auto user_token = MakeJwt(R"({"sub":"user","exp":0})");
+    client_->response = []() -> Result<HttpResponse> {
+      return HttpResponse(
+          200, R"({"access_token":"exchanged","token_type":"bearer","expires_in":0})");
+    };
+
+    // Without InitSession the catalog uses its bearer token, even with a credential.
+    ICEBERG_UNWRAP_OR_FAIL(auto catalog, manager_->CatalogSession(client_, properties_));
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto context, manager_->ContextualSession(
+                          {.session_id = "tenant",
+                           .credentials = {{AuthProperties::kToken.key(), user_token}}},
+                          catalog));
+    ICEBERG_UNWRAP_OR_FAIL(
+        auto table,
+        manager_->TableSession({.ns = Namespace{{"db"}}, .name = "orders"},
+                               {{AuthProperties::kJwtTokenType, "table-jwt"}}, catalog));
+
+    ASSERT_TRUE(test::WaitForSharedTimer());
+    // The initial exchange is independent of the grant allowed for refresh.
+    ASSERT_EQ(client_->recorded_requests.size(), 1);
+    EXPECT_EQ(client_->recorded_requests.front().form.at("subject_token"), "table-jwt");
+    EXPECT_EQ(context->OAuth2Info()->token, user_token);
+    EXPECT_TRUE(table->OAuth2Info()->credential.empty());
+    EXPECT_EQ(RecoveryAuth(table), RecoveryAuth(catalog));
+    for (const auto& session : {catalog, context, table}) {
+      auto oauth2 = std::dynamic_pointer_cast<internal::OAuth2Session>(session);
+      ASSERT_NE(oauth2, nullptr);
+      EXPECT_EQ(oauth2->refresh_mode(), expected_mode);
+      EXPECT_EQ(oauth2->recovery_auth() != nullptr,
+                expected_mode == RefreshMode::kTokenExchange);
+      EXPECT_FALSE(oauth2->IsRefreshable());
+      auto expiry = oauth2->ExpiresAt();
+      ASSERT_TRUE(expiry.has_value());
+      EXPECT_LE(*expiry, std::chrono::steady_clock::now());
+    }
   }
 
   MockExecutor executor_;
@@ -859,6 +934,238 @@ class OAuth2ManagerRefreshTest : public OAuth2ManagerTest,
     EXPECT_EQ(session_->OAuth2Info()->credential, client_id + ":" + client_secret);
   }
 };
+
+TEST_F(OAuth2ManagerTest, InitCredentialCanRefreshEvenWithConfiguredToken) {
+  properties_[AuthProperties::kToken.key()] = "bootstrap-token";
+  properties_[AuthProperties::kExchangeEnabled.key()] = "false";
+  ExpectRefresh();
+  ASSERT_THAT(manager_->InitSession(client_, properties_), IsOk());
+  ICEBERG_UNWRAP_OR_FAIL(session_, manager_->CatalogSession(client_, properties_));
+  ASSERT_EQ(session_->OAuth2Info()->token, "initial");
+  ASSERT_NO_FATAL_FAILURE(RunRefresh());
+
+  ASSERT_EQ(client_->recorded_requests.size(), 2);
+  const auto& refresh = client_->recorded_requests.back();
+  EXPECT_EQ(refresh.form.at("grant_type"), "client_credentials");
+  EXPECT_EQ(refresh.form.at("client_id"), "catalog");
+  EXPECT_EQ(session_->OAuth2Info()->token, "fresh");
+}
+
+TEST_P(OAuth2ManagerRefreshTest, DirectAndExchangedTokensOnlyAllowExchangeRefresh) {
+  CheckTokenSessionsWithoutScheduling(GetParam() ? RefreshMode::kTokenExchange
+                                                 : RefreshMode::kDisabled);
+}
+
+TEST_F(OAuth2ManagerTest, RefreshDisabledForDirectAndExchangedTokens) {
+  properties_[AuthProperties::kKeepRefreshed.key()] = "false";
+  CheckTokenSessionsWithoutScheduling(RefreshMode::kDisabled);
+}
+
+TEST_F(OAuth2ManagerTest, DirectTokensShareRecoveryAuthWithoutRetainingParents) {
+  properties_[AuthProperties::kToken.key()] = "catalog-token";
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, manager_->CatalogSession(client_, properties_));
+  // An empty session ID keeps the context out of the cache.
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto context, manager_->ContextualSession(
+                        {.credentials = {{AuthProperties::kToken.key(), "user-token"},
+                                         {AuthProperties::kCredential.key(), "unused"}}},
+                        catalog));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table,
+      manager_->TableSession({.ns = Namespace{{"db"}}, .name = "orders"},
+                             {{AuthProperties::kToken.key(), "table-token"}}, context));
+  EXPECT_TRUE(context->OAuth2Info()->credential.empty());
+  EXPECT_TRUE(table->OAuth2Info()->credential.empty());
+  ASSERT_NE(RecoveryAuth(catalog), nullptr);
+  EXPECT_EQ(RecoveryAuth(context), RecoveryAuth(catalog));
+  ASSERT_EQ(RecoveryAuth(table), RecoveryAuth(catalog));
+
+  std::weak_ptr<AuthSession> parent = context;
+  context.reset();
+  catalog.reset();
+  EXPECT_TRUE(parent.expired());
+  EXPECT_EQ(RecoveryAuth(table)->client_id, "catalog");
+  ICEBERG_UNWRAP_OR_FAIL(auto request, table->Authenticate({}));
+  EXPECT_EQ(request.headers.at("Authorization"), "Bearer table-token");
+  EXPECT_EQ(client_->requests, 0);
+}
+
+TEST_F(OAuth2ManagerTest, ExchangedTableInheritsRecoveryAuthThroughBearerContext) {
+  properties_[AuthProperties::kToken.key()] = "catalog-token";
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, manager_->CatalogSession(client_, properties_));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto context, manager_->ContextualSession(
+                        {.session_id = "alice",
+                         .credentials = {{AuthProperties::kToken.key(), "alice-token"}}},
+                        catalog));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table,
+      manager_->TableSession({.ns = Namespace{{"db"}}, .name = "orders"},
+                             {{AuthProperties::kJwtTokenType, "table-jwt"}}, context));
+  ASSERT_EQ(client_->recorded_requests.size(), 1);
+  const auto& exchange = client_->recorded_requests.front();
+  EXPECT_EQ(exchange.form.at("actor_token"), "alice-token");
+  EXPECT_EQ(exchange.form.at("subject_token"), "table-jwt");
+  EXPECT_EQ(exchange.headers.at("Authorization"), "Bearer alice-token");
+  ASSERT_NE(RecoveryAuth(catalog), nullptr);
+  EXPECT_EQ(RecoveryAuth(table), RecoveryAuth(catalog));
+  EXPECT_TRUE(table->OAuth2Info()->credential.empty());
+}
+
+TEST_F(OAuth2ManagerTest, TablesAreReusedAcrossBearerContextsWithSharedRecoveryAuth) {
+  properties_[AuthProperties::kToken.key()] = "catalog-token";
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, manager_->CatalogSession(client_, properties_));
+  ASSERT_NE(RecoveryAuth(catalog), nullptr);
+  client_->response = []() -> Result<HttpResponse> {
+    return HttpResponse(200, R"({"access_token":"table-access","token_type":"bearer"})");
+  };
+  TableIdentifier table{.ns = Namespace{{"db"}}, .name = "orders"};
+  const std::unordered_map<std::string, std::string> direct = {
+      {AuthProperties::kToken.key(), "table-token"}};
+  const std::unordered_map<std::string, std::string> exchange = {
+      {AuthProperties::kJwtTokenType, "table-jwt"}};
+  ICEBERG_UNWRAP_OR_FAIL(auto bearer, manager_->TableSession(table, direct, catalog));
+
+  auto check_reuse = [&](const std::string& first_id, const std::string& second_id,
+                         const std::string& actor) {
+    SCOPED_TRACE(actor);
+    auto context = [&](const std::string& id) {
+      return manager_->ContextualSession(
+          {.session_id = id, .credentials = {{AuthProperties::kToken.key(), actor}}},
+          catalog);
+    };
+    ICEBERG_UNWRAP_OR_FAIL(auto first, context(first_id));
+    ICEBERG_UNWRAP_OR_FAIL(auto exchanged,
+                           manager_->TableSession(table, exchange, first));
+    ICEBERG_UNWRAP_OR_FAIL(auto second, context(second_id));
+    ASSERT_NE(first, second);
+    EXPECT_EQ(RecoveryAuth(first), RecoveryAuth(catalog));
+    EXPECT_EQ(RecoveryAuth(second), RecoveryAuth(catalog));
+    ICEBERG_UNWRAP_OR_FAIL(auto direct_table,
+                           manager_->TableSession(table, direct, second));
+    ICEBERG_UNWRAP_OR_FAIL(auto exchanged_table,
+                           manager_->TableSession(table, exchange, second));
+    EXPECT_EQ(direct_table, bearer);
+    EXPECT_EQ(exchanged_table, exchanged);
+  };
+  check_reuse("alice", "bob", "shared-actor");
+  check_reuse("", "", "uncached-actor");
+  check_reuse("expired", "expired", MakeJwt(R"({"exp":0})"));
+  EXPECT_EQ(client_->requests, 3);  // One exchange per actor.
+}
+
+TEST_F(OAuth2ManagerTest, ExchangedContextPassesOnlyRecoveryAuthToTable) {
+  properties_[AuthProperties::kToken.key()] = "catalog-token";
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, manager_->CatalogSession(client_, properties_));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto context, manager_->ContextualSession(
+                        {.session_id = "tenant",
+                         .credentials = {{AuthProperties::kJwtTokenType, "user-jwt"}}},
+                        catalog));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table,
+      manager_->TableSession({.ns = Namespace{{"db"}}, .name = "orders"},
+                             {{AuthProperties::kJwtTokenType, "table-jwt"}}, context));
+  ASSERT_NE(RecoveryAuth(catalog), nullptr);
+  EXPECT_EQ(RecoveryAuth(context), RecoveryAuth(catalog));
+  EXPECT_EQ(RecoveryAuth(table), RecoveryAuth(catalog));
+  EXPECT_TRUE(context->OAuth2Info()->credential.empty());
+  EXPECT_TRUE(table->OAuth2Info()->credential.empty());
+  ASSERT_EQ(client_->recorded_requests.size(), 2);
+  EXPECT_EQ(client_->recorded_requests.back().form.at("actor_token"),
+            context->OAuth2Info()->token);
+}
+
+TEST_F(OAuth2ManagerTest, UncachedTableExchangeReturnsErrorWhenClientThrows) {
+  properties_[AuthProperties::kToken.key()] = "catalog-token";
+  ICEBERG_UNWRAP_OR_FAIL(session_, manager_->CatalogSession(client_, properties_));
+  client_->response = []() -> Result<HttpResponse> {
+    throw std::runtime_error("HTTP library failure");
+  };
+  auto result = manager_->TableSession({.ns = Namespace{{"db"}}, .name = "orders"},
+                                       {{AuthProperties::kJwtTokenType, "table-jwt"}},
+                                       std::make_shared<CustomParent>());
+  ASSERT_THAT(result, IsError(ErrorKind::kUnknownError));
+  EXPECT_THAT(result.error().message, ::testing::HasSubstr("HTTP library failure"));
+}
+
+class OAuth2TableCacheTest : public OAuth2ManagerTest,
+                             public ::testing::WithParamInterface<std::string> {};
+
+TEST_P(OAuth2TableCacheTest, IsolatesTablesOnlyWhenRecoveryAuthDiffers) {
+  const auto& disabled_property = GetParam();
+  if (!disabled_property.empty()) {
+    properties_[disabled_property] = "false";
+  }
+  properties_[AuthProperties::kToken.key()] = "catalog-token";
+  ICEBERG_UNWRAP_OR_FAIL(auto catalog, manager_->CatalogSession(client_, properties_));
+  // Even the same actor token and client ID can have different recovery secrets.
+  client_->response = []() -> Result<HttpResponse> {
+    return HttpResponse(200, R"({"access_token":"same-actor","token_type":"bearer"})");
+  };
+  auto make_parent = [&](const std::string& id, const std::string& secret) {
+    return manager_->ContextualSession(
+        {.session_id = id,
+         .credentials = {{AuthProperties::kCredential.key(), "client:" + secret}}},
+        catalog);
+  };
+  ICEBERG_UNWRAP_OR_FAIL(auto alice, make_parent("alice", "first"));
+  ICEBERG_UNWRAP_OR_FAIL(auto bob, make_parent("bob", "second"));
+  for (const auto& key : {AuthProperties::kToken.key(), AuthProperties::kJwtTokenType}) {
+    SCOPED_TRACE(key);
+    auto table = [&](const std::shared_ptr<AuthSession>& parent) {
+      return manager_->TableSession({.ns = Namespace{{"db"}}, .name = "orders"},
+                                    {{key, "same-subject"}}, parent);
+    };
+    ICEBERG_UNWRAP_OR_FAIL(auto first, table(alice));
+    ICEBERG_UNWRAP_OR_FAIL(auto again, table(alice));
+    ICEBERG_UNWRAP_OR_FAIL(auto other, table(bob));
+    EXPECT_EQ(again, first);
+    EXPECT_TRUE(first->OAuth2Info()->credential.empty());
+    EXPECT_TRUE(other->OAuth2Info()->credential.empty());
+    if (disabled_property.empty()) {
+      EXPECT_NE(other, first);
+      EXPECT_EQ(RecoveryAuth(first), RecoveryAuth(alice));
+      EXPECT_EQ(RecoveryAuth(other), RecoveryAuth(bob));
+      ASSERT_NE(RecoveryAuth(first), nullptr);
+      ASSERT_NE(RecoveryAuth(other), nullptr);
+      EXPECT_EQ(RecoveryAuth(first)->client_secret, "first");
+      EXPECT_EQ(RecoveryAuth(other)->client_secret, "second");
+    } else {
+      EXPECT_EQ(other, first);
+      EXPECT_EQ(RecoveryAuth(first), nullptr);
+    }
+  }
+  // Two credential requests, then one exchange per distinct recovery auth.
+  EXPECT_EQ(client_->requests, disabled_property.empty() ? 4 : 3);
+}
+
+INSTANTIATE_TEST_SUITE_P(RefreshSettings, OAuth2TableCacheTest,
+                         ::testing::Values(std::string{},
+                                           AuthProperties::kKeepRefreshed.key(),
+                                           AuthProperties::kExchangeEnabled.key()));
+
+TEST_F(OAuth2ManagerTest, DirectTableCacheSurvivesParentTokenRefresh) {
+  ExpectRefresh();
+  client_->response = [this]() -> Result<HttpResponse> {
+    return HttpResponse(
+        200, client_->requests == 1
+                 ? R"({"access_token":"initial","token_type":"bearer","expires_in":0})"
+                 : R"({"access_token":"fresh","token_type":"bearer"})");
+  };
+  ICEBERG_UNWRAP_OR_FAIL(session_, manager_->CatalogSession(client_, properties_));
+  auto table = [&] {
+    return manager_->TableSession({.ns = Namespace{{"db"}}, .name = "orders"},
+                                  {{AuthProperties::kToken.key(), "table-token"}},
+                                  session_);
+  };
+  ICEBERG_UNWRAP_OR_FAIL(auto first, table());
+  ASSERT_EQ(session_->OAuth2Info()->token, "initial");
+  ASSERT_NO_FATAL_FAILURE(RunRefresh());
+  ASSERT_EQ(session_->OAuth2Info()->token, "fresh");
+  ICEBERG_UNWRAP_OR_FAIL(auto again, table());
+  EXPECT_EQ(again, first);
+}
 
 TEST_P(OAuth2ManagerRefreshTest, CredentialContextInheritsCatalogRefreshGrant) {
   ExpectRefresh();
@@ -996,7 +1303,7 @@ class OAuth2ExchangeRefreshTest : public ::testing::Test {
       .scope = "catalog",
       .optional_oauth_params = {{"audience", "catalog-service"},
                                 {"resource", "https://catalog.example"}},
-      .exchange_enabled = true,
+      .refresh_mode = RefreshMode::kTokenExchange,
       .refresh_executor = &executor_,
   };
   OAuthTokenResponse token_{
@@ -1226,6 +1533,28 @@ INSTANTIATE_TEST_SUITE_P(
         std::pair<std::string, std::string>{"a+b:s+e cret", "a%2Bb:s%2Be+cret"},
         std::pair<std::string, std::string>{"*~:%caf\xC3\xA9", "*%7E:%25caf%C3%A9"}));
 
+TEST_F(OAuth2ExchangeRefreshTest, InheritedAuthRecoversTheChildSubject) {
+  ExpectRefreshes(1);
+  token_.expires_in_secs = 0;
+  ICEBERG_UNWRAP_OR_FAIL(config_.recovery_auth,
+                         internal::ExchangeRecoveryAuth::FromCredential("parent:s+e"));
+  client_->response = []() -> Result<HttpResponse> {
+    return HttpResponse(200, R"({"access_token":"fresh","token_type":"bearer"})");
+  };
+  ASSERT_THAT(Start(), IsOk());
+  ASSERT_NO_FATAL_FAILURE(RunRefresh());
+
+  ASSERT_EQ(client_->recorded_requests.size(), 1);
+  const auto& request = client_->recorded_requests.front();
+  EXPECT_EQ(request.headers.at("Authorization"),
+            "Basic " + Base64::Encode("parent:s%2Be"));
+  EXPECT_EQ(request.form.at("subject_token"), "initial");
+  EXPECT_FALSE(request.form.contains("actor_token"));
+  EXPECT_FALSE(request.form.contains("client_secret"));
+  EXPECT_TRUE(session_->OAuth2Info()->credential.empty());
+  EXPECT_EQ(session_->OAuth2Info()->token, "fresh");
+}
+
 TEST_F(OAuth2ExchangeRefreshTest, SwitchesToBasicWhenTokenExpiresDuringRetries) {
   ExpectRefreshes(1);
   config_.credential = "client:secret";
@@ -1448,6 +1777,19 @@ TEST_F(OAuth2ExchangeRefreshTest, StopDuringExchangePreventsRescheduling) {
   EXPECT_THAT(session_->Close(), IsOk());
 }
 
+TEST_F(OAuth2ExchangeRefreshTest, DisabledModeDoesNotScheduleEvenWithCredential) {
+  ExpectRefreshes(0);
+  config_.refresh_mode = RefreshMode::kDisabled;
+  config_.credential = "parent:secret";
+  token_.expires_in_secs = 0;
+  ASSERT_THAT(Start(), IsOk());
+  ASSERT_TRUE(test::WaitForSharedTimer());
+  EXPECT_FALSE(session_->IsRefreshable());
+  EXPECT_EQ(session_->ExpiresAt(), now_);
+  EXPECT_EQ(session_->OAuth2Info()->token, "initial");
+  EXPECT_EQ(client_->requests, 0);
+}
+
 TEST_F(OAuth2ExchangeRefreshTest, DoesNotScheduleWithoutExpirationOrExecutor) {
   ExpectRefreshes(0);
   token_.expires_in_secs = std::nullopt;
@@ -1653,6 +1995,7 @@ TEST(OAuth2SessionTest, StopRefreshingKeepsSessionUsable) {
                                     {.token_endpoint = "http://localhost/oauth/tokens",
                                      .credential = "client_id:client_secret",
                                      .scope = "catalog",
+                                     .refresh_mode = RefreshMode::kClientCredentials,
                                      .refresh_executor = &executor},
                                     std::make_shared<HttpClient>(), std::nullopt));
   EXPECT_TRUE(session->IsRefreshable());
@@ -1896,6 +2239,21 @@ class TableSessionCacheKeyTest : public ::testing::Test {
 };
 
 }  // namespace
+
+TEST_F(TableSessionCacheKeyTest, CustomParentWithTransientRecoveryAuthBypassesCache) {
+  auto parent = std::make_shared<CustomParent>();
+  for (const auto& key : {AuthProperties::kToken.key(), AuthProperties::kJwtTokenType}) {
+    SCOPED_TRACE(key);
+    ICEBERG_UNWRAP_OR_FAIL(auto table, Table({{key, "table-token"}}, parent));
+    ASSERT_NE(RecoveryAuth(table), nullptr);
+    EXPECT_EQ(RecoveryAuth(table)->client_id, "custom");
+    EXPECT_TRUE(table->OAuth2Info()->credential.empty());
+    // A cache miss alone would still leave a new entry on every lookup.
+    std::weak_ptr<AuthSession> uncached = table;
+    table.reset();
+    EXPECT_TRUE(uncached.expired());
+  }
+}
 
 TEST_F(TableSessionCacheKeyTest, ExchangedSessionsAreKeyedByActor) {
   ICEBERG_UNWRAP_OR_FAIL(auto alice, Parent("alice", "alice-token"));

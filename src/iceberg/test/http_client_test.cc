@@ -369,7 +369,7 @@ TEST(HttpClientTest, ExchangesTokenAndAuthenticatesResourceOverHttp) {
           {.access_token = initial_token, .token_type = "bearer", .expires_in_secs = 1},
           {.token_endpoint = server.url("/v1/oauth/tokens"),
            .scope = "catalog reports+read",
-           .exchange_enabled = true,
+           .refresh_mode = auth::internal::RefreshMode::kTokenExchange,
            .refresh_executor = &executor,
            // Keep the subject valid until the test runs the queued refresh.
            .now = [now = std::chrono::steady_clock::now()] { return now; }},
@@ -506,7 +506,9 @@ TEST_P(OAuth2HttpRecoveryTest, RecoversExpiredTokenOverHttp) {
           {.token_endpoint = server.url("/v1/oauth/tokens"),
            .credential = ":SeCrEt:Tail",
            .scope = "catalog",
-           .exchange_enabled = exchange_enabled,
+           .refresh_mode = exchange_enabled
+                               ? auth::internal::RefreshMode::kTokenExchange
+                               : auth::internal::RefreshMode::kClientCredentials,
            .refresh_executor = &executor},
           client, std::nullopt));
   ASSERT_EQ(ready.wait_for(std::chrono::seconds(5)), std::future_status::ready);
