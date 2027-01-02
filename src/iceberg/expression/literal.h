@@ -186,6 +186,15 @@ struct ICEBERG_EXPORT LiteralHash {
   }
 };
 
+/// \brief Key equality functor for Literal to facilitate use in unordered containers.
+///
+/// Unlike Literal::operator==, which treats null, BelowMin, and AboveMax comparisons as
+/// unordered (false), this functor compares null and sentinel literals reflexively by
+/// value kind and type.
+struct ICEBERG_EXPORT LiteralKeyEqual {
+  bool operator()(const Literal& lhs, const Literal& rhs) const;
+};
+
 template <TypeId type_id>
 struct LiteralTraits {
   using ValueType = void;

@@ -24,6 +24,7 @@
 
 #include "iceberg/expression/literal.h"
 #include "iceberg/row/partition_values.h"
+#include "iceberg/type.h"
 #include "iceberg/util/partition_value_util.h"
 
 namespace iceberg {
@@ -277,6 +278,19 @@ TEST(PartitionValuesEqualTest, NotEqualPartitions) {
   EXPECT_FALSE(equal(partition1, partition2));
 }
 
+TEST(PartitionValuesEqualTest, NullPartitionValues) {
+  PartitionValuesEqual equal;
+
+  EXPECT_TRUE(equal(PartitionValues({Literal::Null(int32()), Literal::String("a")}),
+                    PartitionValues({Literal::Null(int32()), Literal::String("a")})));
+  EXPECT_TRUE(equal(PartitionValues({Literal::Null(decimal(10, 2))}),
+                    PartitionValues({Literal::Null(decimal(10, 2))})));
+  EXPECT_FALSE(equal(PartitionValues({Literal::Null(int32())}),
+                     PartitionValues({Literal::Null(int64())})));
+  EXPECT_FALSE(equal(PartitionValues({Literal::Null(int32())}),
+                     PartitionValues({Literal::Int(0)})));
+}
+
 TEST(PartitionKeyHashTest, ConsistentHash) {
   std::vector<Literal> values = {Literal::Int(1), Literal::String("test")};
   PartitionValues partition(std::move(values));
@@ -332,6 +346,20 @@ TEST(PartitionKeyEqualTest, NotEqualKeys) {
 
   PartitionKeyEqual equal;
   EXPECT_FALSE(equal(key1, key2));
+}
+
+TEST(PartitionKeyEqualTest, NullKeysAndHeterogeneousLookup) {
+  PartitionKey key1{1, PartitionValues({Literal::Null(decimal(10, 2))})};
+  PartitionValues lookup_same({Literal::Null(decimal(10, 2))});
+  PartitionValues lookup_diff_type({Literal::Null(decimal(10, 3))});
+
+  PartitionKeyEqual equal;
+  EXPECT_TRUE(equal(key1, PartitionKey{1, lookup_same}));
+  EXPECT_TRUE(equal(key1, PartitionKeyRef{1, lookup_same}));
+  EXPECT_TRUE(equal(PartitionKeyRef{1, lookup_same}, key1));
+  EXPECT_TRUE(equal(PartitionKeyRef{1, lookup_same}, PartitionKeyRef{1, lookup_same}));
+  EXPECT_FALSE(equal(key1, PartitionKeyRef{1, lookup_diff_type}));
+  EXPECT_FALSE(equal(key1, PartitionKeyRef{2, lookup_same}));
 }
 
 // PartitionMap Tests
@@ -516,6 +544,33 @@ TEST(PartitionMapTest, ConstIteration) {
   EXPECT_EQ(sum, 30);
 }
 
+TEST(PartitionMapTest, NullPartitionValues) {
+  PartitionMap<std::string> map;
+  PartitionValues null_int({Literal::Null(int32())});
+  PartitionValues null_dec({Literal::Null(decimal(10, 2))});
+
+  EXPECT_FALSE(map.put(1, null_int, "v1"));
+  EXPECT_TRUE(map.put(1, PartitionValues({Literal::Null(int32())}), "v2"));
+  EXPECT_FALSE(map.put(1, null_dec, "d1"));
+  EXPECT_EQ(map.size(), 2U);
+
+  EXPECT_TRUE(map.contains(1, PartitionValues({Literal::Null(int32())})));
+  EXPECT_TRUE(map.contains(1, PartitionValues({Literal::Null(decimal(10, 2))})));
+  EXPECT_FALSE(map.contains(1, PartitionValues({Literal::Null(int64())})));
+
+  auto int_val = map.get(1, PartitionValues({Literal::Null(int32())}));
+  ASSERT_TRUE(int_val.has_value());
+  EXPECT_EQ(int_val->get(), "v2");
+
+  auto dec_val = map.get(1, PartitionValues({Literal::Null(decimal(10, 2))}));
+  ASSERT_TRUE(dec_val.has_value());
+  EXPECT_EQ(dec_val->get(), "d1");
+
+  EXPECT_TRUE(map.remove(1, PartitionValues({Literal::Null(int32())})));
+  EXPECT_FALSE(map.contains(1, PartitionValues({Literal::Null(int32())})));
+  EXPECT_EQ(map.size(), 1U);
+}
+
 // PartitionSet Tests
 
 TEST(PartitionSetTest, DefaultConstruction) {
@@ -665,6 +720,24 @@ TEST(PartitionSetTest, ConstIteration) {
   }
 
   EXPECT_EQ(count, 2);
+}
+
+TEST(PartitionSetTest, NullPartitionValues) {
+  PartitionSet set;
+
+  EXPECT_TRUE(set.add(1, PartitionValues({Literal::Null(int32())})));
+  EXPECT_FALSE(set.add(1, PartitionValues({Literal::Null(int32())})));
+  EXPECT_TRUE(set.add(1, PartitionValues({Literal::Null(decimal(10, 2))})));
+  EXPECT_FALSE(set.add(1, PartitionValues({Literal::Null(decimal(10, 2))})));
+  EXPECT_EQ(set.size(), 2U);
+
+  EXPECT_TRUE(set.contains(1, PartitionValues({Literal::Null(int32())})));
+  EXPECT_TRUE(set.contains(1, PartitionValues({Literal::Null(decimal(10, 2))})));
+  EXPECT_FALSE(set.contains(1, PartitionValues({Literal::Null(int64())})));
+
+  EXPECT_TRUE(set.remove(1, PartitionValues({Literal::Null(int32())})));
+  EXPECT_FALSE(set.contains(1, PartitionValues({Literal::Null(int32())})));
+  EXPECT_EQ(set.size(), 1U);
 }
 
 }  // namespace iceberg
