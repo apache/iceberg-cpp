@@ -501,6 +501,12 @@ TEST(ParquetSchemaProjectionTest, ProjectSchemaEvolutionFloatToDouble) {
   ASSERT_PROJECTED_FIELD(projection.fields[0], 0);
 }
 
+TEST(ParquetSchemaConversionTest, RejectsVector) {
+  Schema schema({SchemaField::MakeRequired(
+      1, "embedding", iceberg::vector(VectorElementType::kFloat32, 3))});
+  EXPECT_THAT(ToParquetSchema(schema), IsError(ErrorKind::kNotSupported));
+}
+
 TEST(ParquetSchemaConversionTest, DecimalPhysicalTypes) {
   Schema schema({
       SchemaField::MakeRequired(/*field_id=*/1, "p9", decimal(9, 2)),

@@ -46,6 +46,7 @@
 #include "iceberg/test/inspect/metadata_table_scan_test_base.h"
 #include "iceberg/test/matchers.h"
 #include "iceberg/transform.h"
+#include "iceberg/type.h"
 #include "iceberg/util/macros.h"
 
 namespace iceberg {
@@ -279,6 +280,37 @@ TEST_P(FilesTableTest, FilesSchemaIncludesReadableMetrics) {
     auto column_metrics = std::static_pointer_cast<StructType>(field.type());
     EXPECT_EQ(column_metrics->fields().size(), 6);
   }
+}
+
+TEST_P(FilesTableTest, OmitsVectorBoundsInReadableMetrics) {
+  // A v4 schema can add a vector column after a snapshot was written in v2 or v3.
+  auto snapshot = MakeAppendSnapshot(GetParam(), 10, std::nullopt, 1, {"old.parquet"});
+  auto metadata = MakeTableMetadata({snapshot}, 10);
+  auto fields =
+      std::vector<SchemaField>(schema_->fields().begin(), schema_->fields().end());
+  fields.push_back(SchemaField::MakeOptional(
+      3, "embedding", iceberg::vector(VectorElementType::kFloat32, 768)));
+  metadata->format_version = 4;
+  metadata->current_schema_id = 1;
+  metadata->last_column_id = 3;
+  metadata->schemas.push_back(std::make_shared<Schema>(std::move(fields), 1));
+  ICEBERG_UNWRAP_OR_FAIL(
+      auto table, Table::Make(TableIdentifier{.name = "table"}, std::move(metadata),
+                              "s3://bucket/metadata.json", file_io_, catalog_));
+  ICEBERG_UNWRAP_OR_FAIL(auto files, FilesTable::Make(table));
+  ICEBERG_UNWRAP_OR_FAIL(auto stream, Scan(files));
+  ICEBERG_UNWRAP_OR_FAIL(auto batches, ReadAllBatches(std::move(stream)));
+  ASSERT_EQ(batches.size(), 1);
+  auto metrics = std::static_pointer_cast<::arrow::StructArray>(
+      batches[0]->GetColumnByName("readable_metrics"));
+  ASSERT_NE(metrics, nullptr);
+  auto embedding = std::static_pointer_cast<::arrow::StructArray>(
+      metrics->GetFieldByName("embedding"));
+  ASSERT_NE(embedding, nullptr);
+  EXPECT_EQ(embedding->num_fields(), 4);
+  EXPECT_NE(embedding->GetFieldByName("value_count"), nullptr);
+  EXPECT_EQ(embedding->GetFieldByName("lower_bound"), nullptr);
+  EXPECT_EQ(embedding->GetFieldByName("upper_bound"), nullptr);
 }
 
 TEST_P(FilesTableTest, SupportsLegacyVoidPartitionEvolution) {

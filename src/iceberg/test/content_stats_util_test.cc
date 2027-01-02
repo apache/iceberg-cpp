@@ -245,6 +245,14 @@ TEST(ContentStatsUtilTest, GeoBounds) {
   }
 }
 
+TEST(ContentStatsUtilTest, VectorHasCountsWithoutBounds) {
+  auto field =
+      SchemaField::MakeOptional(1, "embedding", vector(VectorElementType::kFloat32, 768));
+  auto stats = Util::FieldStatsType(field, MetricsMode::Full());
+  ASSERT_NE(stats, nullptr);
+  EXPECT_EQ(*stats, *struct_({ValueCount(10'200), NullValueCount(10'200)}));
+}
+
 TEST(ContentStatsUtilTest, PrimitiveTypes) {
   struct Case {
     std::shared_ptr<Type> type;

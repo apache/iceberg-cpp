@@ -99,7 +99,7 @@ class ICEBERG_EXPORT Schema : public StructType {
   /// - exists in the schema
   /// - is a primitive type
   /// - is not optional (required field)
-  /// - is not a float or double type
+  /// - is not a float, double, or vector type
   /// - is not nested within optional or non-struct parent fields
   ///
   /// \param field_id The ID of the field to validate as an identifier field.

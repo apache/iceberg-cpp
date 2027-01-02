@@ -78,6 +78,20 @@ INSTANTIATE_TEST_SUITE_P(
                         .type = iceberg::geography("srid:4326")},
         SchemaJsonParam{.json = "\"geography(srid:4326, karney)\"",
                         .type = iceberg::geography("srid:4326", EdgeAlgorithm::kKarney)},
+        SchemaJsonParam{.json = "\"vector(int8, 1)\"",
+                        .type = iceberg::vector(VectorElementType::kInt8, 1)},
+        SchemaJsonParam{.json = "\"vector(int16, 2)\"",
+                        .type = iceberg::vector(VectorElementType::kInt16, 2)},
+        SchemaJsonParam{.json = "\"vector(int32, 3)\"",
+                        .type = iceberg::vector(VectorElementType::kInt32, 3)},
+        SchemaJsonParam{.json = "\"vector(int64, 4)\"",
+                        .type = iceberg::vector(VectorElementType::kInt64, 4)},
+        SchemaJsonParam{.json = "\"vector(float16, 128)\"",
+                        .type = iceberg::vector(VectorElementType::kFloat16, 128)},
+        SchemaJsonParam{.json = "\"vector(float32, 768)\"",
+                        .type = iceberg::vector(VectorElementType::kFloat32, 768)},
+        SchemaJsonParam{.json = "\"vector(float64, 1024)\"",
+                        .type = iceberg::vector(VectorElementType::kFloat64, 1024)},
         SchemaJsonParam{.json = "\"fixed[8]\"", .type = iceberg::fixed(8)},
         SchemaJsonParam{.json = "\"decimal(10, 2)\"", .type = iceberg::decimal(10, 2)},
         SchemaJsonParam{.json = "\"date\"", .type = iceberg::date()},
@@ -208,6 +222,39 @@ TEST(TypeJsonTest, InvalidV3Types) {
 
   auto unknown_type = TypeFromJson(nlohmann::json::parse("\"nonsense\""));
   ASSERT_THAT(unknown_type, HasErrorMessage("Cannot parse type string"));
+}
+
+TEST(TypeJsonTest, InvalidVectorTypes) {
+  for (const auto* invalid : {"vector", "vector(float32)", "vector(int8, -1)",
+                              "vector(float32, 1.5)", "vector(int8, 1)extra"}) {
+    EXPECT_THAT(TypeFromJson(invalid), HasErrorMessage("Invalid vector type")) << invalid;
+  }
+  EXPECT_THAT(TypeFromJson("vector(float, 3)"),
+              HasErrorMessage("Invalid vector element type"));
+  EXPECT_THAT(TypeFromJson("vector(int32, 0)"),
+              HasErrorMessage("Vector dimension must be positive"));
+  EXPECT_THAT(TypeFromJson("vector(int32, 2147483648)"), HasErrorMessage("out of range"));
+  EXPECT_THAT(TypeFromJson("float16"), HasErrorMessage("Cannot parse type string"));
+}
+
+TEST(SchemaJsonTest, VectorField) {
+  auto field = nlohmann::json{{"id", 1},
+                              {"name", "embedding"},
+                              {"required", false},
+                              {"type", "VECTOR( Float32 ,768 )"},
+                              {"initial-default", nullptr},
+                              {"write-default", nullptr}};
+  ICEBERG_UNWRAP_OR_FAIL(auto parsed, FieldFromJson(field));
+  EXPECT_EQ(*parsed->type(), *iceberg::vector(VectorElementType::kFloat32, 768));
+  ICEBERG_UNWRAP_OR_FAIL(auto json, ToJson(*parsed));
+  EXPECT_EQ(json["type"], "vector(float32, 768)");
+  EXPECT_FALSE(json.contains("initial-default"));
+  EXPECT_FALSE(json.contains("write-default"));
+  for (const auto* key : {"initial-default", "write-default"}) {
+    field[key] = nlohmann::json::array({1.0});
+    EXPECT_FALSE(FieldFromJson(field).has_value()) << key;
+    field[key] = nullptr;
+  }
 }
 
 TEST(SchemaJsonTest, RoundTrip) {

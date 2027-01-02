@@ -186,6 +186,7 @@ Result<::parquet::schema::NodePtr> ToParquetPrimitive(
       logical_type = ::parquet::LogicalType::Null();
       break;
     case TypeId::kVariant:
+    case TypeId::kVector:
     case TypeId::kStruct:
     case TypeId::kList:
     case TypeId::kMap:
@@ -476,6 +477,7 @@ Status ValidateParquetTypeCompatibility(
     case TypeId::kUnknown:
       return {};
     case TypeId::kVariant:
+    case TypeId::kVector:
       return NotSupported("Reading Iceberg type {} from Parquet is not supported",
                           expected_type);
     case TypeId::kStruct:

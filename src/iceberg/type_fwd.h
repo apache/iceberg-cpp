@@ -60,6 +60,7 @@ enum class TypeId {
   kVariant,
   kGeometry,
   kGeography,
+  kVector,
 };
 
 /// \brief The time unit.  In Iceberg V3 nanoseconds are also supported.
@@ -75,6 +76,17 @@ enum class EdgeAlgorithm {
   kThomas,
   kAndoyer,
   kKarney,
+};
+
+/// \brief Numeric element types used only within an Iceberg vector.
+enum class VectorElementType {
+  kInt8,
+  kInt16,
+  kInt32,
+  kInt64,
+  kFloat16,
+  kFloat32,
+  kFloat64,
 };
 
 /// \brief Data type family.
@@ -105,6 +117,7 @@ class UuidType;
 class VariantType;
 class GeographyType;
 class GeometryType;
+class VectorType;
 
 /// \brief Data values.
 class Decimal;

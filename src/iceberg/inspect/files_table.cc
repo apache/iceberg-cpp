@@ -51,6 +51,7 @@
 #include "iceberg/schema_field.h"
 #include "iceberg/schema_internal.h"
 #include "iceberg/snapshot.h"
+#include "iceberg/stats/content_stats_util.h"
 #include "iceberg/table.h"
 #include "iceberg/table_metadata.h"
 #include "iceberg/type.h"
@@ -101,9 +102,13 @@ Result<SchemaField> ReadableMetricsField(const Schema& table_schema,
                                   "Null value count"),
         SchemaField::MakeOptional(++next_id, "nan_value_count", int64(),
                                   "NaN value count"),
-        SchemaField::MakeOptional(++next_id, "lower_bound", field.type(), "Lower bound"),
-        SchemaField::MakeOptional(++next_id, "upper_bound", field.type(), "Upper bound"),
     };
+    if (ContentStatsUtil::TypeHasBounds(*field.type())) {
+      metrics.push_back(SchemaField::MakeOptional(++next_id, "lower_bound", field.type(),
+                                                  "Lower bound"));
+      metrics.push_back(SchemaField::MakeOptional(++next_id, "upper_bound", field.type(),
+                                                  "Upper bound"));
+    }
     column_metrics.emplace_back(
         column_metrics_id, *column_name, struct_(std::move(metrics)),
         /*optional=*/true, std::format("Metrics for column {}", *column_name));
@@ -143,8 +148,6 @@ Status AppendReadableMetrics(ArrowArray* array, const StructType& readable_type,
                    array->n_children, readable_type.fields().size());
   for (int64_t index = 0; index < array->n_children; ++index) {
     auto* column_metrics = array->children[index];
-    ICEBERG_PRECHECK(column_metrics != nullptr && column_metrics->n_children == 6,
-                     "Readable column metrics must contain six fields");
     const auto readable_name = readable_type.fields()[index].name();
     ICEBERG_ASSIGN_OR_RAISE(auto source_field,
                             table_schema.FindFieldByName(readable_name));
@@ -154,6 +157,12 @@ Status AppendReadableMetrics(ArrowArray* array, const StructType& readable_type,
     ICEBERG_PRECHECK(field.type()->is_primitive(),
                      "Readable metrics source field '{}' must be primitive",
                      readable_name);
+    const bool has_bounds = ContentStatsUtil::TypeHasBounds(*field.type());
+    const int expected_fields = has_bounds ? 6 : 4;
+    ICEBERG_PRECHECK(
+        column_metrics != nullptr && column_metrics->n_children == expected_fields,
+        "Readable metrics for '{}' must contain {} fields", readable_name,
+        expected_fields);
 
     ICEBERG_RETURN_UNEXPECTED(
         AppendMetric(column_metrics->children[0], file.column_sizes, field.field_id()));
@@ -163,10 +172,12 @@ Status AppendReadableMetrics(ArrowArray* array, const StructType& readable_type,
                                            file.null_value_counts, field.field_id()));
     ICEBERG_RETURN_UNEXPECTED(AppendMetric(column_metrics->children[3],
                                            file.nan_value_counts, field.field_id()));
-    ICEBERG_RETURN_UNEXPECTED(
-        AppendBound(column_metrics->children[4], file.lower_bounds, field));
-    ICEBERG_RETURN_UNEXPECTED(
-        AppendBound(column_metrics->children[5], file.upper_bounds, field));
+    if (has_bounds) {
+      ICEBERG_RETURN_UNEXPECTED(
+          AppendBound(column_metrics->children[4], file.lower_bounds, field));
+      ICEBERG_RETURN_UNEXPECTED(
+          AppendBound(column_metrics->children[5], file.upper_bounds, field));
+    }
     ICEBERG_NANOARROW_RETURN_UNEXPECTED(ArrowArrayFinishElement(column_metrics));
   }
   ICEBERG_NANOARROW_RETURN_UNEXPECTED(ArrowArrayFinishElement(array));

@@ -135,6 +135,9 @@ struct ICEBERG_EXPORT ContentStatsUtil {
   /// the ID is outside the stats range
   static Result<int32_t> StatOffset(int32_t stats_id);
 
+  /// \brief Whether lower and upper bounds are defined for the field type.
+  static bool TypeHasBounds(const Type& type);
+
   /// \brief Build the stats struct of one field for a metrics mode, for writing.
   ///
   /// The metrics mode is the table's per-column setting for which stats writers
@@ -142,8 +145,9 @@ struct ICEBERG_EXPORT ContentStatsUtil {
   /// `write.metadata.metrics.column.<name>`, see MetricsConfig):
   /// - `none`: no stats, so no stats struct;
   /// - `counts`: `value_count`, `null_value_count`, `nan_value_count`, `total_bytes`;
-  /// - `truncate(N)` and `full`: counts plus `lower_bound` and `upper_bound`. Truncation
-  ///   shortens bound values but does not change their type.
+  /// - `truncate(N)` and `full`: counts plus `lower_bound` and `upper_bound` for types
+  ///   other than vector. Truncation shortens bound values but does not change their
+  ///   type.
   ///
   /// `null_value_count` is included only for optional fields, as the spec says.
   ///

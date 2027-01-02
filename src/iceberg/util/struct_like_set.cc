@@ -343,6 +343,7 @@ Status ValidateScalarAgainstType(const Scalar& scalar, const Type& type) {
     case TypeId::kVariant:
     case TypeId::kGeometry:
     case TypeId::kGeography:
+    case TypeId::kVector:
       return NotSupported("Scalar validation for type {} is not supported",
                           type.ToString());
   }

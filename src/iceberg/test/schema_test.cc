@@ -180,6 +180,30 @@ TEST(SchemaTest, ValidateRejectsV3TypesBeforeFormatV3) {
       iceberg::IsOk());
 }
 
+TEST(SchemaTest, VectorRequiresFormatV4) {
+  auto embedding = iceberg::SchemaField::MakeRequired(
+      2, "embedding", iceberg::vector(iceberg::VectorElementType::kFloat32, 768));
+  iceberg::Schema schema(
+      {iceberg::SchemaField::MakeOptional(1, "data", MakeStructType(embedding))});
+  for (int version : {1, 2, 3}) {
+    EXPECT_THAT(
+        schema.Validate(version),
+        iceberg::HasErrorMessage("vector(float32, 768) is not supported until v4"));
+  }
+  EXPECT_THAT(schema.Validate(4), iceberg::IsOk());
+}
+
+TEST(SchemaTest, VectorOnlyAllowsNullDefaults) {
+  auto field = iceberg::SchemaField::MakeOptional(
+      1, "embedding", iceberg::vector(iceberg::VectorElementType::kInt8, 1));
+  auto value = std::make_shared<const iceberg::Literal>(iceberg::Literal::Int(1));
+  for (const auto& invalid :
+       {field.WithInitialDefault(value), field.WithWriteDefault(value)}) {
+    EXPECT_THAT(iceberg::Schema({invalid}).Validate(4),
+                iceberg::HasErrorMessage("cannot have a default value"));
+  }
+}
+
 TEST(SchemaTest, ValidateRejectsInitialDefaultBeforeFormatV3) {
   iceberg::Schema schema({iceberg::SchemaField(
       1, "id", iceberg::int32(), false, /*doc=*/{},
@@ -390,6 +414,12 @@ TEST(SchemaTest, IdentifierFields) {
   res = Schema::Make({field1, field2, field3}, 100, std::vector<int32_t>{3});
   EXPECT_THAT(res, iceberg::IsError(ErrorKind::kInvalidArgument));
   EXPECT_THAT(res, iceberg::HasErrorMessage("must not be float or double field"));
+
+  auto embedding = SchemaField::MakeRequired(
+      4, "embedding", iceberg::vector(iceberg::VectorElementType::kInt32, 4));
+  res = Schema::Make({embedding}, 100, std::vector<int32_t>{4});
+  EXPECT_THAT(res, iceberg::IsError(ErrorKind::kInvalidArgument));
+  EXPECT_THAT(res, iceberg::HasErrorMessage("must not be a vector field"));
 
   SchemaField field4(
       4, "struct",

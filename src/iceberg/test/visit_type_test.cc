@@ -54,7 +54,7 @@ std::string TypeTestCaseToString(const ::testing::TestParamInfo<TypeTestCase>& i
   return info.param.name;
 }
 
-const static std::array<TypeTestCase, 21> kPrimitiveTypes = {{
+const static std::array<TypeTestCase, 22> kPrimitiveTypes = {{
     {
         .name = "boolean",
         .type = iceberg::boolean(),
@@ -201,6 +201,13 @@ const static std::array<TypeTestCase, 21> kPrimitiveTypes = {{
         .type_id = iceberg::TypeId::kGeography,
         .primitive = true,
         .repr = "geography(OGC:CRS84, spherical)",
+    },
+    {
+        .name = "vector",
+        .type = iceberg::vector(iceberg::VectorElementType::kFloat32, 768),
+        .type_id = iceberg::TypeId::kVector,
+        .primitive = true,
+        .repr = "vector(float32, 768)",
     },
 }};
 

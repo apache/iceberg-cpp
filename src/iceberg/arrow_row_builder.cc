@@ -194,6 +194,7 @@ Status AppendLiteral(ArrowArray* array, const Literal& literal) {
     case TypeId::kVariant:
     case TypeId::kGeometry:
     case TypeId::kGeography:
+    case TypeId::kVector:
       return NotSupported("Cannot append partition literal of type {}",
                           literal.type()->ToString());
   }
