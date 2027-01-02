@@ -24,6 +24,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <arrow/array.h>
@@ -491,25 +492,37 @@ TEST_P(TestManifestReader, IntegerPartitionValuesRoundTrip) {
 
 TEST_P(TestManifestReader, DayPartitionValueRoundTrip) {
   schema_ = std::make_shared<Schema>(
-      std::vector<SchemaField>{SchemaField::MakeRequired(1, "ts", timestamp())});
+      std::vector<SchemaField>{SchemaField::MakeOptional(1, "ts", timestamp())});
   auto day = Transform::Day();
   ICEBERG_UNWRAP_OR_FAIL(
       spec_, PartitionSpec::Make(0, {PartitionField(1, 1000, "ts_day", day)}));
   ICEBERG_UNWRAP_OR_FAIL(auto transform, day->Bind(timestamp()));
   ICEBERG_UNWRAP_OR_FAIL(auto value,
                          transform->Transform(Literal::Timestamp(86'400'000'000)));
-  auto file = MakeDataFile("data.parquet", PartitionValues(value));
-  auto manifest = WriteManifest(
-      GetParam(), 1000, {MakeEntry(ManifestStatus::kAdded, 1000, std::move(file))});
-  ICEBERG_UNWRAP_OR_FAIL(auto reader,
-                         ManifestReader::Make(manifest, file_io_, schema_, spec_));
-  ICEBERG_UNWRAP_OR_FAIL(auto entries, reader->Entries());
+  ICEBERG_UNWRAP_OR_FAIL(auto null_value,
+                         transform->Transform(Literal::Null(timestamp())));
 
-  ASSERT_EQ(entries.size(), 1);
-  const auto& partition = entries[0].data_file->partition;
-  ASSERT_EQ(partition.num_fields(), 1);
-  EXPECT_EQ(*partition.values()[0].type(), *date());
-  EXPECT_EQ(partition.values()[0], Literal::Date(1));
+  const std::vector<std::pair<Literal, Literal>> cases{
+      {value, Literal::Date(1)},
+      {null_value, Literal::Null(date())},
+      // Day partition values given as int are still accepted and read back as date.
+      {Literal::Int(1), Literal::Date(1)},
+  };
+  for (const auto& [input, expected] : cases) {
+    SCOPED_TRACE(std::format("{}: {}", input.type()->ToString(), input.ToString()));
+    auto file = MakeDataFile("data.parquet", PartitionValues(input));
+    auto manifest = WriteManifest(
+        GetParam(), 1000, {MakeEntry(ManifestStatus::kAdded, 1000, std::move(file))});
+    ICEBERG_UNWRAP_OR_FAIL(auto reader,
+                           ManifestReader::Make(manifest, file_io_, schema_, spec_));
+    ICEBERG_UNWRAP_OR_FAIL(auto entries, reader->Entries());
+
+    ASSERT_EQ(entries.size(), 1);
+    const auto& partition = entries[0].data_file->partition;
+    ASSERT_EQ(partition.num_fields(), 1);
+    EXPECT_EQ(*partition.values()[0].type(), *expected.type());
+    EXPECT_EQ(partition.values()[0].value(), expected.value());
+  }
 }
 
 TEST_P(TestManifestReader, FixedSizeBinaryPartitionValuesRoundTrip) {
