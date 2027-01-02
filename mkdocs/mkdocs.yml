@@ -57,6 +57,7 @@ nav:
     - FileIO: file-io.md
     - SQL Catalog: sql-catalog.md
     - REST Catalog: rest-catalog.md
+    - Table Encryption: encryption.md
     - API: api/index.html
   - Contributing: contributing.md
   - Releases:
