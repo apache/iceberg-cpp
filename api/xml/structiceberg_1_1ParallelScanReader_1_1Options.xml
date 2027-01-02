@@ -1,0 +1,259 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="structiceberg_1_1ParallelScanReader_1_1Options" kind="struct" language="C++" prot="public">
+    <compoundname>iceberg::ParallelScanReader::Options</compoundname>
+    <includes refid="parallel__scan__reader_8h" local="no">parallel_scan_reader.h</includes>
+    <sectiondef kind="public-attrib">
+      <memberdef kind="variable" id="structiceberg_1_1ParallelScanReader_1_1Options_1ab27f64e0a0f779f4b70ebe05628f22ec" prot="public" static="no" mutable="no">
+        <type><ref refid="structiceberg_1_1FileScanTaskReader_1_1Options" kindref="compound">FileScanTaskReader::Options</ref></type>
+        <definition>FileScanTaskReader::Options iceberg::ParallelScanReader::Options::reader_options</definition>
+        <argsstring></argsstring>
+        <name>reader_options</name>
+        <qualifiedname>iceberg::ParallelScanReader::Options::reader_options</qualifiedname>
+        <briefdescription>
+<para><ref refid="structiceberg_1_1ParallelScanReader_1_1Options" kindref="compound">Options</ref> for the per-worker task readers. <computeroutput>apply_residuals</computeroutput> is forced on. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/parallel_scan_reader.h" line="90" column="33" bodyfile="iceberg/data/parallel_scan_reader.h" bodystart="90" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ParallelScanReader_1_1Options_1ab3a630b603f4120073028d77ca22b341" prot="public" static="no" mutable="no">
+        <type><ref refid="classiceberg_1_1Executor" kindref="compound">Executor</ref> *</type>
+        <definition>Executor* iceberg::ParallelScanReader::Options::executor</definition>
+        <argsstring></argsstring>
+        <name>executor</name>
+        <qualifiedname>iceberg::ParallelScanReader::Options::executor</qualifiedname>
+        <initializer>= nullptr</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+<para><ref refid="classiceberg_1_1Executor" kindref="compound">Executor</ref> shared by scans. Must not be null and must outlive the stream and any accepted callbacks. Queue backpressure parks workers without blocking executor threads. As with PlanWith(), lazy planning must be able to make progress while a group-stream Next() is running on this executor. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/parallel_scan_reader.h" line="95" column="14" bodyfile="iceberg/data/parallel_scan_reader.h" bodystart="95" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ParallelScanReader_1_1Options_1a54a05a568e2c273e5d8d2a3e6985fe73" prot="public" static="no" mutable="no">
+        <type>int32_t</type>
+        <definition>int32_t iceberg::ParallelScanReader::Options::worker_count</definition>
+        <argsstring></argsstring>
+        <name>worker_count</name>
+        <qualifiedname>iceberg::ParallelScanReader::Options::worker_count</qualifiedname>
+        <initializer>= 0</initializer>
+        <briefdescription>
+<para>Maximum number of concurrent workers for this scan. Must be positive. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/parallel_scan_reader.h" line="97" column="13" bodyfile="iceberg/data/parallel_scan_reader.h" bodystart="97" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ParallelScanReader_1_1Options_1a5fc27743ed5a46456216d4c57e85ed80" prot="public" static="no" mutable="no">
+        <type>int64_t</type>
+        <definition>int64_t iceberg::ParallelScanReader::Options::max_queued_batches</definition>
+        <argsstring></argsstring>
+        <name>max_queued_batches</name>
+        <qualifiedname>iceberg::ParallelScanReader::Options::max_queued_batches</qualifiedname>
+        <initializer>= 0</initializer>
+        <briefdescription>
+<para>Maximum number of batches waiting in the output queue. Must be positive. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/parallel_scan_reader.h" line="99" column="13" bodyfile="iceberg/data/parallel_scan_reader.h" bodystart="99" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1ParallelScanReader_1_1Options_1ac61251dae5a20966d65d6416cf938907" prot="public" static="no" mutable="no">
+        <type>int64_t</type>
+        <definition>int64_t iceberg::ParallelScanReader::Options::max_queued_bytes</definition>
+        <argsstring></argsstring>
+        <name>max_queued_bytes</name>
+        <qualifiedname>iceberg::ParallelScanReader::Options::max_queued_bytes</qualifiedname>
+        <initializer>= 0</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+<para>Target for the charged bytes of batches waiting in the output queue. Must be positive. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/parallel_scan_reader.h" line="102" column="13" bodyfile="iceberg/data/parallel_scan_reader.h" bodystart="102" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para><ref refid="structiceberg_1_1ParallelScanReader_1_1Options" kindref="compound">Options</ref> for one parallel read. </para>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <collaborationgraph>
+      <node id="13">
+        <label>iceberg::Lazy&lt; InitFieldById &gt;</label>
+        <link refid="classiceberg_1_1Lazy"/>
+      </node>
+      <node id="15">
+        <label>iceberg::Lazy&lt; InitFieldByLowerCaseName &gt;</label>
+        <link refid="classiceberg_1_1Lazy"/>
+      </node>
+      <node id="14">
+        <label>iceberg::Lazy&lt; InitFieldByName &gt;</label>
+        <link refid="classiceberg_1_1Lazy"/>
+      </node>
+      <node id="24">
+        <label>iceberg::Executor</label>
+        <link refid="classiceberg_1_1Executor"/>
+      </node>
+      <node id="4">
+        <label>iceberg::FileIO</label>
+        <link refid="classiceberg_1_1FileIO"/>
+      </node>
+      <node id="2">
+        <label>iceberg::FileScanTaskReader::Options</label>
+        <link refid="structiceberg_1_1FileScanTaskReader_1_1Options"/>
+        <childnode refid="3" relation="usage">
+          <edgelabel>io</edgelabel>
+        </childnode>
+        <childnode refid="5" relation="usage">
+          <edgelabel>projected_schema</edgelabel>
+          <edgelabel>table_schema</edgelabel>
+        </childnode>
+        <childnode refid="18" relation="usage">
+          <edgelabel>schemas</edgelabel>
+        </childnode>
+        <childnode refid="19" relation="usage">
+          <edgelabel>name_mapping</edgelabel>
+        </childnode>
+        <childnode refid="21" relation="usage">
+          <edgelabel>properties</edgelabel>
+        </childnode>
+      </node>
+      <node id="20">
+        <label>iceberg::NameMapping</label>
+        <link refid="classiceberg_1_1NameMapping"/>
+      </node>
+      <node id="8">
+        <label>iceberg::NestedType</label>
+        <link refid="classiceberg_1_1NestedType"/>
+        <childnode refid="9" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="1">
+        <label>iceberg::ParallelScanReader::Options</label>
+        <link refid="structiceberg_1_1ParallelScanReader_1_1Options"/>
+        <childnode refid="2" relation="usage">
+          <edgelabel>reader_options</edgelabel>
+        </childnode>
+        <childnode refid="24" relation="usage">
+          <edgelabel>executor</edgelabel>
+        </childnode>
+      </node>
+      <node id="6">
+        <label>iceberg::Schema</label>
+        <link refid="classiceberg_1_1Schema"/>
+        <childnode refid="7" relation="public-inheritance">
+        </childnode>
+        <childnode refid="16" relation="usage">
+          <edgelabel>kAllColumns</edgelabel>
+        </childnode>
+      </node>
+      <node id="12">
+        <label>iceberg::SchemaField</label>
+        <link refid="classiceberg_1_1SchemaField"/>
+        <childnode refid="10" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="7">
+        <label>iceberg::StructType</label>
+        <link refid="classiceberg_1_1StructType"/>
+        <childnode refid="8" relation="public-inheritance">
+        </childnode>
+        <childnode refid="11" relation="usage">
+          <edgelabel>fields_</edgelabel>
+        </childnode>
+        <childnode refid="13" relation="usage">
+          <edgelabel>field_by_id_</edgelabel>
+        </childnode>
+        <childnode refid="14" relation="usage">
+          <edgelabel>field_by_name_</edgelabel>
+        </childnode>
+        <childnode refid="15" relation="usage">
+          <edgelabel>field_by_lowercase_name_</edgelabel>
+        </childnode>
+      </node>
+      <node id="9">
+        <label>iceberg::Type</label>
+        <link refid="classiceberg_1_1Type"/>
+        <childnode refid="10" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="10">
+        <label>iceberg::util::Formattable</label>
+        <link refid="classiceberg_1_1util_1_1Formattable"/>
+      </node>
+      <node id="3">
+        <label>std::shared_ptr&lt; iceberg::FileIO &gt;</label>
+        <childnode refid="4" relation="usage">
+          <edgelabel>ptr</edgelabel>
+        </childnode>
+      </node>
+      <node id="19">
+        <label>std::shared_ptr&lt; iceberg::NameMapping &gt;</label>
+        <childnode refid="20" relation="usage">
+          <edgelabel>ptr</edgelabel>
+        </childnode>
+      </node>
+      <node id="5">
+        <label>std::shared_ptr&lt; iceberg::Schema &gt;</label>
+        <childnode refid="6" relation="usage">
+          <edgelabel>ptr</edgelabel>
+        </childnode>
+      </node>
+      <node id="23">
+        <label>std::basic_string&lt; Char &gt;</label>
+      </node>
+      <node id="17">
+        <label>std::basic_string_view&lt; Char &gt;</label>
+      </node>
+      <node id="22">
+        <label>std::string</label>
+        <childnode refid="23" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="16">
+        <label>std::string_view</label>
+        <childnode refid="17" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="21">
+        <label>std::unordered_map&lt; std::string, std::string &gt;</label>
+        <childnode refid="22" relation="usage">
+          <edgelabel>elements</edgelabel>
+          <edgelabel>keys</edgelabel>
+        </childnode>
+      </node>
+      <node id="11">
+        <label>std::vector&lt; iceberg::SchemaField &gt;</label>
+        <childnode refid="12" relation="usage">
+          <edgelabel>elements</edgelabel>
+        </childnode>
+      </node>
+      <node id="18">
+        <label>std::vector&lt; std::shared_ptr&lt; iceberg::Schema &gt; &gt;</label>
+        <childnode refid="5" relation="usage">
+          <edgelabel>elements</edgelabel>
+        </childnode>
+      </node>
+    </collaborationgraph>
+    <location file="iceberg/data/parallel_scan_reader.h" line="88" column="3" bodyfile="iceberg/data/parallel_scan_reader.h" bodystart="88" bodyend="103"/>
+    <listofallmembers>
+      <member refid="structiceberg_1_1ParallelScanReader_1_1Options_1ab3a630b603f4120073028d77ca22b341" prot="public" virt="non-virtual"><scope>iceberg::ParallelScanReader::Options</scope><name>executor</name></member>
+      <member refid="structiceberg_1_1ParallelScanReader_1_1Options_1a5fc27743ed5a46456216d4c57e85ed80" prot="public" virt="non-virtual"><scope>iceberg::ParallelScanReader::Options</scope><name>max_queued_batches</name></member>
+      <member refid="structiceberg_1_1ParallelScanReader_1_1Options_1ac61251dae5a20966d65d6416cf938907" prot="public" virt="non-virtual"><scope>iceberg::ParallelScanReader::Options</scope><name>max_queued_bytes</name></member>
+      <member refid="structiceberg_1_1ParallelScanReader_1_1Options_1ab27f64e0a0f779f4b70ebe05628f22ec" prot="public" virt="non-virtual"><scope>iceberg::ParallelScanReader::Options</scope><name>reader_options</name></member>
+      <member refid="structiceberg_1_1ParallelScanReader_1_1Options_1a54a05a568e2c273e5d8d2a3e6985fe73" prot="public" virt="non-virtual"><scope>iceberg::ParallelScanReader::Options</scope><name>worker_count</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

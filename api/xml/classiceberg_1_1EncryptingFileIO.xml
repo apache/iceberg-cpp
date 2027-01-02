@@ -1,0 +1,492 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1EncryptingFileIO" kind="class" language="C++" prot="public" final="yes">
+    <compoundname>iceberg::EncryptingFileIO</compoundname>
+    <basecompoundref refid="classiceberg_1_1FileIO" prot="public" virt="non-virtual">iceberg::FileIO</basecompoundref>
+    <includes refid="encrypting__file__io_8h" local="no">encrypting_file_io.h</includes>
+    <sectiondef kind="private-attrib">
+      <memberdef kind="variable" id="classiceberg_1_1EncryptingFileIO_1a0c5bb0c3ad03328b480a3224be4cf610" prot="private" static="no" mutable="no">
+        <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> &gt;</type>
+        <definition>std::shared_ptr&lt;FileIO&gt; iceberg::EncryptingFileIO::io_</definition>
+        <argsstring></argsstring>
+        <name>io_</name>
+        <qualifiedname>iceberg::EncryptingFileIO::io_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="102" column="19" bodyfile="iceberg/encryption/encrypting_file_io.h" bodystart="102" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1EncryptingFileIO_1a46a0391b62a83c726468d50112bb5c92" prot="private" static="no" mutable="no">
+        <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1EncryptionManager" kindref="compound">EncryptionManager</ref> &gt;</type>
+        <definition>std::shared_ptr&lt;EncryptionManager&gt; iceberg::EncryptingFileIO::em_</definition>
+        <argsstring></argsstring>
+        <name>em_</name>
+        <qualifiedname>iceberg::EncryptingFileIO::em_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="103" column="19" bodyfile="iceberg/encryption/encrypting_file_io.h" bodystart="103" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-static-func">
+      <memberdef kind="function" id="classiceberg_1_1EncryptingFileIO_1ab7a6a7f4134fc598b4c8437caee249b2" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::shared_ptr&lt; <ref refid="classiceberg_1_1EncryptingFileIO" kindref="compound">EncryptingFileIO</ref> &gt; &gt;</type>
+        <definition>static Result&lt; std::shared_ptr&lt; EncryptingFileIO &gt; &gt; iceberg::EncryptingFileIO::Combine</definition>
+        <argsstring>(std::shared_ptr&lt; FileIO &gt; io, std::shared_ptr&lt; EncryptionManager &gt; em)</argsstring>
+        <name>Combine</name>
+        <qualifiedname>iceberg::EncryptingFileIO::Combine</qualifiedname>
+        <param>
+          <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> &gt;</type>
+          <declname>io</declname>
+        </param>
+        <param>
+          <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1EncryptionManager" kindref="compound">EncryptionManager</ref> &gt;</type>
+          <declname>em</declname>
+        </param>
+        <briefdescription>
+<para>Pair a non-null <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> with a non-null <ref refid="classiceberg_1_1EncryptionManager" kindref="compound">EncryptionManager</ref>. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>If <computeroutput>io</computeroutput> is already an <ref refid="classiceberg_1_1EncryptingFileIO" kindref="compound">EncryptingFileIO</ref>, reuse it for the same manager or pair its underlying <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> with the new manager. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="58" column="17"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-func">
+      <memberdef kind="function" id="classiceberg_1_1EncryptingFileIO_1ad24b40e3047c96e7f856e8639beedf19" prot="public" static="no" const="yes" explicit="no" inline="yes" virt="non-virtual">
+        <type>const std::shared_ptr&lt; <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> &gt; &amp;</type>
+        <definition>const std::shared_ptr&lt; FileIO &gt; &amp; iceberg::EncryptingFileIO::io</definition>
+        <argsstring>() const</argsstring>
+        <name>io</name>
+        <qualifiedname>iceberg::EncryptingFileIO::io</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="61" column="25" bodyfile="iceberg/encryption/encrypting_file_io.h" bodystart="61" bodyend="61"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptingFileIO_1ad3ef0728844ac712c6344929c331caf6" prot="public" static="no" const="yes" explicit="no" inline="yes" virt="non-virtual">
+        <type>const std::shared_ptr&lt; <ref refid="classiceberg_1_1EncryptionManager" kindref="compound">EncryptionManager</ref> &gt; &amp;</type>
+        <definition>const std::shared_ptr&lt; EncryptionManager &gt; &amp; iceberg::EncryptingFileIO::encryption_manager</definition>
+        <argsstring>() const</argsstring>
+        <name>encryption_manager</name>
+        <qualifiedname>iceberg::EncryptingFileIO::encryption_manager</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="62" column="25" bodyfile="iceberg/encryption/encrypting_file_io.h" bodystart="62" bodyend="62"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptingFileIO_1a9102278dceb8816cdbd0730bc3de0bfa" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1InputFile" kindref="compound">InputFile</ref> &gt; &gt;</type>
+        <definition>Result&lt; std::unique_ptr&lt; InputFile &gt; &gt; iceberg::EncryptingFileIO::NewDecryptingInputFile</definition>
+        <argsstring>(std::string file_location, std::span&lt; const uint8_t &gt; key_metadata)</argsstring>
+        <name>NewDecryptingInputFile</name>
+        <qualifiedname>iceberg::EncryptingFileIO::NewDecryptingInputFile</qualifiedname>
+        <param>
+          <type>std::string</type>
+          <declname>file_location</declname>
+        </param>
+        <param>
+          <type>std::span&lt; const uint8_t &gt;</type>
+          <declname>key_metadata</declname>
+        </param>
+        <briefdescription>
+<para>Open an AES GCM <ref refid="classiceberg_1_1Stream" kindref="compound">Stream</ref> file for reading, decrypting it with the given serialized key metadata. An empty span is still passed to the manager. Use <ref refid="classiceberg_1_1EncryptingFileIO_1aad3015d0424f826a67534677c4aa6830" kindref="member">NewInputFile()</ref> when key metadata is absent. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="67" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptingFileIO_1aa647e4b14caa761cd29cc167f8fa97b7" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1InputFile" kindref="compound">InputFile</ref> &gt; &gt;</type>
+        <definition>Result&lt; std::unique_ptr&lt; InputFile &gt; &gt; iceberg::EncryptingFileIO::NewDecryptingInputFile</definition>
+        <argsstring>(std::string file_location, size_t stored_length, std::span&lt; const uint8_t &gt; key_metadata)</argsstring>
+        <name>NewDecryptingInputFile</name>
+        <qualifiedname>iceberg::EncryptingFileIO::NewDecryptingInputFile</qualifiedname>
+        <param>
+          <type>std::string</type>
+          <declname>file_location</declname>
+        </param>
+        <param>
+          <type>size_t</type>
+          <declname>stored_length</declname>
+        </param>
+        <param>
+          <type>std::span&lt; const uint8_t &gt;</type>
+          <declname>key_metadata</declname>
+        </param>
+        <briefdescription>
+<para>Like NewDecryptingInputFile(file_location, key_metadata), passing <computeroutput>stored_length</computeroutput> (the encrypted file size) to the plain <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> as a hint. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="72" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptingFileIO_1a79c464f7229cba4bed4a6d599f594e38" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1EncryptedOutputFile" kindref="compound">EncryptedOutputFile</ref> &gt; &gt;</type>
+        <definition>Result&lt; std::unique_ptr&lt; EncryptedOutputFile &gt; &gt; iceberg::EncryptingFileIO::NewEncryptingOutputFile</definition>
+        <argsstring>(std::string file_location)</argsstring>
+        <name>NewEncryptingOutputFile</name>
+        <qualifiedname>iceberg::EncryptingFileIO::NewEncryptingOutputFile</qualifiedname>
+        <param>
+          <type>std::string</type>
+          <declname>file_location</declname>
+        </param>
+        <briefdescription>
+<para>Wrap a new output file for encrypted writing. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>The returned <ref refid="classiceberg_1_1EncryptedOutputFile" kindref="compound">EncryptedOutputFile</ref> carries the key metadata generated for the file. For AES GCM <ref refid="classiceberg_1_1Stream" kindref="compound">Stream</ref> files that key metadata does not yet record the file length: writers must close the stream, then persist the key metadata returned by NativeEncryptionKeyMetadata::CopyWithLength(stored length). Closing the stream does not update the original key metadata. Mirrors Java&apos;s EncryptingFileIO.newEncryptingOutputFile. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="84" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptingFileIO_1aad3015d0424f826a67534677c4aa6830" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1InputFile" kindref="compound">InputFile</ref> &gt; &gt;</type>
+        <definition>Result&lt; std::unique_ptr&lt; InputFile &gt; &gt; iceberg::EncryptingFileIO::NewInputFile</definition>
+        <argsstring>(std::string file_location) override</argsstring>
+        <name>NewInputFile</name>
+        <qualifiedname>iceberg::EncryptingFileIO::NewInputFile</qualifiedname>
+        <reimplements refid="classiceberg_1_1FileIO_1a69825dcdb4b389ad96bfc0cb66047f04">NewInputFile</reimplements>
+        <param>
+          <type>std::string</type>
+          <declname>file_location</declname>
+        </param>
+        <briefdescription>
+<para>Create an input file handle for the given location. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="87" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptingFileIO_1ad328945d0c4dd8ff7034e7df3e51e849" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1InputFile" kindref="compound">InputFile</ref> &gt; &gt;</type>
+        <definition>Result&lt; std::unique_ptr&lt; InputFile &gt; &gt; iceberg::EncryptingFileIO::NewInputFile</definition>
+        <argsstring>(std::string file_location, size_t length) override</argsstring>
+        <name>NewInputFile</name>
+        <qualifiedname>iceberg::EncryptingFileIO::NewInputFile</qualifiedname>
+        <reimplements refid="classiceberg_1_1FileIO_1a033abce013bf469c31bfeb014a80f729">NewInputFile</reimplements>
+        <param>
+          <type>std::string</type>
+          <declname>file_location</declname>
+        </param>
+        <param>
+          <type>size_t</type>
+          <declname>length</declname>
+        </param>
+        <briefdescription>
+<para>Create an input file handle for the given location with a known length. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>The length is a caller-provided content length hint. Implementations may use it to avoid an extra metadata lookup. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="88" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptingFileIO_1aaa3d23d16cc784cfda3d30abc190fd8b" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1OutputFile" kindref="compound">OutputFile</ref> &gt; &gt;</type>
+        <definition>Result&lt; std::unique_ptr&lt; OutputFile &gt; &gt; iceberg::EncryptingFileIO::NewOutputFile</definition>
+        <argsstring>(std::string file_location) override</argsstring>
+        <name>NewOutputFile</name>
+        <qualifiedname>iceberg::EncryptingFileIO::NewOutputFile</qualifiedname>
+        <reimplements refid="classiceberg_1_1FileIO_1a0d9bbfec5421979aa3c6949dcbb03e9d">NewOutputFile</reimplements>
+        <param>
+          <type>std::string</type>
+          <declname>file_location</declname>
+        </param>
+        <briefdescription>
+<para>Create an output file handle for the given location. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="90" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptingFileIO_1a9bfda84e457391f7f8fd900201172be2" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::string &gt;</type>
+        <definition>Result&lt; std::string &gt; iceberg::EncryptingFileIO::ReadFile</definition>
+        <argsstring>(const std::string &amp;file_location, std::optional&lt; size_t &gt; length) override</argsstring>
+        <name>ReadFile</name>
+        <qualifiedname>iceberg::EncryptingFileIO::ReadFile</qualifiedname>
+        <reimplements refid="classiceberg_1_1FileIO_1a714e3babeac9395ed6ef4b2f5c94a5cd">ReadFile</reimplements>
+        <param>
+          <type>const std::string &amp;</type>
+          <declname>file_location</declname>
+        </param>
+        <param>
+          <type>std::optional&lt; size_t &gt;</type>
+          <declname>length</declname>
+        </param>
+        <briefdescription>
+<para>Read the content of the file at the given location. </para>
+        </briefdescription>
+        <detaileddescription>
+<para><parameterlist kind="param"><parameteritem>
+<parameternamelist>
+<parametername>file_location</parametername>
+</parameternamelist>
+<parameterdescription>
+<para>The location of the file to read. </para>
+</parameterdescription>
+</parameteritem>
+<parameteritem>
+<parameternamelist>
+<parametername>length</parametername>
+</parameternamelist>
+<parameterdescription>
+<para>The number of bytes to read. Some object storage need to specify the length to read, e.g. S3 <computeroutput>GetObject</computeroutput> has a Range parameter. </para>
+</parameterdescription>
+</parameteritem>
+</parameterlist>
+<simplesect kind="return"><para>The content of the file if the read succeeded, an error code if the read failed. </para>
+</simplesect>
+</para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="91" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptingFileIO_1aa17c60dc4600eff549ddda55ac755c0a" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="classiceberg_1_1expected" kindref="compound">Status</ref></type>
+        <definition>Status iceberg::EncryptingFileIO::WriteFile</definition>
+        <argsstring>(const std::string &amp;file_location, std::string_view content) override</argsstring>
+        <name>WriteFile</name>
+        <qualifiedname>iceberg::EncryptingFileIO::WriteFile</qualifiedname>
+        <reimplements refid="classiceberg_1_1FileIO_1a527a78aca1045034250f50a51d8dc0f9">WriteFile</reimplements>
+        <param>
+          <type>const std::string &amp;</type>
+          <declname>file_location</declname>
+        </param>
+        <param>
+          <type>std::string_view</type>
+          <declname>content</declname>
+        </param>
+        <briefdescription>
+<para>Write the given content to the file at the given location. </para>
+        </briefdescription>
+        <detaileddescription>
+<para><parameterlist kind="param"><parameteritem>
+<parameternamelist>
+<parametername>file_location</parametername>
+</parameternamelist>
+<parameterdescription>
+<para>The location of the file to write. </para>
+</parameterdescription>
+</parameteritem>
+<parameteritem>
+<parameternamelist>
+<parametername>content</parametername>
+</parameternamelist>
+<parameterdescription>
+<para>The content to write to the file. </para>
+</parameterdescription>
+</parameteritem>
+</parameterlist>
+<simplesect kind="return"><para>Status indicating success, or an error if the write failed. </para>
+</simplesect>
+</para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="93" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptingFileIO_1abc08c743f9e66eb221bd7f24defded8f" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="classiceberg_1_1expected" kindref="compound">Status</ref></type>
+        <definition>Status iceberg::EncryptingFileIO::DeleteFile</definition>
+        <argsstring>(const std::string &amp;file_location) override</argsstring>
+        <name>DeleteFile</name>
+        <qualifiedname>iceberg::EncryptingFileIO::DeleteFile</qualifiedname>
+        <reimplements refid="classiceberg_1_1FileIO_1a779cd9690142585a805ef235b1905a85">DeleteFile</reimplements>
+        <param>
+          <type>const std::string &amp;</type>
+        </param>
+        <briefdescription>
+<para>Delete a file at the given location. </para>
+        </briefdescription>
+        <detaileddescription>
+<para><parameterlist kind="param"><parameteritem>
+<parameternamelist>
+<parametername>file_location</parametername>
+</parameternamelist>
+<parameterdescription>
+<para>The location of the file to delete. </para>
+</parameterdescription>
+</parameteritem>
+</parameterlist>
+<simplesect kind="return"><para>Status indicating success, or an error if the delete failed. </para>
+</simplesect>
+</para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="94" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptingFileIO_1ad4d9d07120c1b67d6704f5f843a8040b" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="classiceberg_1_1expected" kindref="compound">Status</ref></type>
+        <definition>Status iceberg::EncryptingFileIO::DeleteFiles</definition>
+        <argsstring>(const std::vector&lt; std::string &gt; &amp;file_locations) override</argsstring>
+        <name>DeleteFiles</name>
+        <qualifiedname>iceberg::EncryptingFileIO::DeleteFiles</qualifiedname>
+        <reimplements refid="classiceberg_1_1FileIO_1a8f90138ef899b636494eee5f49243040">DeleteFiles</reimplements>
+        <param>
+          <type>const std::vector&lt; std::string &gt; &amp;</type>
+          <declname>file_locations</declname>
+        </param>
+        <briefdescription>
+<para>Delete files at the given locations. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>Implementations that can delete multiple files efficiently should override this method. The default implementation deletes files sequentially using DeleteFile and returns the first error encountered.</para>
+<para><parameterlist kind="param"><parameteritem>
+<parameternamelist>
+<parametername>file_locations</parametername>
+</parameternamelist>
+<parameterdescription>
+<para>The locations of the files to delete. </para>
+</parameterdescription>
+</parameteritem>
+</parameterlist>
+<simplesect kind="return"><para>Status indicating success, or an error if any delete fails. </para>
+</simplesect>
+</para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="95" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptingFileIO_1a86e1a50a16947433692292c92fb8d1c9" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="classiceberg_1_1SupportsStorageCredentials" kindref="compound">SupportsStorageCredentials</ref> *</type>
+        <definition>SupportsStorageCredentials * iceberg::EncryptingFileIO::AsSupportsStorageCredentials</definition>
+        <argsstring>() override</argsstring>
+        <name>AsSupportsStorageCredentials</name>
+        <qualifiedname>iceberg::EncryptingFileIO::AsSupportsStorageCredentials</qualifiedname>
+        <reimplements refid="classiceberg_1_1FileIO_1a4164a9a6aa9d34dd736eb512e20d7207">AsSupportsStorageCredentials</reimplements>
+        <briefdescription>
+<para>Return storage-credential support when implemented by this <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref>. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="96" column="30"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1EncryptingFileIO_1a9bf9b4cd3cf592f604bab5b6ca5de31e" prot="public" static="no" const="yes" explicit="no" inline="no" virt="virtual">
+        <type>const std::unordered_map&lt; std::string, std::string &gt; &amp;</type>
+        <definition>const std::unordered_map&lt; std::string, std::string &gt; &amp; iceberg::EncryptingFileIO::properties</definition>
+        <argsstring>() const override</argsstring>
+        <name>properties</name>
+        <qualifiedname>iceberg::EncryptingFileIO::properties</qualifiedname>
+        <reimplements refid="classiceberg_1_1FileIO_1a3d038db6724a4baa298471d5d74527c2">properties</reimplements>
+        <briefdescription>
+<para>Return the configuration used to create this <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref>. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>The returned map may contain credentials. Callers must not log or expose it. Implementations that do not expose their configuration return an empty map. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="97" column="28"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-func">
+      <memberdef kind="function" id="classiceberg_1_1EncryptingFileIO_1a4e5f04b426aca61550228ab5ed9b8f6d" prot="private" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type></type>
+        <definition>iceberg::EncryptingFileIO::EncryptingFileIO</definition>
+        <argsstring>(std::shared_ptr&lt; FileIO &gt; io, std::shared_ptr&lt; EncryptionManager &gt; em)</argsstring>
+        <name>EncryptingFileIO</name>
+        <qualifiedname>iceberg::EncryptingFileIO::EncryptingFileIO</qualifiedname>
+        <param>
+          <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> &gt;</type>
+          <declname>io</declname>
+        </param>
+        <param>
+          <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1EncryptionManager" kindref="compound">EncryptionManager</ref> &gt;</type>
+          <declname>em</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypting_file_io.h" line="100" column="3"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>The <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> of an encrypted table: a plain <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> paired with the table&apos;s <ref refid="classiceberg_1_1EncryptionManager" kindref="compound">EncryptionManager</ref>. </para>
+    </briefdescription>
+    <detaileddescription>
+<para><ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> calls pass through to the plain <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> unchanged, for files that are not encrypted or that are encrypted natively by their format (Parquet). AES GCM <ref refid="classiceberg_1_1Stream" kindref="compound">Stream</ref> files (manifests, Avro data files, Puffin files) are read with <ref refid="classiceberg_1_1EncryptingFileIO_1a9102278dceb8816cdbd0730bc3de0bfa" kindref="member">NewDecryptingInputFile()</ref> and written with <ref refid="classiceberg_1_1EncryptingFileIO_1a79c464f7229cba4bed4a6d599f594e38" kindref="member">NewEncryptingOutputFile()</ref>, which returns the key metadata to record for the file.</para>
+<para>Corresponds to the path-based methods of Java&apos;s <ref refid="classiceberg_1_1EncryptingFileIO" kindref="compound">EncryptingFileIO</ref>. </para>
+    </detaileddescription>
+    <inheritancegraph>
+      <node id="1">
+        <label>iceberg::EncryptingFileIO</label>
+        <link refid="classiceberg_1_1EncryptingFileIO"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="2">
+        <label>iceberg::FileIO</label>
+        <link refid="classiceberg_1_1FileIO"/>
+      </node>
+    </inheritancegraph>
+    <collaborationgraph>
+      <node id="1">
+        <label>iceberg::EncryptingFileIO</label>
+        <link refid="classiceberg_1_1EncryptingFileIO"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="2">
+        <label>iceberg::FileIO</label>
+        <link refid="classiceberg_1_1FileIO"/>
+      </node>
+    </collaborationgraph>
+    <location file="iceberg/encryption/encrypting_file_io.h" line="52" column="1" bodyfile="iceberg/encryption/encrypting_file_io.h" bodystart="52" bodyend="104"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1EncryptingFileIO_1a86e1a50a16947433692292c92fb8d1c9" prot="public" virt="virtual"><scope>iceberg::EncryptingFileIO</scope><name>AsSupportsStorageCredentials</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1ab7a6a7f4134fc598b4c8437caee249b2" prot="public" virt="non-virtual"><scope>iceberg::EncryptingFileIO</scope><name>Combine</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1abc08c743f9e66eb221bd7f24defded8f" prot="public" virt="virtual"><scope>iceberg::EncryptingFileIO</scope><name>DeleteFile</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1ad4d9d07120c1b67d6704f5f843a8040b" prot="public" virt="virtual"><scope>iceberg::EncryptingFileIO</scope><name>DeleteFiles</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1a46a0391b62a83c726468d50112bb5c92" prot="private" virt="non-virtual"><scope>iceberg::EncryptingFileIO</scope><name>em_</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1a4e5f04b426aca61550228ab5ed9b8f6d" prot="private" virt="non-virtual"><scope>iceberg::EncryptingFileIO</scope><name>EncryptingFileIO</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1ad3ef0728844ac712c6344929c331caf6" prot="public" virt="non-virtual"><scope>iceberg::EncryptingFileIO</scope><name>encryption_manager</name></member>
+      <member refid="classiceberg_1_1FileIO_1a4c7135a7de2494ad9b4ad6aacd65bf45" prot="public" virt="non-virtual"><scope>iceberg::EncryptingFileIO</scope><name>FileIO</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1ad24b40e3047c96e7f856e8639beedf19" prot="public" virt="non-virtual"><scope>iceberg::EncryptingFileIO</scope><name>io</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1a0c5bb0c3ad03328b480a3224be4cf610" prot="private" virt="non-virtual"><scope>iceberg::EncryptingFileIO</scope><name>io_</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1a9102278dceb8816cdbd0730bc3de0bfa" prot="public" virt="non-virtual"><scope>iceberg::EncryptingFileIO</scope><name>NewDecryptingInputFile</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1aa647e4b14caa761cd29cc167f8fa97b7" prot="public" virt="non-virtual"><scope>iceberg::EncryptingFileIO</scope><name>NewDecryptingInputFile</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1a79c464f7229cba4bed4a6d599f594e38" prot="public" virt="non-virtual"><scope>iceberg::EncryptingFileIO</scope><name>NewEncryptingOutputFile</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1aad3015d0424f826a67534677c4aa6830" prot="public" virt="virtual"><scope>iceberg::EncryptingFileIO</scope><name>NewInputFile</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1ad328945d0c4dd8ff7034e7df3e51e849" prot="public" virt="virtual"><scope>iceberg::EncryptingFileIO</scope><name>NewInputFile</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1aaa3d23d16cc784cfda3d30abc190fd8b" prot="public" virt="virtual"><scope>iceberg::EncryptingFileIO</scope><name>NewOutputFile</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1a9bf9b4cd3cf592f604bab5b6ca5de31e" prot="public" virt="virtual"><scope>iceberg::EncryptingFileIO</scope><name>properties</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1a9bfda84e457391f7f8fd900201172be2" prot="public" virt="virtual"><scope>iceberg::EncryptingFileIO</scope><name>ReadFile</name></member>
+      <member refid="classiceberg_1_1EncryptingFileIO_1aa17c60dc4600eff549ddda55ac755c0a" prot="public" virt="virtual"><scope>iceberg::EncryptingFileIO</scope><name>WriteFile</name></member>
+      <member refid="classiceberg_1_1FileIO_1af3d6e79fa37cfcd2c0a8face664a70ec" prot="public" virt="virtual"><scope>iceberg::EncryptingFileIO</scope><name>~FileIO</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

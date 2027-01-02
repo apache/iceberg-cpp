@@ -1,0 +1,94 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="structiceberg_1_1SqlViewRepresentation" kind="struct" language="C++" prot="public">
+    <compoundname>iceberg::SqlViewRepresentation</compoundname>
+    <includes refid="view__version_8h" local="no">view_version.h</includes>
+    <sectiondef kind="public-attrib">
+      <memberdef kind="variable" id="structiceberg_1_1SqlViewRepresentation_1addac1e07a8a990dca5f458b0c9a98850" prot="public" static="no" mutable="no">
+        <type>std::string</type>
+        <definition>std::string iceberg::SqlViewRepresentation::sql</definition>
+        <argsstring></argsstring>
+        <name>sql</name>
+        <qualifiedname>iceberg::SqlViewRepresentation::sql</qualifiedname>
+        <briefdescription>
+<para>The SQL SELECT statement that defines the view. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_version.h" line="45" column="15" bodyfile="iceberg/view/view_version.h" bodystart="45" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1SqlViewRepresentation_1a2563860dae574ec2a108c4bed5b2a18b" prot="public" static="no" mutable="no">
+        <type>std::string</type>
+        <definition>std::string iceberg::SqlViewRepresentation::dialect</definition>
+        <argsstring></argsstring>
+        <name>dialect</name>
+        <qualifiedname>iceberg::SqlViewRepresentation::dialect</qualifiedname>
+        <briefdescription>
+<para>The dialect of the SELECT statement, such as &quot;spark&quot; or &quot;trino&quot;. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_version.h" line="47" column="15" bodyfile="iceberg/view/view_version.h" bodystart="47" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="friend">
+      <memberdef kind="friend" id="structiceberg_1_1SqlViewRepresentation_1ac64b6688391c6ec161a7aa03852c460e" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>bool</type>
+        <definition>bool operator==</definition>
+        <argsstring>(const SqlViewRepresentation &amp;lhs, const SqlViewRepresentation &amp;rhs)=default</argsstring>
+        <name>operator==</name>
+        <qualifiedname>iceberg::SqlViewRepresentation::operator==</qualifiedname>
+        <param>
+          <type>const <ref refid="structiceberg_1_1SqlViewRepresentation" kindref="compound">SqlViewRepresentation</ref> &amp;</type>
+          <declname>lhs</declname>
+        </param>
+        <param>
+          <type>const <ref refid="structiceberg_1_1SqlViewRepresentation" kindref="compound">SqlViewRepresentation</ref> &amp;</type>
+          <declname>rhs</declname>
+        </param>
+        <briefdescription>
+<para>Compare two SQL representations for equality. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_version.h" line="50" column="15"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>The SQL representation of a view version&apos;s definition. </para>
+    </briefdescription>
+    <detaileddescription>
+<para>Each SQL representation pairs a query with its engine dialect, such as &quot;spark&quot;. View validation uses Unicode lowercase dialects to detect duplicates. </para>
+    </detaileddescription>
+    <collaborationgraph>
+      <node id="1">
+        <label>iceberg::SqlViewRepresentation</label>
+        <link refid="structiceberg_1_1SqlViewRepresentation"/>
+        <childnode refid="2" relation="usage">
+          <edgelabel>dialect</edgelabel>
+          <edgelabel>sql</edgelabel>
+        </childnode>
+      </node>
+      <node id="3">
+        <label>std::basic_string&lt; Char &gt;</label>
+      </node>
+      <node id="2">
+        <label>std::string</label>
+        <childnode refid="3" relation="public-inheritance">
+        </childnode>
+      </node>
+    </collaborationgraph>
+    <location file="iceberg/view/view_version.h" line="43" column="1" bodyfile="iceberg/view/view_version.h" bodystart="43" bodyend="52"/>
+    <listofallmembers>
+      <member refid="structiceberg_1_1SqlViewRepresentation_1a2563860dae574ec2a108c4bed5b2a18b" prot="public" virt="non-virtual"><scope>iceberg::SqlViewRepresentation</scope><name>dialect</name></member>
+      <member refid="structiceberg_1_1SqlViewRepresentation_1ac64b6688391c6ec161a7aa03852c460e" prot="public" virt="non-virtual"><scope>iceberg::SqlViewRepresentation</scope><name>operator==</name></member>
+      <member refid="structiceberg_1_1SqlViewRepresentation_1addac1e07a8a990dca5f458b0c9a98850" prot="public" virt="non-virtual"><scope>iceberg::SqlViewRepresentation</scope><name>sql</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

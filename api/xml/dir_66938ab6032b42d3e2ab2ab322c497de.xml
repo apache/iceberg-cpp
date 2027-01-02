@@ -1,0 +1,12 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="dir_66938ab6032b42d3e2ab2ab322c497de" kind="dir">
+    <compoundname>iceberg/stats</compoundname>
+    <innerfile refid="content__stats__util_8h">content_stats_util.h</innerfile>
+    <briefdescription>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <location file="iceberg/stats/"/>
+  </compounddef>
+</doxygen>

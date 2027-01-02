@@ -1,0 +1,235 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1RollingFileWriter" kind="class" language="C++" prot="public" final="yes">
+    <compoundname>iceberg::RollingFileWriter</compoundname>
+    <basecompoundref refid="classiceberg_1_1FileWriter" prot="public" virt="non-virtual">iceberg::FileWriter</basecompoundref>
+    <includes refid="rolling__file__writer_8h" local="no">rolling_file_writer.h</includes>
+    <sectiondef kind="public-type">
+      <memberdef kind="typedef" id="classiceberg_1_1RollingFileWriter_1aaab1f38cd6835e084ad5559011221991" prot="public" static="no">
+        <type>std::function&lt; <ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1FileWriter" kindref="compound">FileWriter</ref> &gt; &gt;()&gt;</type>
+        <definition>using iceberg::RollingFileWriter::WriterFactory =  std::function&lt;Result&lt;std::unique_ptr&lt;FileWriter&gt; &gt;()&gt;</definition>
+        <argsstring></argsstring>
+        <name>WriterFactory</name>
+        <qualifiedname>iceberg::RollingFileWriter::WriterFactory</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/rolling_file_writer.h" line="35" column="3" bodyfile="iceberg/data/rolling_file_writer.h" bodystart="35" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-attrib">
+      <memberdef kind="variable" id="classiceberg_1_1RollingFileWriter_1ab3d176e4d5f67ad10a65129eafabbc3a" prot="private" static="no" mutable="no">
+        <type>std::unique_ptr&lt; Impl &gt;</type>
+        <definition>std::unique_ptr&lt;Impl&gt; iceberg::RollingFileWriter::impl_</definition>
+        <argsstring></argsstring>
+        <name>impl_</name>
+        <qualifiedname>iceberg::RollingFileWriter::impl_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/rolling_file_writer.h" line="62" column="19" bodyfile="iceberg/data/rolling_file_writer.h" bodystart="62" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-static-func">
+      <memberdef kind="function" id="classiceberg_1_1RollingFileWriter_1a7708268551f3f62571bd075456705715" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1RollingFileWriter" kindref="compound">RollingFileWriter</ref> &gt; &gt;</type>
+        <definition>static Result&lt; std::unique_ptr&lt; RollingFileWriter &gt; &gt; iceberg::RollingFileWriter::Make</definition>
+        <argsstring>(WriterFactory factory, int64_t target_file_size_bytes)</argsstring>
+        <name>Make</name>
+        <qualifiedname>iceberg::RollingFileWriter::Make</qualifiedname>
+        <param>
+          <type>WriterFactory</type>
+          <declname>factory</declname>
+        </param>
+        <param>
+          <type>int64_t</type>
+          <declname>target_file_size_bytes</declname>
+        </param>
+        <briefdescription>
+<para>The factory must open a writer at a fresh location on every invocation. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/rolling_file_writer.h" line="38" column="17"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1RollingFileWriter_1acfd3b0beb55d01ea85b5ddacdd10db9e" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1RollingFileWriter" kindref="compound">RollingFileWriter</ref> &gt; &gt;</type>
+        <definition>static Result&lt; std::unique_ptr&lt; RollingFileWriter &gt; &gt; iceberg::RollingFileWriter::MakeDataWriter</definition>
+        <argsstring>(DataWriterOptions options, std::shared_ptr&lt; LocationProvider &gt; locations)</argsstring>
+        <name>MakeDataWriter</name>
+        <qualifiedname>iceberg::RollingFileWriter::MakeDataWriter</qualifiedname>
+        <param>
+          <type><ref refid="structiceberg_1_1DataWriterOptions" kindref="compound">DataWriterOptions</ref></type>
+          <declname>options</declname>
+        </param>
+        <param>
+          <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1LocationProvider" kindref="compound">LocationProvider</ref> &gt;</type>
+          <declname>locations</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+<para>Make data writers using the options&apos; writing spec and partition, and the write.target-file-size-bytes property (default 512 MiB). The writer ignores options.path and uses the location provider to generate a path for each file. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/rolling_file_writer.h" line="44" column="17"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-func">
+      <memberdef kind="function" id="classiceberg_1_1RollingFileWriter_1adcdf6da7d90b5eacfe9a65dd9c0c244c" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type></type>
+        <definition>iceberg::RollingFileWriter::~RollingFileWriter</definition>
+        <argsstring>() override</argsstring>
+        <name>~RollingFileWriter</name>
+        <qualifiedname>iceberg::RollingFileWriter::~RollingFileWriter</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/rolling_file_writer.h" line="47" column="3"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1RollingFileWriter_1a4c17604793fad8c39677a07509bad16d" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="classiceberg_1_1expected" kindref="compound">Status</ref></type>
+        <definition>Status iceberg::RollingFileWriter::Write</definition>
+        <argsstring>(ArrowArray *data) override</argsstring>
+        <name>Write</name>
+        <qualifiedname>iceberg::RollingFileWriter::Write</qualifiedname>
+        <reimplements refid="classiceberg_1_1FileWriter_1ad27902863767dbda5a2d7fcf88eb0e28">Write</reimplements>
+        <param>
+          <type><ref refid="structArrowArray" kindref="compound">ArrowArray</ref> *</type>
+          <declname>data</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+<para>Forwards each non-empty Arrow record batch to one file without splitting it. For sliced batches, keep the root offset at zero and use column offsets. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/rolling_file_writer.h" line="50" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1RollingFileWriter_1a258fd3efac1ecc81a3b1cb87c2a7a9cc" prot="public" static="no" const="yes" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; int64_t &gt;</type>
+        <definition>Result&lt; int64_t &gt; iceberg::RollingFileWriter::Length</definition>
+        <argsstring>() const override</argsstring>
+        <name>Length</name>
+        <qualifiedname>iceberg::RollingFileWriter::Length</qualifiedname>
+        <reimplements refid="classiceberg_1_1FileWriter_1ad32f2d3323e2fea39baa59a96eb50197">Length</reimplements>
+        <briefdescription>
+<para>Get the current number of bytes written. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/rolling_file_writer.h" line="51" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1RollingFileWriter_1a62a5377b79d08a1ebc2c52aebb95d737" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="classiceberg_1_1expected" kindref="compound">Status</ref></type>
+        <definition>Status iceberg::RollingFileWriter::Close</definition>
+        <argsstring>() override</argsstring>
+        <name>Close</name>
+        <qualifiedname>iceberg::RollingFileWriter::Close</qualifiedname>
+        <reimplements refid="classiceberg_1_1FileWriter_1a6d7f69f445e791c2c864913fc1188370">Close</reimplements>
+        <briefdescription>
+<para>Close the writer and finalize the file. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/rolling_file_writer.h" line="52" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1RollingFileWriter_1aec0d03494faace1dd5ffba9813e1687f" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="structiceberg_1_1WriteResult" kindref="compound">WriteResult</ref> &gt;</type>
+        <definition>Result&lt; WriteResult &gt; iceberg::RollingFileWriter::Metadata</definition>
+        <argsstring>() override</argsstring>
+        <name>Metadata</name>
+        <qualifiedname>iceberg::RollingFileWriter::Metadata</qualifiedname>
+        <reimplements refid="classiceberg_1_1FileWriter_1a7206abe67a08dc3362379f810cf11b96">Metadata</reimplements>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+<para>After <ref refid="classiceberg_1_1RollingFileWriter_1a62a5377b79d08a1ebc2c52aebb95d737" kindref="member">Close()</ref> returns, lists files finalized successfully in write order. If <ref refid="classiceberg_1_1RollingFileWriter_1a4c17604793fad8c39677a07509bad16d" kindref="member">Write()</ref> or <ref refid="classiceberg_1_1RollingFileWriter_1a62a5377b79d08a1ebc2c52aebb95d737" kindref="member">Close()</ref> failed, use these files only for cleanup. Never commit a partial result. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/rolling_file_writer.h" line="57" column="10"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-func">
+      <memberdef kind="function" id="classiceberg_1_1RollingFileWriter_1a0d1581c4387dfb5a204bb12555bdfa45" prot="private" static="no" const="no" explicit="yes" inline="no" virt="non-virtual">
+        <type></type>
+        <definition>iceberg::RollingFileWriter::RollingFileWriter</definition>
+        <argsstring>(std::unique_ptr&lt; Impl &gt; impl)</argsstring>
+        <name>RollingFileWriter</name>
+        <qualifiedname>iceberg::RollingFileWriter::RollingFileWriter</qualifiedname>
+        <param>
+          <type>std::unique_ptr&lt; Impl &gt;</type>
+          <declname>impl</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/rolling_file_writer.h" line="61" column="12"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+    </briefdescription>
+    <detaileddescription>
+<para>Rolls a single partition&apos;s output between non-empty record batches. The next batch starts a new file when the current length reaches or exceeds the target. Empty input produces no files. </para>
+    </detaileddescription>
+    <inheritancegraph>
+      <node id="2">
+        <label>iceberg::FileWriter</label>
+        <link refid="classiceberg_1_1FileWriter"/>
+      </node>
+      <node id="1">
+        <label>iceberg::RollingFileWriter</label>
+        <link refid="classiceberg_1_1RollingFileWriter"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+      </node>
+    </inheritancegraph>
+    <collaborationgraph>
+      <node id="2">
+        <label>iceberg::FileWriter</label>
+        <link refid="classiceberg_1_1FileWriter"/>
+      </node>
+      <node id="1">
+        <label>iceberg::RollingFileWriter</label>
+        <link refid="classiceberg_1_1RollingFileWriter"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+      </node>
+    </collaborationgraph>
+    <location file="iceberg/data/rolling_file_writer.h" line="33" column="1" bodyfile="iceberg/data/rolling_file_writer.h" bodystart="33" bodyend="63"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1RollingFileWriter_1a62a5377b79d08a1ebc2c52aebb95d737" prot="public" virt="virtual"><scope>iceberg::RollingFileWriter</scope><name>Close</name></member>
+      <member refid="classiceberg_1_1RollingFileWriter_1ab3d176e4d5f67ad10a65129eafabbc3a" prot="private" virt="non-virtual"><scope>iceberg::RollingFileWriter</scope><name>impl_</name></member>
+      <member refid="classiceberg_1_1RollingFileWriter_1a258fd3efac1ecc81a3b1cb87c2a7a9cc" prot="public" virt="virtual"><scope>iceberg::RollingFileWriter</scope><name>Length</name></member>
+      <member refid="classiceberg_1_1RollingFileWriter_1a7708268551f3f62571bd075456705715" prot="public" virt="non-virtual"><scope>iceberg::RollingFileWriter</scope><name>Make</name></member>
+      <member refid="classiceberg_1_1RollingFileWriter_1acfd3b0beb55d01ea85b5ddacdd10db9e" prot="public" virt="non-virtual"><scope>iceberg::RollingFileWriter</scope><name>MakeDataWriter</name></member>
+      <member refid="classiceberg_1_1RollingFileWriter_1aec0d03494faace1dd5ffba9813e1687f" prot="public" virt="virtual"><scope>iceberg::RollingFileWriter</scope><name>Metadata</name></member>
+      <member refid="classiceberg_1_1RollingFileWriter_1a0d1581c4387dfb5a204bb12555bdfa45" prot="private" virt="non-virtual"><scope>iceberg::RollingFileWriter</scope><name>RollingFileWriter</name></member>
+      <member refid="classiceberg_1_1RollingFileWriter_1a4c17604793fad8c39677a07509bad16d" prot="public" virt="virtual"><scope>iceberg::RollingFileWriter</scope><name>Write</name></member>
+      <member refid="classiceberg_1_1RollingFileWriter_1aaab1f38cd6835e084ad5559011221991" prot="public" virt="non-virtual"><scope>iceberg::RollingFileWriter</scope><name>WriterFactory</name></member>
+      <member refid="classiceberg_1_1FileWriter_1a5a35ed56396246ca7870326d17eb2afc" prot="public" virt="virtual"><scope>iceberg::RollingFileWriter</scope><name>~FileWriter</name></member>
+      <member refid="classiceberg_1_1RollingFileWriter_1adcdf6da7d90b5eacfe9a65dd9c0c244c" prot="public" virt="non-virtual"><scope>iceberg::RollingFileWriter</scope><name>~RollingFileWriter</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

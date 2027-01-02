@@ -1,0 +1,67 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="namespaceiceberg_1_1kms" kind="namespace" language="C++">
+    <compoundname>iceberg::kms</compoundname>
+    <sectiondef kind="func">
+      <memberdef kind="function" id="aws__key__management__client_8h_1a02073db81467ebf86ce11470b82e8788" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>ICEBERG_KMS_EXPORT <ref refid="classiceberg_1_1expected" kindref="compound">Status</ref></type>
+        <definition>ICEBERG_KMS_EXPORT Status iceberg::kms::InitializeAwsSdk</definition>
+        <argsstring>()</argsstring>
+        <name>InitializeAwsSdk</name>
+        <qualifiedname>iceberg::kms::InitializeAwsSdk</qualifiedname>
+        <briefdescription>
+<para>Initialize the AWS SDK for KMS with RFC 3986 compliant URI encoding. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>The first AWS KMS client does this automatically. Fails if the SDK was already initialized for KMS or after FinalizeAwsSdk. The SDK uses only the first caller&apos;s options. To use Arrow&apos;s options, create the Iceberg S3 <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> first and finalize S3 last. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/kms/aws_key_management_client.h" line="36" column="27" declfile="iceberg/kms/aws_key_management_client.h" declline="36" declcolumn="27"/>
+      </memberdef>
+      <memberdef kind="function" id="aws__key__management__client_8h_1aca85917a9ec29877618f492d32b3b13a" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>ICEBERG_KMS_EXPORT <ref refid="classiceberg_1_1expected" kindref="compound">Status</ref></type>
+        <definition>ICEBERG_KMS_EXPORT Status iceberg::kms::FinalizeAwsSdk</definition>
+        <argsstring>()</argsstring>
+        <name>FinalizeAwsSdk</name>
+        <qualifiedname>iceberg::kms::FinalizeAwsSdk</qualifiedname>
+        <briefdescription>
+<para>Release the AWS SDK reference taken for KMS. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>Destroy all AWS KMS clients first. Call this on the initializing thread before process exit, even after automatic initialization. Does nothing if KMS never initialized the SDK. After shutdown, KMS cannot be initialized again. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/kms/aws_key_management_client.h" line="43" column="27" declfile="iceberg/kms/aws_key_management_client.h" declline="43" declcolumn="27"/>
+      </memberdef>
+      <memberdef kind="function" id="aws__key__management__client_8h_1a03dc6f65fbe5008aa0f050e35c0512af" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>ICEBERG_KMS_EXPORT void</type>
+        <definition>ICEBERG_KMS_EXPORT void iceberg::kms::RegisterAwsKeyManagementClient</definition>
+        <argsstring>()</argsstring>
+        <name>RegisterAwsKeyManagementClient</name>
+        <qualifiedname>iceberg::kms::RegisterAwsKeyManagementClient</qualifiedname>
+        <briefdescription>
+<para>Register the AWS KMS client as <computeroutput>aws</computeroutput> in <ref refid="classiceberg_1_1KmsRegistry" kindref="compound">KmsRegistry</ref>. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>Registration also runs when this library is loaded. Call explicitly before <ref refid="classiceberg_1_1KmsRegistry_1a40acb33f21d38a4ce26be7e32fa95148" kindref="member">KmsRegistry::Load</ref> if the linker might discard the unreferenced library. The client uses the AWS SDK default credential provider chain. A wrapping key may be specified by key ID, key ARN, alias name or alias ARN. Supported catalog properties include<itemizedlist>
+<listitem><para><computeroutput>client.region</computeroutput>: the AWS region, resolved by the SDK if omitted</para>
+</listitem><listitem><para><computeroutput>kms.endpoint</computeroutput>: endpoint override for KMS-compatible services</para>
+</listitem><listitem><para><computeroutput>kms.encryption-algorithm-spec</computeroutput>: default SYMMETRIC_DEFAULT</para>
+</listitem><listitem><para><computeroutput>kms.data-key-spec</computeroutput>: key spec for GenerateKey, default AES_256 </para>
+</listitem></itemizedlist>
+</para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/kms/aws_key_management_client.h" line="56" column="25" declfile="iceberg/kms/aws_key_management_client.h" declline="56" declcolumn="25"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <location file="iceberg/kms/aws_key_management_client.h" line="28" column="1"/>
+  </compounddef>
+</doxygen>

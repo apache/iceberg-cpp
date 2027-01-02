@@ -1,0 +1,259 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1FilesTable" kind="class" language="C++" prot="public">
+    <compoundname>iceberg::FilesTable</compoundname>
+    <basecompoundref refid="classiceberg_1_1MetadataTable" prot="public" virt="non-virtual">iceberg::MetadataTable</basecompoundref>
+    <includes refid="files__table_8h" local="no">files_table.h</includes>
+    <sectiondef kind="private-attrib">
+      <memberdef kind="variable" id="classiceberg_1_1FilesTable_1a7bef8fa2068c18aed9cdc398a0674e64" prot="private" static="no" mutable="yes">
+        <type>std::mutex</type>
+        <definition>std::mutex iceberg::FilesTable::schema_mutex_</definition>
+        <argsstring></argsstring>
+        <name>schema_mutex_</name>
+        <qualifiedname>iceberg::FilesTable::schema_mutex_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/files_table.h" line="69" column="22" bodyfile="iceberg/inspect/files_table.h" bodystart="69" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1FilesTable_1a8d90606ebd276b2c72e3741961461781" prot="private" static="no" mutable="yes">
+        <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1Schema" kindref="compound">Schema</ref> &gt;</type>
+        <definition>std::shared_ptr&lt;Schema&gt; iceberg::FilesTable::schema_</definition>
+        <argsstring></argsstring>
+        <name>schema_</name>
+        <qualifiedname>iceberg::FilesTable::schema_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/files_table.h" line="70" column="27" bodyfile="iceberg/inspect/files_table.h" bodystart="70" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-static-func">
+      <memberdef kind="function" id="classiceberg_1_1FilesTable_1ab2848477bc405c66d78ac5039520cafb" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1FilesTable" kindref="compound">FilesTable</ref> &gt; &gt;</type>
+        <definition>static Result&lt; std::unique_ptr&lt; FilesTable &gt; &gt; iceberg::FilesTable::Make</definition>
+        <argsstring>(std::shared_ptr&lt; const Table &gt; table)</argsstring>
+        <name>Make</name>
+        <qualifiedname>iceberg::FilesTable::Make</qualifiedname>
+        <param>
+          <type>std::shared_ptr&lt; const <ref refid="classiceberg_1_1Table" kindref="compound">Table</ref> &gt;</type>
+          <declname>table</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/files_table.h" line="45" column="17"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-func">
+      <memberdef kind="function" id="classiceberg_1_1FilesTable_1ae9226e0f397f43ab9873f4ff21359397" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type></type>
+        <definition>iceberg::FilesTable::~FilesTable</definition>
+        <argsstring>() override</argsstring>
+        <name>~FilesTable</name>
+        <qualifiedname>iceberg::FilesTable::~FilesTable</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/files_table.h" line="47" column="3"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1FilesTable_1a27f0b43a2156c0065fba36d6ccc25d48" prot="public" static="no" const="yes" explicit="no" inline="yes" noexcept="yes" virt="virtual">
+        <type><ref refid="namespaceiceberg_1afd874214b2b513aad12d482976163b85" kindref="member">Kind</ref></type>
+        <definition>Kind iceberg::FilesTable::kind</definition>
+        <argsstring>() const noexcept override</argsstring>
+        <name>kind</name>
+        <qualifiedname>iceberg::FilesTable::kind</qualifiedname>
+        <reimplements refid="classiceberg_1_1MetadataTable_1a5aa9af92783c3dc041349d6391742146">kind</reimplements>
+        <briefdescription>
+<para>Return this metadata table&apos;s kind. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/files_table.h" line="49" column="8" bodyfile="iceberg/inspect/files_table.h" bodystart="49" bodyend="49"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1FilesTable_1aebda4ff324996ce842d9ae733fc3a438" prot="public" static="no" const="yes" explicit="no" inline="no" virt="virtual">
+        <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1Schema" kindref="compound">Schema</ref> &gt;</type>
+        <definition>std::shared_ptr&lt; Schema &gt; iceberg::FilesTable::schema</definition>
+        <argsstring>() const override</argsstring>
+        <name>schema</name>
+        <qualifiedname>iceberg::FilesTable::schema</qualifiedname>
+        <reimplements refid="classiceberg_1_1MetadataTable_1a366d9be32b31e7ce9d9f8fd9c8bc3a26">schema</reimplements>
+        <briefdescription>
+<para><ref refid="classiceberg_1_1Schema" kindref="compound">Schema</ref> from construction or the most recent scan builder. Existing scans and tasks retain their captured schema. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/files_table.h" line="53" column="19"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="protected-func">
+      <memberdef kind="function" id="classiceberg_1_1FilesTable_1a263e76056f8f8c6e881e61f3212825f9" prot="protected" static="no" const="yes" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::shared_ptr&lt; <ref refid="classiceberg_1_1Schema" kindref="compound">Schema</ref> &gt; &gt;</type>
+        <definition>Result&lt; std::shared_ptr&lt; Schema &gt; &gt; iceberg::FilesTable::SchemaForScan</definition>
+        <argsstring>(const TableMetadata &amp;metadata) const override</argsstring>
+        <name>SchemaForScan</name>
+        <qualifiedname>iceberg::FilesTable::SchemaForScan</qualifiedname>
+        <reimplements refid="classiceberg_1_1MetadataTable_1ac21915fd483f5ed331b94efd155d91b7">SchemaForScan</reimplements>
+        <param>
+          <type>const <ref refid="structiceberg_1_1TableMetadata" kindref="compound">TableMetadata</ref> &amp;</type>
+          <declname>metadata</declname>
+        </param>
+        <briefdescription>
+<para>Derive a scan schema from the captured source metadata. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/files_table.h" line="56" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1FilesTable_1a95713b2f071c671f1ed6648acef4ca81" prot="protected" static="no" const="yes" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1MetadataScan" kindref="compound">MetadataScan</ref> &gt; &gt;</type>
+        <definition>Result&lt; std::unique_ptr&lt; MetadataScan &gt; &gt; iceberg::FilesTable::MakeScan</definition>
+        <argsstring>(internal::MetadataScanContext context, std::shared_ptr&lt; FileIO &gt; io) const override</argsstring>
+        <name>MakeScan</name>
+        <qualifiedname>iceberg::FilesTable::MakeScan</qualifiedname>
+        <reimplements refid="classiceberg_1_1MetadataTable_1a1f9f1ca440884cd31ff6f5b5f93189a3">MakeScan</reimplements>
+        <param>
+          <type><ref refid="structiceberg_1_1internal_1_1MetadataScanContext" kindref="compound">internal::MetadataScanContext</ref></type>
+          <declname>context</declname>
+        </param>
+        <param>
+          <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> &gt;</type>
+          <declname>io</declname>
+        </param>
+        <briefdescription>
+<para>Plan a scan using the captured metadata, projection, and snapshot selection. </para>
+        </briefdescription>
+        <detaileddescription>
+<para><parameterlist kind="param"><parameteritem>
+<parameternamelist>
+<parametername>io</parametername>
+</parameternamelist>
+<parameterdescription>
+<para><ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> captured when the scan builder was created </para>
+</parameterdescription>
+</parameteritem>
+</parameterlist>
+</para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/files_table.h" line="59" column="10"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-static-func">
+      <memberdef kind="function" id="classiceberg_1_1FilesTable_1a852372a8df681bbf4351873a75cfdf93" prot="private" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="structArrowArrayStream" kindref="compound">ArrowArrayStream</ref> &gt;</type>
+        <definition>static Result&lt; ArrowArrayStream &gt; iceberg::FilesTable::ReadRows</definition>
+        <argsstring>(const internal::MetadataScanContext &amp;context, const std::shared_ptr&lt; FileIO &gt; &amp;io, int64_t batch_size)</argsstring>
+        <name>ReadRows</name>
+        <qualifiedname>iceberg::FilesTable::ReadRows</qualifiedname>
+        <param>
+          <type>const <ref refid="structiceberg_1_1internal_1_1MetadataScanContext" kindref="compound">internal::MetadataScanContext</ref> &amp;</type>
+          <declname>context</declname>
+        </param>
+        <param>
+          <type>const std::shared_ptr&lt; <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> &gt; &amp;</type>
+          <declname>io</declname>
+        </param>
+        <param>
+          <type>int64_t</type>
+          <declname>batch_size</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/files_table.h" line="63" column="17"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-func">
+      <memberdef kind="function" id="classiceberg_1_1FilesTable_1a083327a3b81b24ff2f1cc7a608fb3b15" prot="private" static="no" const="no" explicit="yes" inline="no" virt="non-virtual">
+        <type></type>
+        <definition>iceberg::FilesTable::FilesTable</definition>
+        <argsstring>(std::shared_ptr&lt; const Table &gt; table)</argsstring>
+        <name>FilesTable</name>
+        <qualifiedname>iceberg::FilesTable::FilesTable</qualifiedname>
+        <param>
+          <type>std::shared_ptr&lt; const <ref refid="classiceberg_1_1Table" kindref="compound">Table</ref> &gt;</type>
+          <declname>table</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/files_table.h" line="67" column="12"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>Metadata table containing live data and delete files in a snapshot. </para>
+    </briefdescription>
+    <detaileddescription>
+<para>On the builder returned by <ref refid="classiceberg_1_1MetadataTable_1a806c9b04c0bdf720ba30dc37ed4cfabc" kindref="member">NewScan()</ref>, use <computeroutput>builder-&gt;Select({&quot;file_path&quot;, &quot;readable_metrics&quot;}).Build()</computeroutput> to read each file&apos;s path and per-column metrics. Select the entire <computeroutput>readable_metrics</computeroutput> struct. Its field ID depends on the schema, so for <ref refid="namespaceiceberg_1a16e77847e2a8c20049eea8ee00a53be2" kindref="member">Project()</ref> look up the field with <computeroutput>files-&gt;<ref refid="classiceberg_1_1FilesTable_1aebda4ff324996ce842d9ae733fc3a438" kindref="member">schema()</ref>-&gt;FindFieldByName(&quot;readable_metrics&quot;)</computeroutput>. </para>
+    </detaileddescription>
+    <inheritancegraph>
+      <node id="1">
+        <label>iceberg::FilesTable</label>
+        <link refid="classiceberg_1_1FilesTable"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="2">
+        <label>iceberg::MetadataTable</label>
+        <link refid="classiceberg_1_1MetadataTable"/>
+      </node>
+    </inheritancegraph>
+    <collaborationgraph>
+      <node id="1">
+        <label>iceberg::FilesTable</label>
+        <link refid="classiceberg_1_1FilesTable"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="2">
+        <label>iceberg::MetadataTable</label>
+        <link refid="classiceberg_1_1MetadataTable"/>
+      </node>
+    </collaborationgraph>
+    <location file="iceberg/inspect/files_table.h" line="43" column="1" bodyfile="iceberg/inspect/files_table.h" bodystart="43" bodyend="71"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1FilesTable_1a083327a3b81b24ff2f1cc7a608fb3b15" prot="private" virt="non-virtual"><scope>iceberg::FilesTable</scope><name>FilesTable</name></member>
+      <member refid="classiceberg_1_1FilesTable_1a27f0b43a2156c0065fba36d6ccc25d48" prot="public" virt="virtual"><scope>iceberg::FilesTable</scope><name>kind</name></member>
+      <member refid="classiceberg_1_1MetadataTable_1ac24b1593d5a6b05d0deafd05d12c0760" prot="public" virt="non-virtual"><scope>iceberg::FilesTable</scope><name>Kind</name></member>
+      <member refid="classiceberg_1_1FilesTable_1ab2848477bc405c66d78ac5039520cafb" prot="public" virt="non-virtual"><scope>iceberg::FilesTable</scope><name>Make</name></member>
+      <member refid="classiceberg_1_1MetadataTable_1a1a4d392e10b0197d6aa681165948e366" prot="public" virt="non-virtual" ambiguityscope="iceberg::MetadataTable::"><scope>iceberg::FilesTable</scope><name>Make</name></member>
+      <member refid="classiceberg_1_1FilesTable_1a95713b2f071c671f1ed6648acef4ca81" prot="protected" virt="virtual"><scope>iceberg::FilesTable</scope><name>MakeScan</name></member>
+      <member refid="classiceberg_1_1MetadataTable_1a26dd68f897ad6c3cff8b4315a80370f5" prot="protected" virt="non-virtual"><scope>iceberg::FilesTable</scope><name>MetadataTable</name></member>
+      <member refid="classiceberg_1_1MetadataTable_1a806c9b04c0bdf720ba30dc37ed4cfabc" prot="public" virt="virtual"><scope>iceberg::FilesTable</scope><name>NewScan</name></member>
+      <member refid="classiceberg_1_1FilesTable_1a852372a8df681bbf4351873a75cfdf93" prot="private" virt="non-virtual"><scope>iceberg::FilesTable</scope><name>ReadRows</name></member>
+      <member refid="classiceberg_1_1FilesTable_1aebda4ff324996ce842d9ae733fc3a438" prot="public" virt="virtual"><scope>iceberg::FilesTable</scope><name>schema</name></member>
+      <member refid="classiceberg_1_1FilesTable_1a8d90606ebd276b2c72e3741961461781" prot="private" virt="non-virtual"><scope>iceberg::FilesTable</scope><name>schema_</name></member>
+      <member refid="classiceberg_1_1FilesTable_1a7bef8fa2068c18aed9cdc398a0674e64" prot="private" virt="non-virtual"><scope>iceberg::FilesTable</scope><name>schema_mutex_</name></member>
+      <member refid="classiceberg_1_1FilesTable_1a263e76056f8f8c6e881e61f3212825f9" prot="protected" virt="virtual"><scope>iceberg::FilesTable</scope><name>SchemaForScan</name></member>
+      <member refid="classiceberg_1_1MetadataTable_1a083e6ab86c54c78b80f9b96642b00dec" prot="public" virt="non-virtual"><scope>iceberg::FilesTable</scope><name>source_table</name></member>
+      <member refid="classiceberg_1_1FilesTable_1ae9226e0f397f43ab9873f4ff21359397" prot="public" virt="non-virtual"><scope>iceberg::FilesTable</scope><name>~FilesTable</name></member>
+      <member refid="classiceberg_1_1MetadataTable_1a25fa687655a43fd964860a941b572499" prot="public" virt="virtual"><scope>iceberg::FilesTable</scope><name>~MetadataTable</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

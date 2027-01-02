@@ -1,0 +1,373 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1StandardKeyMetadata" kind="class" language="C++" prot="public">
+    <compoundname>iceberg::StandardKeyMetadata</compoundname>
+    <basecompoundref refid="classiceberg_1_1NativeEncryptionKeyMetadata" prot="public" virt="non-virtual">iceberg::NativeEncryptionKeyMetadata</basecompoundref>
+    <includes refid="standard__key__metadata_8h" local="no">standard_key_metadata.h</includes>
+    <sectiondef kind="public-static-attrib">
+      <memberdef kind="variable" id="classiceberg_1_1StandardKeyMetadata_1a2d35cef73320f6f74a1d0b05d14df249" prot="public" static="yes" constexpr="yes" mutable="no">
+        <type>constexpr uint8_t</type>
+        <definition>constexpr uint8_t iceberg::StandardKeyMetadata::kV1</definition>
+        <argsstring></argsstring>
+        <name>kV1</name>
+        <qualifiedname>iceberg::StandardKeyMetadata::kV1</qualifiedname>
+        <initializer>= 1</initializer>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_key_metadata.h" line="53" column="28" bodyfile="iceberg/encryption/standard_key_metadata.h" bodystart="53" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-attrib">
+      <memberdef kind="variable" id="classiceberg_1_1StandardKeyMetadata_1a9698d293dc6da4a32d0c4e1d8f275c5c" prot="private" static="no" mutable="no">
+        <type>std::vector&lt; uint8_t &gt;</type>
+        <definition>std::vector&lt;uint8_t&gt; iceberg::StandardKeyMetadata::encryption_key_</definition>
+        <argsstring></argsstring>
+        <name>encryption_key_</name>
+        <qualifiedname>iceberg::StandardKeyMetadata::encryption_key_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_key_metadata.h" line="99" column="15" bodyfile="iceberg/encryption/standard_key_metadata.h" bodystart="99" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1StandardKeyMetadata_1a9191e313ae8587596b556dc91409f786" prot="private" static="no" mutable="no">
+        <type>std::optional&lt; std::vector&lt; uint8_t &gt; &gt;</type>
+        <definition>std::optional&lt;std::vector&lt;uint8_t&gt; &gt; iceberg::StandardKeyMetadata::aad_prefix_</definition>
+        <argsstring></argsstring>
+        <name>aad_prefix_</name>
+        <qualifiedname>iceberg::StandardKeyMetadata::aad_prefix_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_key_metadata.h" line="100" column="17" bodyfile="iceberg/encryption/standard_key_metadata.h" bodystart="100" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1StandardKeyMetadata_1a1a3b657853506e1a111d8c946b67724d" prot="private" static="no" mutable="no">
+        <type>std::optional&lt; int64_t &gt;</type>
+        <definition>std::optional&lt;int64_t&gt; iceberg::StandardKeyMetadata::file_length_</definition>
+        <argsstring></argsstring>
+        <name>file_length_</name>
+        <qualifiedname>iceberg::StandardKeyMetadata::file_length_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_key_metadata.h" line="101" column="17" bodyfile="iceberg/encryption/standard_key_metadata.h" bodystart="101" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-static-func">
+      <memberdef kind="function" id="classiceberg_1_1StandardKeyMetadata_1ace10a43ccc83520d70b5c31dd48bfe15" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="classiceberg_1_1StandardKeyMetadata" kindref="compound">StandardKeyMetadata</ref> &gt;</type>
+        <definition>static Result&lt; StandardKeyMetadata &gt; iceberg::StandardKeyMetadata::Make</definition>
+        <argsstring>(std::vector&lt; uint8_t &gt; encryption_key, std::optional&lt; std::vector&lt; uint8_t &gt; &gt; aad_prefix=std::nullopt, std::optional&lt; int64_t &gt; file_length=std::nullopt)</argsstring>
+        <name>Make</name>
+        <qualifiedname>iceberg::StandardKeyMetadata::Make</qualifiedname>
+        <param>
+          <type>std::vector&lt; uint8_t &gt;</type>
+          <declname>encryption_key</declname>
+        </param>
+        <param>
+          <type>std::optional&lt; std::vector&lt; uint8_t &gt; &gt;</type>
+          <declname>aad_prefix</declname>
+          <defval>std::nullopt</defval>
+        </param>
+        <param>
+          <type>std::optional&lt; int64_t &gt;</type>
+          <declname>file_length</declname>
+          <defval>std::nullopt</defval>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_key_metadata.h" line="55" column="17"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardKeyMetadata_1ab3c84d8e4e36fe498fdcc945e3f11af8" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="classiceberg_1_1StandardKeyMetadata" kindref="compound">StandardKeyMetadata</ref> &gt;</type>
+        <definition>static Result&lt; StandardKeyMetadata &gt; iceberg::StandardKeyMetadata::Parse</definition>
+        <argsstring>(std::span&lt; const uint8_t &gt; buffer)</argsstring>
+        <name>Parse</name>
+        <qualifiedname>iceberg::StandardKeyMetadata::Parse</qualifiedname>
+        <param>
+          <type>std::span&lt; const uint8_t &gt;</type>
+          <declname>buffer</declname>
+        </param>
+        <briefdescription>
+<para>Parse serialized key metadata. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_key_metadata.h" line="61" column="17"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-func">
+      <memberdef kind="function" id="classiceberg_1_1StandardKeyMetadata_1ab6507b1e3667b5d462a96f64ec8c9c17" prot="public" static="no" const="yes" explicit="no" inline="no" virt="non-virtual">
+        <type>std::vector&lt; uint8_t &gt;</type>
+        <definition>std::vector&lt; uint8_t &gt; iceberg::StandardKeyMetadata::Serialize</definition>
+        <argsstring>() const</argsstring>
+        <name>Serialize</name>
+        <qualifiedname>iceberg::StandardKeyMetadata::Serialize</qualifiedname>
+        <briefdescription>
+<para>Serialize to the version-prefixed Avro binary form. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_key_metadata.h" line="64" column="15"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardKeyMetadata_1ae7b85425addbaf12fd413bce6868bebe" prot="public" static="no" const="yes" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="classiceberg_1_1StandardKeyMetadata" kindref="compound">StandardKeyMetadata</ref> &gt;</type>
+        <definition>Result&lt; StandardKeyMetadata &gt; iceberg::StandardKeyMetadata::WithFileLength</definition>
+        <argsstring>(int64_t length) const</argsstring>
+        <name>WithFileLength</name>
+        <qualifiedname>iceberg::StandardKeyMetadata::WithFileLength</qualifiedname>
+        <param>
+          <type>int64_t</type>
+          <declname>length</declname>
+        </param>
+        <briefdescription>
+<para>Return a copy with the given encrypted file length. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_key_metadata.h" line="67" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardKeyMetadata_1a00ce262dc3e5069fcc85a12da2bdd428" prot="public" static="no" const="yes" explicit="no" inline="yes" virt="virtual">
+        <type>std::vector&lt; uint8_t &gt;</type>
+        <definition>std::vector&lt; uint8_t &gt; iceberg::StandardKeyMetadata::buffer</definition>
+        <argsstring>() const override</argsstring>
+        <name>buffer</name>
+        <qualifiedname>iceberg::StandardKeyMetadata::buffer</qualifiedname>
+        <reimplements refid="classiceberg_1_1EncryptionKeyMetadata_1ae8a258c5ea2375d11aa08289a0138aac">buffer</reimplements>
+        <briefdescription>
+<para>Return an owning copy of the current serialized key metadata. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_key_metadata.h" line="69" column="15" bodyfile="iceberg/encryption/standard_key_metadata.h" bodystart="69" bodyend="69"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardKeyMetadata_1a78d69359c64339014f87c6c0040e8e22" prot="public" static="no" const="yes" explicit="no" inline="yes" virt="virtual">
+        <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1EncryptionKeyMetadata" kindref="compound">EncryptionKeyMetadata</ref> &gt;</type>
+        <definition>std::shared_ptr&lt; EncryptionKeyMetadata &gt; iceberg::StandardKeyMetadata::Copy</definition>
+        <argsstring>() const override</argsstring>
+        <name>Copy</name>
+        <qualifiedname>iceberg::StandardKeyMetadata::Copy</qualifiedname>
+        <reimplements refid="classiceberg_1_1EncryptionKeyMetadata_1a73880617b837e262910d6c536230009c">Copy</reimplements>
+        <briefdescription>
+<para>A copy of this key metadata. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_key_metadata.h" line="71" column="19" bodyfile="iceberg/encryption/standard_key_metadata.h" bodystart="71" bodyend="73"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardKeyMetadata_1a678e837b4690e61f736c3dda4be5550d" prot="public" static="no" const="yes" explicit="no" inline="yes" virt="virtual">
+        <type>std::span&lt; const uint8_t &gt;</type>
+        <definition>std::span&lt; const uint8_t &gt; iceberg::StandardKeyMetadata::encryption_key</definition>
+        <argsstring>() const override</argsstring>
+        <name>encryption_key</name>
+        <qualifiedname>iceberg::StandardKeyMetadata::encryption_key</qualifiedname>
+        <reimplements refid="classiceberg_1_1NativeEncryptionKeyMetadata_1af5e43df01727a29b081e0ad9dbdc8a5a">encryption_key</reimplements>
+        <briefdescription>
+<para>The data encryption key. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_key_metadata.h" line="75" column="13" bodyfile="iceberg/encryption/standard_key_metadata.h" bodystart="75" bodyend="75"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardKeyMetadata_1ad6e2fdb69859edfcf925dd079ac07614" prot="public" static="no" const="yes" explicit="no" inline="yes" virt="virtual">
+        <type>std::optional&lt; std::span&lt; const uint8_t &gt; &gt;</type>
+        <definition>std::optional&lt; std::span&lt; const uint8_t &gt; &gt; iceberg::StandardKeyMetadata::aad_prefix</definition>
+        <argsstring>() const override</argsstring>
+        <name>aad_prefix</name>
+        <qualifiedname>iceberg::StandardKeyMetadata::aad_prefix</qualifiedname>
+        <reimplements refid="classiceberg_1_1NativeEncryptionKeyMetadata_1a46ebddbcc3a3a4122f94f48c99abfd55">aad_prefix</reimplements>
+        <briefdescription>
+<para>The AAD prefix (file ID) used to bind ciphertext to this file, if any. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_key_metadata.h" line="77" column="17" bodyfile="iceberg/encryption/standard_key_metadata.h" bodystart="77" bodyend="82"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardKeyMetadata_1afa6427158fbcdd3edc60f013a52f8abb" prot="public" static="no" const="yes" explicit="no" inline="yes" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::optional&lt; int64_t &gt; &gt;</type>
+        <definition>Result&lt; std::optional&lt; int64_t &gt; &gt; iceberg::StandardKeyMetadata::file_length</definition>
+        <argsstring>() const override</argsstring>
+        <name>file_length</name>
+        <qualifiedname>iceberg::StandardKeyMetadata::file_length</qualifiedname>
+        <reimplements refid="classiceberg_1_1NativeEncryptionKeyMetadata_1ac64a7dbe60af55d3573b05e934b4ec28">file_length</reimplements>
+        <briefdescription>
+<para>The encrypted (stored) file length, or nullopt if not yet known. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>Returns NotSupported unless the implementation tracks a file length. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_key_metadata.h" line="84" column="10" bodyfile="iceberg/encryption/standard_key_metadata.h" bodystart="84" bodyend="84"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1StandardKeyMetadata_1ac3b47045198461543fd10d8e11ad92a8" prot="public" static="no" const="yes" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::shared_ptr&lt; <ref refid="classiceberg_1_1NativeEncryptionKeyMetadata" kindref="compound">NativeEncryptionKeyMetadata</ref> &gt; &gt;</type>
+        <definition>Result&lt; std::shared_ptr&lt; NativeEncryptionKeyMetadata &gt; &gt; iceberg::StandardKeyMetadata::CopyWithLength</definition>
+        <argsstring>(int64_t length) const override</argsstring>
+        <name>CopyWithLength</name>
+        <qualifiedname>iceberg::StandardKeyMetadata::CopyWithLength</qualifiedname>
+        <reimplements refid="classiceberg_1_1NativeEncryptionKeyMetadata_1a5d7feb2429c019ca9f4a73edd3786894">CopyWithLength</reimplements>
+        <param>
+          <type>int64_t</type>
+          <declname>length</declname>
+        </param>
+        <briefdescription>
+<para>A copy of this key metadata, with the same key and AAD prefix, that records the given encrypted file length. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>Writers call this after closing the file, once the stored length is known. Returns NotSupported unless the implementation tracks a file length. </para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_key_metadata.h" line="86" column="10"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="friend">
+      <memberdef kind="friend" id="classiceberg_1_1StandardKeyMetadata_1a6584caa42c7729fe5f3c199ef4b8eda9" prot="public" static="no" const="no" explicit="no" inline="yes" virt="non-virtual">
+        <type>bool</type>
+        <definition>bool operator==</definition>
+        <argsstring>(const StandardKeyMetadata &amp;lhs, const StandardKeyMetadata &amp;rhs)</argsstring>
+        <name>operator==</name>
+        <qualifiedname>iceberg::StandardKeyMetadata::operator==</qualifiedname>
+        <param>
+          <type>const <ref refid="classiceberg_1_1StandardKeyMetadata" kindref="compound">StandardKeyMetadata</ref> &amp;</type>
+          <declname>lhs</declname>
+        </param>
+        <param>
+          <type>const <ref refid="classiceberg_1_1StandardKeyMetadata" kindref="compound">StandardKeyMetadata</ref> &amp;</type>
+          <declname>rhs</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_key_metadata.h" line="89" column="15" bodyfile="iceberg/encryption/standard_key_metadata.h" bodystart="89" bodyend="92"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-func">
+      <memberdef kind="function" id="classiceberg_1_1StandardKeyMetadata_1aa4430fc774187d8d4a8ae4e3678c7989" prot="private" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type></type>
+        <definition>iceberg::StandardKeyMetadata::StandardKeyMetadata</definition>
+        <argsstring>(std::vector&lt; uint8_t &gt; encryption_key, std::optional&lt; std::vector&lt; uint8_t &gt; &gt; aad_prefix, std::optional&lt; int64_t &gt; file_length)</argsstring>
+        <name>StandardKeyMetadata</name>
+        <qualifiedname>iceberg::StandardKeyMetadata::StandardKeyMetadata</qualifiedname>
+        <param>
+          <type>std::vector&lt; uint8_t &gt;</type>
+          <declname>encryption_key</declname>
+        </param>
+        <param>
+          <type>std::optional&lt; std::vector&lt; uint8_t &gt; &gt;</type>
+          <declname>aad_prefix</declname>
+        </param>
+        <param>
+          <type>std::optional&lt; int64_t &gt;</type>
+          <declname>file_length</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/standard_key_metadata.h" line="95" column="3"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>Per-file key metadata of the standard encryption scheme. </para>
+    </briefdescription>
+    <detaileddescription>
+<para>Stored in the <computeroutput>key_metadata</computeroutput> field of data files, delete files and manifest files, and (encrypted by a key encryption key) in the table metadata <computeroutput>encryption-keys</computeroutput> for manifest lists.</para>
+<para>The Iceberg table spec leaves the key metadata representation to the encryption scheme; it mandates neither this encoding nor AES-GCM. The schema below follows Java&apos;s standard scheme.</para>
+<para>The serialized form is compatible with Java&apos;s <ref refid="classiceberg_1_1StandardKeyMetadata" kindref="compound">StandardKeyMetadata</ref>: a one-byte schema version (1) followed by an Avro binary encoded record with the fields <computeroutput>encryption_key: bytes</computeroutput>, <computeroutput>aad_prefix: union{null, bytes}</computeroutput> and <computeroutput>file_length: union{null, long}</computeroutput>. </para>
+    </detaileddescription>
+    <inheritancegraph>
+      <node id="3">
+        <label>iceberg::EncryptionKeyMetadata</label>
+        <link refid="classiceberg_1_1EncryptionKeyMetadata"/>
+      </node>
+      <node id="2">
+        <label>iceberg::NativeEncryptionKeyMetadata</label>
+        <link refid="classiceberg_1_1NativeEncryptionKeyMetadata"/>
+        <childnode refid="3" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="1">
+        <label>iceberg::StandardKeyMetadata</label>
+        <link refid="classiceberg_1_1StandardKeyMetadata"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+      </node>
+    </inheritancegraph>
+    <collaborationgraph>
+      <node id="3">
+        <label>iceberg::EncryptionKeyMetadata</label>
+        <link refid="classiceberg_1_1EncryptionKeyMetadata"/>
+      </node>
+      <node id="2">
+        <label>iceberg::NativeEncryptionKeyMetadata</label>
+        <link refid="classiceberg_1_1NativeEncryptionKeyMetadata"/>
+        <childnode refid="3" relation="public-inheritance">
+        </childnode>
+      </node>
+      <node id="1">
+        <label>iceberg::StandardKeyMetadata</label>
+        <link refid="classiceberg_1_1StandardKeyMetadata"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+      </node>
+    </collaborationgraph>
+    <location file="iceberg/encryption/standard_key_metadata.h" line="51" column="1" bodyfile="iceberg/encryption/standard_key_metadata.h" bodystart="51" bodyend="102"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1StandardKeyMetadata_1ad6e2fdb69859edfcf925dd079ac07614" prot="public" virt="virtual"><scope>iceberg::StandardKeyMetadata</scope><name>aad_prefix</name></member>
+      <member refid="classiceberg_1_1StandardKeyMetadata_1a9191e313ae8587596b556dc91409f786" prot="private" virt="non-virtual"><scope>iceberg::StandardKeyMetadata</scope><name>aad_prefix_</name></member>
+      <member refid="classiceberg_1_1StandardKeyMetadata_1a00ce262dc3e5069fcc85a12da2bdd428" prot="public" virt="virtual"><scope>iceberg::StandardKeyMetadata</scope><name>buffer</name></member>
+      <member refid="classiceberg_1_1StandardKeyMetadata_1a78d69359c64339014f87c6c0040e8e22" prot="public" virt="virtual"><scope>iceberg::StandardKeyMetadata</scope><name>Copy</name></member>
+      <member refid="classiceberg_1_1StandardKeyMetadata_1ac3b47045198461543fd10d8e11ad92a8" prot="public" virt="virtual"><scope>iceberg::StandardKeyMetadata</scope><name>CopyWithLength</name></member>
+      <member refid="classiceberg_1_1StandardKeyMetadata_1a678e837b4690e61f736c3dda4be5550d" prot="public" virt="virtual"><scope>iceberg::StandardKeyMetadata</scope><name>encryption_key</name></member>
+      <member refid="classiceberg_1_1StandardKeyMetadata_1a9698d293dc6da4a32d0c4e1d8f275c5c" prot="private" virt="non-virtual"><scope>iceberg::StandardKeyMetadata</scope><name>encryption_key_</name></member>
+      <member refid="classiceberg_1_1StandardKeyMetadata_1afa6427158fbcdd3edc60f013a52f8abb" prot="public" virt="virtual"><scope>iceberg::StandardKeyMetadata</scope><name>file_length</name></member>
+      <member refid="classiceberg_1_1StandardKeyMetadata_1a1a3b657853506e1a111d8c946b67724d" prot="private" virt="non-virtual"><scope>iceberg::StandardKeyMetadata</scope><name>file_length_</name></member>
+      <member refid="classiceberg_1_1EncryptionKeyMetadata_1abbfcd58a0717c25ce1da1b68f484f966" prot="public" virt="virtual"><scope>iceberg::StandardKeyMetadata</scope><name>has_value</name></member>
+      <member refid="classiceberg_1_1StandardKeyMetadata_1a2d35cef73320f6f74a1d0b05d14df249" prot="public" virt="non-virtual"><scope>iceberg::StandardKeyMetadata</scope><name>kV1</name></member>
+      <member refid="classiceberg_1_1StandardKeyMetadata_1ace10a43ccc83520d70b5c31dd48bfe15" prot="public" virt="non-virtual"><scope>iceberg::StandardKeyMetadata</scope><name>Make</name></member>
+      <member refid="classiceberg_1_1StandardKeyMetadata_1a6584caa42c7729fe5f3c199ef4b8eda9" prot="public" virt="non-virtual"><scope>iceberg::StandardKeyMetadata</scope><name>operator==</name></member>
+      <member refid="classiceberg_1_1StandardKeyMetadata_1ab3c84d8e4e36fe498fdcc945e3f11af8" prot="public" virt="non-virtual"><scope>iceberg::StandardKeyMetadata</scope><name>Parse</name></member>
+      <member refid="classiceberg_1_1StandardKeyMetadata_1ab6507b1e3667b5d462a96f64ec8c9c17" prot="public" virt="non-virtual"><scope>iceberg::StandardKeyMetadata</scope><name>Serialize</name></member>
+      <member refid="classiceberg_1_1StandardKeyMetadata_1aa4430fc774187d8d4a8ae4e3678c7989" prot="private" virt="non-virtual"><scope>iceberg::StandardKeyMetadata</scope><name>StandardKeyMetadata</name></member>
+      <member refid="classiceberg_1_1StandardKeyMetadata_1ae7b85425addbaf12fd413bce6868bebe" prot="public" virt="non-virtual"><scope>iceberg::StandardKeyMetadata</scope><name>WithFileLength</name></member>
+      <member refid="classiceberg_1_1EncryptionKeyMetadata_1a441bbd491ff68a02528aabf6037abf06" prot="public" virt="virtual"><scope>iceberg::StandardKeyMetadata</scope><name>~EncryptionKeyMetadata</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

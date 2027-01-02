@@ -1,0 +1,258 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1PartitionsTable" kind="class" language="C++" prot="public">
+    <compoundname>iceberg::PartitionsTable</compoundname>
+    <basecompoundref refid="classiceberg_1_1MetadataTable" prot="public" virt="non-virtual">iceberg::MetadataTable</basecompoundref>
+    <includes refid="partitions__table_8h" local="no">partitions_table.h</includes>
+    <sectiondef kind="private-attrib">
+      <memberdef kind="variable" id="classiceberg_1_1PartitionsTable_1afae04d322b951754b13ba0794d737306" prot="private" static="no" mutable="yes">
+        <type>std::mutex</type>
+        <definition>std::mutex iceberg::PartitionsTable::schema_mutex_</definition>
+        <argsstring></argsstring>
+        <name>schema_mutex_</name>
+        <qualifiedname>iceberg::PartitionsTable::schema_mutex_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/partitions_table.h" line="64" column="22" bodyfile="iceberg/inspect/partitions_table.h" bodystart="64" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1PartitionsTable_1ae0a5783ae5f7029387b4ad79b0c263ff" prot="private" static="no" mutable="yes">
+        <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1Schema" kindref="compound">Schema</ref> &gt;</type>
+        <definition>std::shared_ptr&lt;Schema&gt; iceberg::PartitionsTable::schema_</definition>
+        <argsstring></argsstring>
+        <name>schema_</name>
+        <qualifiedname>iceberg::PartitionsTable::schema_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/partitions_table.h" line="65" column="27" bodyfile="iceberg/inspect/partitions_table.h" bodystart="65" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-static-func">
+      <memberdef kind="function" id="classiceberg_1_1PartitionsTable_1ab66683953279ea664ce4da0f24f4403c" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1PartitionsTable" kindref="compound">PartitionsTable</ref> &gt; &gt;</type>
+        <definition>static Result&lt; std::unique_ptr&lt; PartitionsTable &gt; &gt; iceberg::PartitionsTable::Make</definition>
+        <argsstring>(std::shared_ptr&lt; const Table &gt; table)</argsstring>
+        <name>Make</name>
+        <qualifiedname>iceberg::PartitionsTable::Make</qualifiedname>
+        <param>
+          <type>std::shared_ptr&lt; const <ref refid="classiceberg_1_1Table" kindref="compound">Table</ref> &gt;</type>
+          <declname>table</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/partitions_table.h" line="39" column="17"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-func">
+      <memberdef kind="function" id="classiceberg_1_1PartitionsTable_1a2119061cd8b2490bddd73b2931e49939" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type></type>
+        <definition>iceberg::PartitionsTable::~PartitionsTable</definition>
+        <argsstring>() override</argsstring>
+        <name>~PartitionsTable</name>
+        <qualifiedname>iceberg::PartitionsTable::~PartitionsTable</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/partitions_table.h" line="42" column="3"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1PartitionsTable_1a19bdb9fd6224d8389fcc121a3c28a75e" prot="public" static="no" const="yes" explicit="no" inline="yes" noexcept="yes" virt="virtual">
+        <type><ref refid="namespaceiceberg_1afd874214b2b513aad12d482976163b85" kindref="member">Kind</ref></type>
+        <definition>Kind iceberg::PartitionsTable::kind</definition>
+        <argsstring>() const noexcept override</argsstring>
+        <name>kind</name>
+        <qualifiedname>iceberg::PartitionsTable::kind</qualifiedname>
+        <reimplements refid="classiceberg_1_1MetadataTable_1a5aa9af92783c3dc041349d6391742146">kind</reimplements>
+        <briefdescription>
+<para>Return this metadata table&apos;s kind. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/partitions_table.h" line="44" column="8" bodyfile="iceberg/inspect/partitions_table.h" bodystart="44" bodyend="44"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1PartitionsTable_1a12ebf57c8c80389f98d7782d6bf4216a" prot="public" static="no" const="yes" explicit="no" inline="no" virt="virtual">
+        <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1Schema" kindref="compound">Schema</ref> &gt;</type>
+        <definition>std::shared_ptr&lt; Schema &gt; iceberg::PartitionsTable::schema</definition>
+        <argsstring>() const override</argsstring>
+        <name>schema</name>
+        <qualifiedname>iceberg::PartitionsTable::schema</qualifiedname>
+        <reimplements refid="classiceberg_1_1MetadataTable_1a366d9be32b31e7ce9d9f8fd9c8bc3a26">schema</reimplements>
+        <briefdescription>
+<para><ref refid="classiceberg_1_1Schema" kindref="compound">Schema</ref> from construction or the most recent scan builder. Existing scans and tasks retain their captured schema. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/partitions_table.h" line="48" column="19"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="protected-func">
+      <memberdef kind="function" id="classiceberg_1_1PartitionsTable_1ab2e45bdd3ea4110084590351a3aa90e9" prot="protected" static="no" const="yes" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::shared_ptr&lt; <ref refid="classiceberg_1_1Schema" kindref="compound">Schema</ref> &gt; &gt;</type>
+        <definition>Result&lt; std::shared_ptr&lt; Schema &gt; &gt; iceberg::PartitionsTable::SchemaForScan</definition>
+        <argsstring>(const TableMetadata &amp;metadata) const override</argsstring>
+        <name>SchemaForScan</name>
+        <qualifiedname>iceberg::PartitionsTable::SchemaForScan</qualifiedname>
+        <reimplements refid="classiceberg_1_1MetadataTable_1ac21915fd483f5ed331b94efd155d91b7">SchemaForScan</reimplements>
+        <param>
+          <type>const <ref refid="structiceberg_1_1TableMetadata" kindref="compound">TableMetadata</ref> &amp;</type>
+          <declname>metadata</declname>
+        </param>
+        <briefdescription>
+<para>Derive a scan schema from the captured source metadata. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/partitions_table.h" line="51" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1PartitionsTable_1afff5fc5314ef2ccb88df451d037ae978" prot="protected" static="no" const="yes" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::unique_ptr&lt; <ref refid="classiceberg_1_1MetadataScan" kindref="compound">MetadataScan</ref> &gt; &gt;</type>
+        <definition>Result&lt; std::unique_ptr&lt; MetadataScan &gt; &gt; iceberg::PartitionsTable::MakeScan</definition>
+        <argsstring>(internal::MetadataScanContext context, std::shared_ptr&lt; FileIO &gt; io) const override</argsstring>
+        <name>MakeScan</name>
+        <qualifiedname>iceberg::PartitionsTable::MakeScan</qualifiedname>
+        <reimplements refid="classiceberg_1_1MetadataTable_1a1f9f1ca440884cd31ff6f5b5f93189a3">MakeScan</reimplements>
+        <param>
+          <type><ref refid="structiceberg_1_1internal_1_1MetadataScanContext" kindref="compound">internal::MetadataScanContext</ref></type>
+          <declname>context</declname>
+        </param>
+        <param>
+          <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> &gt;</type>
+          <declname>io</declname>
+        </param>
+        <briefdescription>
+<para>Plan a scan using the captured metadata, projection, and snapshot selection. </para>
+        </briefdescription>
+        <detaileddescription>
+<para><parameterlist kind="param"><parameteritem>
+<parameternamelist>
+<parametername>io</parametername>
+</parameternamelist>
+<parameterdescription>
+<para><ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> captured when the scan builder was created </para>
+</parameterdescription>
+</parameteritem>
+</parameterlist>
+</para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/partitions_table.h" line="54" column="10"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-static-func">
+      <memberdef kind="function" id="classiceberg_1_1PartitionsTable_1a2fe08142166d1a04e3eaf46511e01b26" prot="private" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="structArrowArrayStream" kindref="compound">ArrowArrayStream</ref> &gt;</type>
+        <definition>static Result&lt; ArrowArrayStream &gt; iceberg::PartitionsTable::ReadRows</definition>
+        <argsstring>(const internal::MetadataScanContext &amp;context, const std::shared_ptr&lt; FileIO &gt; &amp;io, int64_t batch_size)</argsstring>
+        <name>ReadRows</name>
+        <qualifiedname>iceberg::PartitionsTable::ReadRows</qualifiedname>
+        <param>
+          <type>const <ref refid="structiceberg_1_1internal_1_1MetadataScanContext" kindref="compound">internal::MetadataScanContext</ref> &amp;</type>
+          <declname>context</declname>
+        </param>
+        <param>
+          <type>const std::shared_ptr&lt; <ref refid="classiceberg_1_1FileIO" kindref="compound">FileIO</ref> &gt; &amp;</type>
+          <declname>io</declname>
+        </param>
+        <param>
+          <type>int64_t</type>
+          <declname>batch_size</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/partitions_table.h" line="58" column="17"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-func">
+      <memberdef kind="function" id="classiceberg_1_1PartitionsTable_1aa2d16f213c6a85683546cbb60803d386" prot="private" static="no" const="no" explicit="yes" inline="no" virt="non-virtual">
+        <type></type>
+        <definition>iceberg::PartitionsTable::PartitionsTable</definition>
+        <argsstring>(std::shared_ptr&lt; const Table &gt; table)</argsstring>
+        <name>PartitionsTable</name>
+        <qualifiedname>iceberg::PartitionsTable::PartitionsTable</qualifiedname>
+        <param>
+          <type>std::shared_ptr&lt; const <ref refid="classiceberg_1_1Table" kindref="compound">Table</ref> &gt;</type>
+          <declname>table</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/inspect/partitions_table.h" line="62" column="12"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>Metadata table containing aggregate file statistics by partition. </para>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <inheritancegraph>
+      <node id="2">
+        <label>iceberg::MetadataTable</label>
+        <link refid="classiceberg_1_1MetadataTable"/>
+      </node>
+      <node id="1">
+        <label>iceberg::PartitionsTable</label>
+        <link refid="classiceberg_1_1PartitionsTable"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+      </node>
+    </inheritancegraph>
+    <collaborationgraph>
+      <node id="2">
+        <label>iceberg::MetadataTable</label>
+        <link refid="classiceberg_1_1MetadataTable"/>
+      </node>
+      <node id="1">
+        <label>iceberg::PartitionsTable</label>
+        <link refid="classiceberg_1_1PartitionsTable"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+      </node>
+    </collaborationgraph>
+    <location file="iceberg/inspect/partitions_table.h" line="37" column="1" bodyfile="iceberg/inspect/partitions_table.h" bodystart="37" bodyend="66"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1PartitionsTable_1a19bdb9fd6224d8389fcc121a3c28a75e" prot="public" virt="virtual"><scope>iceberg::PartitionsTable</scope><name>kind</name></member>
+      <member refid="classiceberg_1_1MetadataTable_1ac24b1593d5a6b05d0deafd05d12c0760" prot="public" virt="non-virtual"><scope>iceberg::PartitionsTable</scope><name>Kind</name></member>
+      <member refid="classiceberg_1_1PartitionsTable_1ab66683953279ea664ce4da0f24f4403c" prot="public" virt="non-virtual"><scope>iceberg::PartitionsTable</scope><name>Make</name></member>
+      <member refid="classiceberg_1_1MetadataTable_1a1a4d392e10b0197d6aa681165948e366" prot="public" virt="non-virtual" ambiguityscope="iceberg::MetadataTable::"><scope>iceberg::PartitionsTable</scope><name>Make</name></member>
+      <member refid="classiceberg_1_1PartitionsTable_1afff5fc5314ef2ccb88df451d037ae978" prot="protected" virt="virtual"><scope>iceberg::PartitionsTable</scope><name>MakeScan</name></member>
+      <member refid="classiceberg_1_1MetadataTable_1a26dd68f897ad6c3cff8b4315a80370f5" prot="protected" virt="non-virtual"><scope>iceberg::PartitionsTable</scope><name>MetadataTable</name></member>
+      <member refid="classiceberg_1_1MetadataTable_1a806c9b04c0bdf720ba30dc37ed4cfabc" prot="public" virt="virtual"><scope>iceberg::PartitionsTable</scope><name>NewScan</name></member>
+      <member refid="classiceberg_1_1PartitionsTable_1aa2d16f213c6a85683546cbb60803d386" prot="private" virt="non-virtual"><scope>iceberg::PartitionsTable</scope><name>PartitionsTable</name></member>
+      <member refid="classiceberg_1_1PartitionsTable_1a2fe08142166d1a04e3eaf46511e01b26" prot="private" virt="non-virtual"><scope>iceberg::PartitionsTable</scope><name>ReadRows</name></member>
+      <member refid="classiceberg_1_1PartitionsTable_1a12ebf57c8c80389f98d7782d6bf4216a" prot="public" virt="virtual"><scope>iceberg::PartitionsTable</scope><name>schema</name></member>
+      <member refid="classiceberg_1_1PartitionsTable_1ae0a5783ae5f7029387b4ad79b0c263ff" prot="private" virt="non-virtual"><scope>iceberg::PartitionsTable</scope><name>schema_</name></member>
+      <member refid="classiceberg_1_1PartitionsTable_1afae04d322b951754b13ba0794d737306" prot="private" virt="non-virtual"><scope>iceberg::PartitionsTable</scope><name>schema_mutex_</name></member>
+      <member refid="classiceberg_1_1PartitionsTable_1ab2e45bdd3ea4110084590351a3aa90e9" prot="protected" virt="virtual"><scope>iceberg::PartitionsTable</scope><name>SchemaForScan</name></member>
+      <member refid="classiceberg_1_1MetadataTable_1a083e6ab86c54c78b80f9b96642b00dec" prot="public" virt="non-virtual"><scope>iceberg::PartitionsTable</scope><name>source_table</name></member>
+      <member refid="classiceberg_1_1MetadataTable_1a25fa687655a43fd964860a941b572499" prot="public" virt="virtual"><scope>iceberg::PartitionsTable</scope><name>~MetadataTable</name></member>
+      <member refid="classiceberg_1_1PartitionsTable_1a2119061cd8b2490bddd73b2931e49939" prot="public" virt="non-virtual"><scope>iceberg::PartitionsTable</scope><name>~PartitionsTable</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

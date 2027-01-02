@@ -1,0 +1,76 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="structiceberg_1_1UnknownViewRepresentation" kind="struct" language="C++" prot="public">
+    <compoundname>iceberg::UnknownViewRepresentation</compoundname>
+    <includes refid="view__version_8h" local="no">view_version.h</includes>
+    <sectiondef kind="public-attrib">
+      <memberdef kind="variable" id="structiceberg_1_1UnknownViewRepresentation_1a37c26a3b2997fd7ae741fac6ebc96a73" prot="public" static="no" mutable="no">
+        <type>std::string</type>
+        <definition>std::string iceberg::UnknownViewRepresentation::type</definition>
+        <argsstring></argsstring>
+        <name>type</name>
+        <qualifiedname>iceberg::UnknownViewRepresentation::type</qualifiedname>
+        <briefdescription>
+<para>The representation type identifier from the metadata, such as &quot;cypher&quot;. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_version.h" line="57" column="15" bodyfile="iceberg/view/view_version.h" bodystart="57" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="friend">
+      <memberdef kind="friend" id="structiceberg_1_1UnknownViewRepresentation_1a324377384f7737cc6f85c5756ea4b2fc" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>bool</type>
+        <definition>bool operator==</definition>
+        <argsstring>(const UnknownViewRepresentation &amp;lhs, const UnknownViewRepresentation &amp;rhs)=default</argsstring>
+        <name>operator==</name>
+        <qualifiedname>iceberg::UnknownViewRepresentation::operator==</qualifiedname>
+        <param>
+          <type>const <ref refid="structiceberg_1_1UnknownViewRepresentation" kindref="compound">UnknownViewRepresentation</ref> &amp;</type>
+          <declname>lhs</declname>
+        </param>
+        <param>
+          <type>const <ref refid="structiceberg_1_1UnknownViewRepresentation" kindref="compound">UnknownViewRepresentation</ref> &amp;</type>
+          <declname>rhs</declname>
+        </param>
+        <briefdescription>
+<para>Compare two unknown representations for equality. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/view/view_version.h" line="60" column="15"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>Stores the type identifier of an unsupported representation. </para>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <collaborationgraph>
+      <node id="1">
+        <label>iceberg::UnknownViewRepresentation</label>
+        <link refid="structiceberg_1_1UnknownViewRepresentation"/>
+        <childnode refid="2" relation="usage">
+          <edgelabel>type</edgelabel>
+        </childnode>
+      </node>
+      <node id="3">
+        <label>std::basic_string&lt; Char &gt;</label>
+      </node>
+      <node id="2">
+        <label>std::string</label>
+        <childnode refid="3" relation="public-inheritance">
+        </childnode>
+      </node>
+    </collaborationgraph>
+    <location file="iceberg/view/view_version.h" line="55" column="1" bodyfile="iceberg/view/view_version.h" bodystart="55" bodyend="62"/>
+    <listofallmembers>
+      <member refid="structiceberg_1_1UnknownViewRepresentation_1a324377384f7737cc6f85c5756ea4b2fc" prot="public" virt="non-virtual"><scope>iceberg::UnknownViewRepresentation</scope><name>operator==</name></member>
+      <member refid="structiceberg_1_1UnknownViewRepresentation_1a37c26a3b2997fd7ae741fac6ebc96a73" prot="public" virt="non-virtual"><scope>iceberg::UnknownViewRepresentation</scope><name>type</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

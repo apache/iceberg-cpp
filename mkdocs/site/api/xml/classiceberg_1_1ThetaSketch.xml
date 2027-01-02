@@ -1,0 +1,178 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1ThetaSketch" kind="class" language="C++" prot="public">
+    <compoundname>iceberg::ThetaSketch</compoundname>
+    <includes refid="theta__sketch_8h" local="no">theta_sketch.h</includes>
+    <sectiondef kind="private-attrib">
+      <memberdef kind="variable" id="classiceberg_1_1ThetaSketch_1a4d42ed90fcceb330c303c7db6d62f68e" prot="private" static="no" mutable="no">
+        <type>std::unique_ptr&lt; Impl &gt;</type>
+        <definition>std::unique_ptr&lt;Impl&gt; iceberg::ThetaSketch::impl_</definition>
+        <argsstring></argsstring>
+        <name>impl_</name>
+        <qualifiedname>iceberg::ThetaSketch::impl_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/theta_sketch.h" line="57" column="19" bodyfile="iceberg/data/theta_sketch.h" bodystart="57" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-func">
+      <memberdef kind="function" id="classiceberg_1_1ThetaSketch_1adbf9e92607092abc5103521c8caca6ed" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type></type>
+        <definition>iceberg::ThetaSketch::~ThetaSketch</definition>
+        <argsstring>()</argsstring>
+        <name>~ThetaSketch</name>
+        <qualifiedname>iceberg::ThetaSketch::~ThetaSketch</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/theta_sketch.h" line="38" column="3"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1ThetaSketch_1af4b534eb3017644616afee8bb218adde" prot="public" static="no" const="no" explicit="no" inline="no" noexcept="yes" virt="non-virtual">
+        <type></type>
+        <definition>iceberg::ThetaSketch::ThetaSketch</definition>
+        <argsstring>(ThetaSketch &amp;&amp;other) noexcept</argsstring>
+        <name>ThetaSketch</name>
+        <qualifiedname>iceberg::ThetaSketch::ThetaSketch</qualifiedname>
+        <param>
+          <type><ref refid="classiceberg_1_1ThetaSketch" kindref="compound">ThetaSketch</ref> &amp;&amp;</type>
+          <declname>other</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/theta_sketch.h" line="40" column="3"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1ThetaSketch_1a914c29190cf6497d6ba3d3b031a06b05" prot="public" static="no" const="no" explicit="no" inline="no" noexcept="yes" virt="non-virtual">
+        <type><ref refid="classiceberg_1_1ThetaSketch" kindref="compound">ThetaSketch</ref> &amp;</type>
+        <definition>ThetaSketch &amp; iceberg::ThetaSketch::operator=</definition>
+        <argsstring>(ThetaSketch &amp;&amp;other) noexcept</argsstring>
+        <name>operator=</name>
+        <qualifiedname>iceberg::ThetaSketch::operator=</qualifiedname>
+        <param>
+          <type><ref refid="classiceberg_1_1ThetaSketch" kindref="compound">ThetaSketch</ref> &amp;&amp;</type>
+          <declname>other</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/theta_sketch.h" line="41" column="15"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1ThetaSketch_1a80ff8d8c19b63bbaf2470e8d91932c24" prot="public" static="no" const="yes" explicit="no" inline="no" virt="non-virtual">
+        <type>double</type>
+        <definition>double iceberg::ThetaSketch::Estimate</definition>
+        <argsstring>() const</argsstring>
+        <name>Estimate</name>
+        <qualifiedname>iceberg::ThetaSketch::Estimate</qualifiedname>
+        <briefdescription>
+<para>Returns the estimated number of distinct values. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/theta_sketch.h" line="47" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1ThetaSketch_1afc3d6923ff0cf9fa575f8306074509cb" prot="public" static="no" const="yes" explicit="no" inline="no" virt="non-virtual">
+        <type>bool</type>
+        <definition>bool iceberg::ThetaSketch::IsEmpty</definition>
+        <argsstring>() const</argsstring>
+        <name>IsEmpty</name>
+        <qualifiedname>iceberg::ThetaSketch::IsEmpty</qualifiedname>
+        <briefdescription>
+<para>Returns true if no values were added to the sketch. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/theta_sketch.h" line="50" column="8"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1ThetaSketch_1a3b433428e3d41d74ceb2a6ee0810c090" prot="public" static="no" const="yes" explicit="no" inline="no" virt="non-virtual">
+        <type>bool</type>
+        <definition>bool iceberg::ThetaSketch::IsEstimationMode</definition>
+        <argsstring>() const</argsstring>
+        <name>IsEstimationMode</name>
+        <qualifiedname>iceberg::ThetaSketch::IsEstimationMode</qualifiedname>
+        <briefdescription>
+<para>Returns true if the estimate is approximate, false if it is exact. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/theta_sketch.h" line="53" column="8"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-static-func">
+      <memberdef kind="function" id="classiceberg_1_1ThetaSketch_1a1092f99ac37d6c2f4d60fd4b3eb818c8" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="classiceberg_1_1ThetaSketch" kindref="compound">ThetaSketch</ref> &gt;</type>
+        <definition>static Result&lt; ThetaSketch &gt; iceberg::ThetaSketch::Deserialize</definition>
+        <argsstring>(std::span&lt; const std::byte &gt; bytes)</argsstring>
+        <name>Deserialize</name>
+        <qualifiedname>iceberg::ThetaSketch::Deserialize</qualifiedname>
+        <param>
+          <type>std::span&lt; const std::byte &gt;</type>
+          <declname>bytes</declname>
+        </param>
+        <briefdescription>
+<para>Deserializes a sketch from uncompressed blob data. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/theta_sketch.h" line="44" column="17"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-func">
+      <memberdef kind="function" id="classiceberg_1_1ThetaSketch_1a812246664de1784fe8a7f2709252c6b3" prot="private" static="no" const="no" explicit="yes" inline="no" virt="non-virtual">
+        <type></type>
+        <definition>iceberg::ThetaSketch::ThetaSketch</definition>
+        <argsstring>(std::unique_ptr&lt; Impl &gt; impl)</argsstring>
+        <name>ThetaSketch</name>
+        <qualifiedname>iceberg::ThetaSketch::ThetaSketch</qualifiedname>
+        <param>
+          <type>std::unique_ptr&lt; Impl &gt;</type>
+          <declname>impl</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/data/theta_sketch.h" line="59" column="12"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>A compact Theta sketch stored in an <computeroutput>apache-datasketches-theta-v1</computeroutput> Puffin blob. </para>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <location file="iceberg/data/theta_sketch.h" line="36" column="1" bodyfile="iceberg/data/theta_sketch.h" bodystart="36" bodyend="60"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1ThetaSketch_1a1092f99ac37d6c2f4d60fd4b3eb818c8" prot="public" virt="non-virtual"><scope>iceberg::ThetaSketch</scope><name>Deserialize</name></member>
+      <member refid="classiceberg_1_1ThetaSketch_1a80ff8d8c19b63bbaf2470e8d91932c24" prot="public" virt="non-virtual"><scope>iceberg::ThetaSketch</scope><name>Estimate</name></member>
+      <member refid="classiceberg_1_1ThetaSketch_1a4d42ed90fcceb330c303c7db6d62f68e" prot="private" virt="non-virtual"><scope>iceberg::ThetaSketch</scope><name>impl_</name></member>
+      <member refid="classiceberg_1_1ThetaSketch_1afc3d6923ff0cf9fa575f8306074509cb" prot="public" virt="non-virtual"><scope>iceberg::ThetaSketch</scope><name>IsEmpty</name></member>
+      <member refid="classiceberg_1_1ThetaSketch_1a3b433428e3d41d74ceb2a6ee0810c090" prot="public" virt="non-virtual"><scope>iceberg::ThetaSketch</scope><name>IsEstimationMode</name></member>
+      <member refid="classiceberg_1_1ThetaSketch_1a914c29190cf6497d6ba3d3b031a06b05" prot="public" virt="non-virtual"><scope>iceberg::ThetaSketch</scope><name>operator=</name></member>
+      <member refid="classiceberg_1_1ThetaSketch_1af4b534eb3017644616afee8bb218adde" prot="public" virt="non-virtual"><scope>iceberg::ThetaSketch</scope><name>ThetaSketch</name></member>
+      <member refid="classiceberg_1_1ThetaSketch_1a812246664de1784fe8a7f2709252c6b3" prot="private" virt="non-virtual"><scope>iceberg::ThetaSketch</scope><name>ThetaSketch</name></member>
+      <member refid="classiceberg_1_1ThetaSketch_1adbf9e92607092abc5103521c8caca6ed" prot="public" virt="non-virtual"><scope>iceberg::ThetaSketch</scope><name>~ThetaSketch</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

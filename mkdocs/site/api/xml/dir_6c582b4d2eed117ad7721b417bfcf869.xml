@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="dir_6c582b4d2eed117ad7721b417bfcf869" kind="dir">
+    <compoundname>iceberg/kms</compoundname>
+    <innerfile refid="aws__key__management__client_8h">aws_key_management_client.h</innerfile>
+    <innerfile refid="iceberg__kms__export_8h">iceberg_kms_export.h</innerfile>
+    <briefdescription>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <location file="iceberg/kms/"/>
+  </compounddef>
+</doxygen>

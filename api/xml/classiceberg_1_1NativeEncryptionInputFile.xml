@@ -1,0 +1,103 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1NativeEncryptionInputFile" kind="class" language="C++" prot="public" abstract="yes">
+    <compoundname>iceberg::NativeEncryptionInputFile</compoundname>
+    <basecompoundref refid="classiceberg_1_1EncryptedInputFile" prot="public" virt="non-virtual">iceberg::EncryptedInputFile</basecompoundref>
+    <basecompoundref refid="classiceberg_1_1InputFile" prot="public" virt="non-virtual">iceberg::InputFile</basecompoundref>
+    <includes refid="encrypted__file_8h" local="no">encrypted_file.h</includes>
+    <sectiondef kind="public-func">
+      <memberdef kind="function" id="classiceberg_1_1NativeEncryptionInputFile_1a50f9f409da42467b855393c17013cbb4" prot="public" static="no" const="yes" explicit="no" inline="no" virt="pure-virtual">
+        <type>const <ref refid="classiceberg_1_1NativeEncryptionKeyMetadata" kindref="compound">NativeEncryptionKeyMetadata</ref> &amp;</type>
+        <definition>const NativeEncryptionKeyMetadata &amp; iceberg::NativeEncryptionInputFile::key_metadata</definition>
+        <argsstring>() const override=0</argsstring>
+        <name>key_metadata</name>
+        <qualifiedname>iceberg::NativeEncryptionInputFile::key_metadata</qualifiedname>
+        <reimplements refid="classiceberg_1_1EncryptedInputFile_1a001f91e9a57f238401980a347cb873e5">key_metadata</reimplements>
+        <briefdescription>
+<para>The key metadata needed to decrypt this file. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_file.h" line="72" column="37"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-func">
+      <memberdef kind="function" id="classiceberg_1_1NativeEncryptionInputFile_1ab274f56128c4c40d25f6826d0b9559e9" prot="private" static="no" const="no" explicit="no" inline="yes" final="yes" noexcept="yes" virt="virtual">
+        <type><ref refid="classiceberg_1_1NativeEncryptionInputFile" kindref="compound">NativeEncryptionInputFile</ref> *</type>
+        <definition>NativeEncryptionInputFile * iceberg::NativeEncryptionInputFile::native_input_file</definition>
+        <argsstring>() noexcept final</argsstring>
+        <name>native_input_file</name>
+        <qualifiedname>iceberg::NativeEncryptionInputFile::native_input_file</qualifiedname>
+        <reimplements refid="classiceberg_1_1EncryptedInputFile_1a9d48a063503affdbd8e356227746277e">native_input_file</reimplements>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/encryption/encrypted_file.h" line="75" column="29" bodyfile="iceberg/encryption/encrypted_file.h" bodystart="75" bodyend="75"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>An encrypted input file that supports both read paths of Java&apos;s <ref refid="classiceberg_1_1NativeEncryptionInputFile" kindref="compound">NativeEncryptionInputFile</ref>. </para>
+    </briefdescription>
+    <detaileddescription>
+<para><itemizedlist>
+<listitem><para>Native path, for formats such as Parquet that perform their own modular decryption: <ref refid="classiceberg_1_1NativeEncryptionInputFile_1a50f9f409da42467b855393c17013cbb4" kindref="member">key_metadata()</ref> gives the key parameters (and AAD prefix) the native reader needs. <ref refid="classiceberg_1_1EncryptedInputFile_1af3046458ce6ff747b67a3b83b22223de" kindref="member">DetachInputFile()</ref> then transfers the still-encrypted raw file.</para>
+</listitem><listitem><para><ref refid="classiceberg_1_1Stream" kindref="compound">Stream</ref> path: the <ref refid="classiceberg_1_1InputFile" kindref="compound">InputFile</ref> methods read the file as an AES GCM stream (AGS1), decrypting it, and require the encrypted file length in the key metadata.</para>
+</listitem></itemizedlist>
+</para>
+<para>Implementations may defer building the stream reader until the <ref refid="classiceberg_1_1InputFile" kindref="compound">InputFile</ref> methods are first used, so native-only callers are not subject to the stream path&apos;s requirements. </para>
+    </detaileddescription>
+    <inheritancegraph>
+      <node id="2">
+        <label>iceberg::EncryptedInputFile</label>
+        <link refid="classiceberg_1_1EncryptedInputFile"/>
+      </node>
+      <node id="3">
+        <label>iceberg::InputFile</label>
+        <link refid="classiceberg_1_1InputFile"/>
+      </node>
+      <node id="1">
+        <label>iceberg::NativeEncryptionInputFile</label>
+        <link refid="classiceberg_1_1NativeEncryptionInputFile"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+        <childnode refid="3" relation="public-inheritance">
+        </childnode>
+      </node>
+    </inheritancegraph>
+    <collaborationgraph>
+      <node id="2">
+        <label>iceberg::EncryptedInputFile</label>
+        <link refid="classiceberg_1_1EncryptedInputFile"/>
+      </node>
+      <node id="3">
+        <label>iceberg::InputFile</label>
+        <link refid="classiceberg_1_1InputFile"/>
+      </node>
+      <node id="1">
+        <label>iceberg::NativeEncryptionInputFile</label>
+        <link refid="classiceberg_1_1NativeEncryptionInputFile"/>
+        <childnode refid="2" relation="public-inheritance">
+        </childnode>
+        <childnode refid="3" relation="public-inheritance">
+        </childnode>
+      </node>
+    </collaborationgraph>
+    <location file="iceberg/encryption/encrypted_file.h" line="69" column="1" bodyfile="iceberg/encryption/encrypted_file.h" bodystart="70" bodyend="76"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1EncryptedInputFile_1ab98616d3b4a3ba2517231ee276704210" prot="public" virt="non-virtual"><scope>iceberg::NativeEncryptionInputFile</scope><name>AsNative</name></member>
+      <member refid="classiceberg_1_1EncryptedInputFile_1af3046458ce6ff747b67a3b83b22223de" prot="public" virt="pure-virtual"><scope>iceberg::NativeEncryptionInputFile</scope><name>DetachInputFile</name></member>
+      <member refid="classiceberg_1_1NativeEncryptionInputFile_1a50f9f409da42467b855393c17013cbb4" prot="public" virt="pure-virtual"><scope>iceberg::NativeEncryptionInputFile</scope><name>key_metadata</name></member>
+      <member refid="classiceberg_1_1InputFile_1a187e1519accc6da35fdafc779551c303" prot="public" virt="pure-virtual"><scope>iceberg::NativeEncryptionInputFile</scope><name>location</name></member>
+      <member refid="classiceberg_1_1NativeEncryptionInputFile_1ab274f56128c4c40d25f6826d0b9559e9" prot="private" virt="virtual"><scope>iceberg::NativeEncryptionInputFile</scope><name>native_input_file</name></member>
+      <member refid="classiceberg_1_1InputFile_1a6fe70deb243671584f2b02ab473c74f9" prot="public" virt="pure-virtual"><scope>iceberg::NativeEncryptionInputFile</scope><name>Open</name></member>
+      <member refid="classiceberg_1_1InputFile_1a8c4986b0d2b414dc2791cb528f035837" prot="public" virt="pure-virtual"><scope>iceberg::NativeEncryptionInputFile</scope><name>Size</name></member>
+      <member refid="classiceberg_1_1EncryptedInputFile_1ae6a9b1f978bbd38d42578d8a7e4960ab" prot="public" virt="virtual"><scope>iceberg::NativeEncryptionInputFile</scope><name>~EncryptedInputFile</name></member>
+      <member refid="classiceberg_1_1InputFile_1ae45533be9b39a243101308c08e74d475" prot="public" virt="virtual"><scope>iceberg::NativeEncryptionInputFile</scope><name>~InputFile</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

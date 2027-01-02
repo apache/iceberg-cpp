@@ -1,0 +1,495 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="classiceberg_1_1rest_1_1HttpClient" kind="class" language="C++" prot="public">
+    <compoundname>iceberg::rest::HttpClient</compoundname>
+    <includes refid="http__client_8h" local="no">http_client.h</includes>
+    <sectiondef kind="private-attrib">
+      <memberdef kind="variable" id="classiceberg_1_1rest_1_1HttpClient_1afdd0a048824491c051def058c5af24c7" prot="private" static="no" mutable="no">
+        <type>std::optional&lt; std::string &gt;</type>
+        <definition>std::optional&lt;std::string&gt; iceberg::rest::HttpClient::base_uri_</definition>
+        <argsstring></argsstring>
+        <name>base_uri_</name>
+        <qualifiedname>iceberg::rest::HttpClient::base_uri_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="148" column="17" bodyfile="iceberg/catalog/rest/http_client.h" bodystart="148" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1rest_1_1HttpClient_1a579c561227650df8c8f19b260d3d25ce" prot="private" static="no" mutable="no">
+        <type><ref refid="structiceberg_1_1rest_1_1HttpClientOptions" kindref="compound">HttpClientOptions</ref></type>
+        <definition>HttpClientOptions iceberg::rest::HttpClient::options_</definition>
+        <argsstring></argsstring>
+        <name>options_</name>
+        <qualifiedname>iceberg::rest::HttpClient::options_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="149" column="21" bodyfile="iceberg/catalog/rest/http_client.h" bodystart="149" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1rest_1_1HttpClient_1a0fce21ee9d204a838b10fe186afac3e0" prot="private" static="no" mutable="no">
+        <type><ref refid="namespaceiceberg_1_1rest_1a4c5bec70a136b65fef5fe6945c253cfd" kindref="member">HttpHeaders</ref></type>
+        <definition>HttpHeaders iceberg::rest::HttpClient::default_headers_</definition>
+        <argsstring></argsstring>
+        <name>default_headers_</name>
+        <qualifiedname>iceberg::rest::HttpClient::default_headers_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="150" column="15" bodyfile="iceberg/catalog/rest/http_client.h" bodystart="150" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="classiceberg_1_1rest_1_1HttpClient_1a78d5bc9c41ad4bfcb3dc1624e68fca7a" prot="private" static="no" mutable="no">
+        <type>std::unique_ptr&lt; ConnectionPools &gt;</type>
+        <definition>std::unique_ptr&lt;ConnectionPools&gt; iceberg::rest::HttpClient::connection_pools_</definition>
+        <argsstring></argsstring>
+        <name>connection_pools_</name>
+        <qualifiedname>iceberg::rest::HttpClient::connection_pools_</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="151" column="19" bodyfile="iceberg/catalog/rest/http_client.h" bodystart="151" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-static-func">
+      <memberdef kind="function" id="classiceberg_1_1rest_1_1HttpClient_1a5aaf0ef645f9f4bb961bbe7da53110b3" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>std::shared_ptr&lt; <ref refid="classiceberg_1_1rest_1_1HttpClient" kindref="compound">HttpClient</ref> &gt;</type>
+        <definition>static std::shared_ptr&lt; HttpClient &gt; iceberg::rest::HttpClient::Make</definition>
+        <argsstring>(std::unordered_map&lt; std::string, std::string &gt; default_headers={}, HttpClientOptions options={}, std::optional&lt; std::string &gt; base_uri=std::nullopt)</argsstring>
+        <name>Make</name>
+        <qualifiedname>iceberg::rest::HttpClient::Make</qualifiedname>
+        <param>
+          <type>std::unordered_map&lt; std::string, std::string &gt;</type>
+          <declname>default_headers</declname>
+          <defval>{}</defval>
+        </param>
+        <param>
+          <type><ref refid="structiceberg_1_1rest_1_1HttpClientOptions" kindref="compound">HttpClientOptions</ref></type>
+          <declname>options</declname>
+          <defval>{}</defval>
+        </param>
+        <param>
+          <type>std::optional&lt; std::string &gt;</type>
+          <declname>base_uri</declname>
+          <defval>std::nullopt</defval>
+        </param>
+        <briefdescription>
+<para>Create a client with transport and retry options. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="88" column="26"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-func">
+      <memberdef kind="function" id="classiceberg_1_1rest_1_1HttpClient_1aab989447be3a9a16d40b160ec480a52f" prot="public" static="no" const="no" explicit="yes" inline="no" virt="non-virtual">
+        <type></type>
+        <definition>iceberg::rest::HttpClient::HttpClient</definition>
+        <argsstring>(std::unordered_map&lt; std::string, std::string &gt; default_headers={}, std::chrono::milliseconds connection_timeout={}, std::chrono::milliseconds socket_timeout={}, std::optional&lt; std::string &gt; base_uri=std::nullopt)</argsstring>
+        <name>HttpClient</name>
+        <qualifiedname>iceberg::rest::HttpClient::HttpClient</qualifiedname>
+        <param>
+          <type>std::unordered_map&lt; std::string, std::string &gt;</type>
+          <declname>default_headers</declname>
+          <defval>{}</defval>
+        </param>
+        <param>
+          <type>std::chrono::milliseconds</type>
+          <declname>connection_timeout</declname>
+          <defval>{}</defval>
+        </param>
+        <param>
+          <type>std::chrono::milliseconds</type>
+          <declname>socket_timeout</declname>
+          <defval>{}</defval>
+        </param>
+        <param>
+          <type>std::optional&lt; std::string &gt;</type>
+          <declname>base_uri</declname>
+          <defval>std::nullopt</defval>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+<para><parameterlist kind="param"><parameteritem>
+<parameternamelist>
+<parametername>connection_timeout</parametername>
+</parameternamelist>
+<parameterdescription>
+<para>Connection time limit. Zero uses the libcurl default. </para>
+</parameterdescription>
+</parameteritem>
+<parameteritem>
+<parameternamelist>
+<parametername>socket_timeout</parametername>
+</parameternamelist>
+<parameterdescription>
+<para>Total time per attempt. Zero leaves it unbounded. </para>
+</parameterdescription>
+</parameteritem>
+</parameterlist>
+</para>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="94" column="12"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1rest_1_1HttpClient_1a85d222ee19ecff0e21953083f189a531" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type></type>
+        <definition>virtual iceberg::rest::HttpClient::~HttpClient</definition>
+        <argsstring>()</argsstring>
+        <name>~HttpClient</name>
+        <qualifiedname>iceberg::rest::HttpClient::~HttpClient</qualifiedname>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="98" column="11"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1rest_1_1HttpClient_1ae7e16fc73ce787908f521453e5e28d35" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type></type>
+        <definition>iceberg::rest::HttpClient::HttpClient</definition>
+        <argsstring>(const HttpClient &amp;)=delete</argsstring>
+        <name>HttpClient</name>
+        <qualifiedname>iceberg::rest::HttpClient::HttpClient</qualifiedname>
+        <param>
+          <type>const <ref refid="classiceberg_1_1rest_1_1HttpClient" kindref="compound">HttpClient</ref> &amp;</type>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="100" column="3"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1rest_1_1HttpClient_1adf252eee67e50d36add44f631b6c80c7" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="classiceberg_1_1rest_1_1HttpClient" kindref="compound">HttpClient</ref> &amp;</type>
+        <definition>HttpClient &amp; iceberg::rest::HttpClient::operator=</definition>
+        <argsstring>(const HttpClient &amp;)=delete</argsstring>
+        <name>operator=</name>
+        <qualifiedname>iceberg::rest::HttpClient::operator=</qualifiedname>
+        <param>
+          <type>const <ref refid="classiceberg_1_1rest_1_1HttpClient" kindref="compound">HttpClient</ref> &amp;</type>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="101" column="14"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1rest_1_1HttpClient_1a499d897a1d21d03f1b96701eb26140c6" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type></type>
+        <definition>iceberg::rest::HttpClient::HttpClient</definition>
+        <argsstring>(HttpClient &amp;&amp;)=delete</argsstring>
+        <name>HttpClient</name>
+        <qualifiedname>iceberg::rest::HttpClient::HttpClient</qualifiedname>
+        <param>
+          <type><ref refid="classiceberg_1_1rest_1_1HttpClient" kindref="compound">HttpClient</ref> &amp;&amp;</type>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="102" column="3"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1rest_1_1HttpClient_1aca85d0ded0a0c012cbd405081b262392" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="classiceberg_1_1rest_1_1HttpClient" kindref="compound">HttpClient</ref> &amp;</type>
+        <definition>HttpClient &amp; iceberg::rest::HttpClient::operator=</definition>
+        <argsstring>(HttpClient &amp;&amp;)=delete</argsstring>
+        <name>operator=</name>
+        <qualifiedname>iceberg::rest::HttpClient::operator=</qualifiedname>
+        <param>
+          <type><ref refid="classiceberg_1_1rest_1_1HttpClient" kindref="compound">HttpClient</ref> &amp;&amp;</type>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="103" column="14"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1rest_1_1HttpClient_1aa7c3c08c1ace4b11308688d71f884071" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="classiceberg_1_1rest_1_1HttpResponse" kindref="compound">HttpResponse</ref> &gt;</type>
+        <definition>virtual Result&lt; HttpResponse &gt; iceberg::rest::HttpClient::Get</definition>
+        <argsstring>(const std::string &amp;path, const std::unordered_map&lt; std::string, std::string &gt; &amp;params, const std::unordered_map&lt; std::string, std::string &gt; &amp;headers, const ErrorHandler &amp;error_handler, auth::AuthSession &amp;session)</argsstring>
+        <name>Get</name>
+        <qualifiedname>iceberg::rest::HttpClient::Get</qualifiedname>
+        <param>
+          <type>const std::string &amp;</type>
+          <declname>path</declname>
+        </param>
+        <param>
+          <type>const std::unordered_map&lt; std::string, std::string &gt; &amp;</type>
+          <declname>params</declname>
+        </param>
+        <param>
+          <type>const std::unordered_map&lt; std::string, std::string &gt; &amp;</type>
+          <declname>headers</declname>
+        </param>
+        <param>
+          <type>const <ref refid="classiceberg_1_1rest_1_1ErrorHandler" kindref="compound">ErrorHandler</ref> &amp;</type>
+          <declname>error_handler</declname>
+        </param>
+        <param>
+          <type><ref refid="classiceberg_1_1rest_1_1auth_1_1AuthSession" kindref="compound">auth::AuthSession</ref> &amp;</type>
+          <declname>session</declname>
+        </param>
+        <briefdescription>
+<para>Sends a GET request. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="106" column="18"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1rest_1_1HttpClient_1ab0bdee75af2083d7ed66433f388094f5" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="classiceberg_1_1rest_1_1HttpResponse" kindref="compound">HttpResponse</ref> &gt;</type>
+        <definition>virtual Result&lt; HttpResponse &gt; iceberg::rest::HttpClient::Post</definition>
+        <argsstring>(const std::string &amp;path, const std::string &amp;body, const std::unordered_map&lt; std::string, std::string &gt; &amp;headers, const ErrorHandler &amp;error_handler, auth::AuthSession &amp;session)</argsstring>
+        <name>Post</name>
+        <qualifiedname>iceberg::rest::HttpClient::Post</qualifiedname>
+        <param>
+          <type>const std::string &amp;</type>
+          <declname>path</declname>
+        </param>
+        <param>
+          <type>const std::string &amp;</type>
+          <declname>body</declname>
+        </param>
+        <param>
+          <type>const std::unordered_map&lt; std::string, std::string &gt; &amp;</type>
+          <declname>headers</declname>
+        </param>
+        <param>
+          <type>const <ref refid="classiceberg_1_1rest_1_1ErrorHandler" kindref="compound">ErrorHandler</ref> &amp;</type>
+          <declname>error_handler</declname>
+        </param>
+        <param>
+          <type><ref refid="classiceberg_1_1rest_1_1auth_1_1AuthSession" kindref="compound">auth::AuthSession</ref> &amp;</type>
+          <declname>session</declname>
+        </param>
+        <briefdescription>
+<para>Sends a POST request. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="112" column="18"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1rest_1_1HttpClient_1aadba91287632e47c220d96b568f8b4a2" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="classiceberg_1_1rest_1_1HttpResponse" kindref="compound">HttpResponse</ref> &gt;</type>
+        <definition>virtual Result&lt; HttpResponse &gt; iceberg::rest::HttpClient::PostForm</definition>
+        <argsstring>(const std::string &amp;path, const std::unordered_map&lt; std::string, std::string &gt; &amp;form_data, const std::unordered_map&lt; std::string, std::string &gt; &amp;headers, const ErrorHandler &amp;error_handler, auth::AuthSession &amp;session)</argsstring>
+        <name>PostForm</name>
+        <qualifiedname>iceberg::rest::HttpClient::PostForm</qualifiedname>
+        <param>
+          <type>const std::string &amp;</type>
+          <declname>path</declname>
+        </param>
+        <param>
+          <type>const std::unordered_map&lt; std::string, std::string &gt; &amp;</type>
+          <declname>form_data</declname>
+        </param>
+        <param>
+          <type>const std::unordered_map&lt; std::string, std::string &gt; &amp;</type>
+          <declname>headers</declname>
+        </param>
+        <param>
+          <type>const <ref refid="classiceberg_1_1rest_1_1ErrorHandler" kindref="compound">ErrorHandler</ref> &amp;</type>
+          <declname>error_handler</declname>
+        </param>
+        <param>
+          <type><ref refid="classiceberg_1_1rest_1_1auth_1_1AuthSession" kindref="compound">auth::AuthSession</ref> &amp;</type>
+          <declname>session</declname>
+        </param>
+        <briefdescription>
+<para>Sends a form POST once. OAuth refresh manages its own retries. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="118" column="18"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1rest_1_1HttpClient_1ac542d3847aec68a50ce3f04c56ef19f0" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="classiceberg_1_1rest_1_1HttpResponse" kindref="compound">HttpResponse</ref> &gt;</type>
+        <definition>virtual Result&lt; HttpResponse &gt; iceberg::rest::HttpClient::Head</definition>
+        <argsstring>(const std::string &amp;path, const std::unordered_map&lt; std::string, std::string &gt; &amp;headers, const ErrorHandler &amp;error_handler, auth::AuthSession &amp;session)</argsstring>
+        <name>Head</name>
+        <qualifiedname>iceberg::rest::HttpClient::Head</qualifiedname>
+        <param>
+          <type>const std::string &amp;</type>
+          <declname>path</declname>
+        </param>
+        <param>
+          <type>const std::unordered_map&lt; std::string, std::string &gt; &amp;</type>
+          <declname>headers</declname>
+        </param>
+        <param>
+          <type>const <ref refid="classiceberg_1_1rest_1_1ErrorHandler" kindref="compound">ErrorHandler</ref> &amp;</type>
+          <declname>error_handler</declname>
+        </param>
+        <param>
+          <type><ref refid="classiceberg_1_1rest_1_1auth_1_1AuthSession" kindref="compound">auth::AuthSession</ref> &amp;</type>
+          <declname>session</declname>
+        </param>
+        <briefdescription>
+<para>Sends a HEAD request. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="125" column="18"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1rest_1_1HttpClient_1a0e9519a61352a7fd2ffcc066ea965bd9" prot="public" static="no" const="no" explicit="no" inline="no" virt="virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="classiceberg_1_1rest_1_1HttpResponse" kindref="compound">HttpResponse</ref> &gt;</type>
+        <definition>virtual Result&lt; HttpResponse &gt; iceberg::rest::HttpClient::Delete</definition>
+        <argsstring>(const std::string &amp;path, const std::unordered_map&lt; std::string, std::string &gt; &amp;params, const std::unordered_map&lt; std::string, std::string &gt; &amp;headers, const ErrorHandler &amp;error_handler, auth::AuthSession &amp;session)</argsstring>
+        <name>Delete</name>
+        <qualifiedname>iceberg::rest::HttpClient::Delete</qualifiedname>
+        <param>
+          <type>const std::string &amp;</type>
+          <declname>path</declname>
+        </param>
+        <param>
+          <type>const std::unordered_map&lt; std::string, std::string &gt; &amp;</type>
+          <declname>params</declname>
+        </param>
+        <param>
+          <type>const std::unordered_map&lt; std::string, std::string &gt; &amp;</type>
+          <declname>headers</declname>
+        </param>
+        <param>
+          <type>const <ref refid="classiceberg_1_1rest_1_1ErrorHandler" kindref="compound">ErrorHandler</ref> &amp;</type>
+          <declname>error_handler</declname>
+        </param>
+        <param>
+          <type><ref refid="classiceberg_1_1rest_1_1auth_1_1AuthSession" kindref="compound">auth::AuthSession</ref> &amp;</type>
+          <declname>session</declname>
+        </param>
+        <briefdescription>
+<para>Sends a DELETE request. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="131" column="18"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-func">
+      <memberdef kind="function" id="classiceberg_1_1rest_1_1HttpClient_1a39155408b9e849e14ba3e4b41ae0731c" prot="private" static="no" const="yes" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; std::string &gt;</type>
+        <definition>Result&lt; std::string &gt; iceberg::rest::HttpClient::RequestUri</definition>
+        <argsstring>(const std::string &amp;path) const</argsstring>
+        <name>RequestUri</name>
+        <qualifiedname>iceberg::rest::HttpClient::RequestUri</qualifiedname>
+        <param>
+          <type>const std::string &amp;</type>
+          <declname>path</declname>
+        </param>
+        <briefdescription>
+<para>Build a request URI from this client&apos;s base URI and a path. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="140" column="10"/>
+      </memberdef>
+      <memberdef kind="function" id="classiceberg_1_1rest_1_1HttpClient_1aa928c07275ba81191ed659131056d0b5" prot="private" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="classiceberg_1_1rest_1_1HttpResponse" kindref="compound">HttpResponse</ref> &gt;</type>
+        <definition>Result&lt; HttpResponse &gt; iceberg::rest::HttpClient::Execute</definition>
+        <argsstring>(HttpMethod method, const std::string &amp;url, HttpHeaders headers, std::string body, const ErrorHandler &amp;error_handler, auth::AuthSession &amp;session, int max_retries)</argsstring>
+        <name>Execute</name>
+        <qualifiedname>iceberg::rest::HttpClient::Execute</qualifiedname>
+        <param>
+          <type><ref refid="namespaceiceberg_1_1rest_1a9c2a3903c0963da869a7da9606e5d64d" kindref="member">HttpMethod</ref></type>
+          <declname>method</declname>
+        </param>
+        <param>
+          <type>const std::string &amp;</type>
+          <declname>url</declname>
+        </param>
+        <param>
+          <type><ref refid="namespaceiceberg_1_1rest_1a4c5bec70a136b65fef5fe6945c253cfd" kindref="member">HttpHeaders</ref></type>
+          <declname>headers</declname>
+        </param>
+        <param>
+          <type>std::string</type>
+          <declname>body</declname>
+        </param>
+        <param>
+          <type>const <ref refid="classiceberg_1_1rest_1_1ErrorHandler" kindref="compound">ErrorHandler</ref> &amp;</type>
+          <declname>error_handler</declname>
+        </param>
+        <param>
+          <type><ref refid="classiceberg_1_1rest_1_1auth_1_1AuthSession" kindref="compound">auth::AuthSession</ref> &amp;</type>
+          <declname>session</declname>
+        </param>
+        <param>
+          <type>int</type>
+          <declname>max_retries</declname>
+        </param>
+        <briefdescription>
+<para>Authenticate once, then send and retry the authenticated request. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="143" column="10"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>HTTP client for making requests to Iceberg REST <ref refid="classiceberg_1_1Catalog" kindref="compound">Catalog</ref> API. </para>
+    </briefdescription>
+    <detaileddescription>
+<para>Thread-safe, provided the AuthSession passed to each request supports concurrent calls to Authenticate(). </para>
+    </detaileddescription>
+    <location file="iceberg/catalog/rest/http_client.h" line="85" column="1" bodyfile="iceberg/catalog/rest/http_client.h" bodystart="85" bodyend="152"/>
+    <listofallmembers>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1afdd0a048824491c051def058c5af24c7" prot="private" virt="non-virtual"><scope>iceberg::rest::HttpClient</scope><name>base_uri_</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1a78d5bc9c41ad4bfcb3dc1624e68fca7a" prot="private" virt="non-virtual"><scope>iceberg::rest::HttpClient</scope><name>connection_pools_</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1a0fce21ee9d204a838b10fe186afac3e0" prot="private" virt="non-virtual"><scope>iceberg::rest::HttpClient</scope><name>default_headers_</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1a0e9519a61352a7fd2ffcc066ea965bd9" prot="public" virt="virtual"><scope>iceberg::rest::HttpClient</scope><name>Delete</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1aa928c07275ba81191ed659131056d0b5" prot="private" virt="non-virtual"><scope>iceberg::rest::HttpClient</scope><name>Execute</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1aa7c3c08c1ace4b11308688d71f884071" prot="public" virt="virtual"><scope>iceberg::rest::HttpClient</scope><name>Get</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1ac542d3847aec68a50ce3f04c56ef19f0" prot="public" virt="virtual"><scope>iceberg::rest::HttpClient</scope><name>Head</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1aab989447be3a9a16d40b160ec480a52f" prot="public" virt="non-virtual"><scope>iceberg::rest::HttpClient</scope><name>HttpClient</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1ae7e16fc73ce787908f521453e5e28d35" prot="public" virt="non-virtual"><scope>iceberg::rest::HttpClient</scope><name>HttpClient</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1a499d897a1d21d03f1b96701eb26140c6" prot="public" virt="non-virtual"><scope>iceberg::rest::HttpClient</scope><name>HttpClient</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1a5aaf0ef645f9f4bb961bbe7da53110b3" prot="public" virt="non-virtual"><scope>iceberg::rest::HttpClient</scope><name>Make</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1adf252eee67e50d36add44f631b6c80c7" prot="public" virt="non-virtual"><scope>iceberg::rest::HttpClient</scope><name>operator=</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1aca85d0ded0a0c012cbd405081b262392" prot="public" virt="non-virtual"><scope>iceberg::rest::HttpClient</scope><name>operator=</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1a579c561227650df8c8f19b260d3d25ce" prot="private" virt="non-virtual"><scope>iceberg::rest::HttpClient</scope><name>options_</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1ab0bdee75af2083d7ed66433f388094f5" prot="public" virt="virtual"><scope>iceberg::rest::HttpClient</scope><name>Post</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1aadba91287632e47c220d96b568f8b4a2" prot="public" virt="virtual"><scope>iceberg::rest::HttpClient</scope><name>PostForm</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1a39155408b9e849e14ba3e4b41ae0731c" prot="private" virt="non-virtual"><scope>iceberg::rest::HttpClient</scope><name>RequestUri</name></member>
+      <member refid="classiceberg_1_1rest_1_1HttpClient_1a85d222ee19ecff0e21953083f189a531" prot="public" virt="virtual"><scope>iceberg::rest::HttpClient</scope><name>~HttpClient</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>

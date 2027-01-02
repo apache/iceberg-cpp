@@ -1,0 +1,105 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="compound.xsd" version="1.9.8" xml:lang="en-US">
+  <compounddef id="structiceberg_1_1rest_1_1HttpClientOptions" kind="struct" language="C++" prot="public">
+    <compoundname>iceberg::rest::HttpClientOptions</compoundname>
+    <includes refid="http__client_8h" local="no">http_client.h</includes>
+    <sectiondef kind="public-attrib">
+      <memberdef kind="variable" id="structiceberg_1_1rest_1_1HttpClientOptions_1abdf33b135288abef84d2b6b04a19132e" prot="public" static="no" mutable="no">
+        <type>int64_t</type>
+        <definition>int64_t iceberg::rest::HttpClientOptions::connection_timeout_ms</definition>
+        <argsstring></argsstring>
+        <name>connection_timeout_ms</name>
+        <qualifiedname>iceberg::rest::HttpClientOptions::connection_timeout_ms</qualifiedname>
+        <initializer>= 0</initializer>
+        <briefdescription>
+<para><computeroutput>rest.client.connection-timeout-ms</computeroutput>. Zero uses the libcurl default. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="69" column="11" bodyfile="iceberg/catalog/rest/http_client.h" bodystart="69" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1rest_1_1HttpClientOptions_1a51123f6ae43fcc3fff3c76769a589379" prot="public" static="no" mutable="no">
+        <type>int64_t</type>
+        <definition>int64_t iceberg::rest::HttpClientOptions::socket_timeout_ms</definition>
+        <argsstring></argsstring>
+        <name>socket_timeout_ms</name>
+        <qualifiedname>iceberg::rest::HttpClientOptions::socket_timeout_ms</qualifiedname>
+        <initializer>= 0</initializer>
+        <briefdescription>
+<para><computeroutput>rest.client.socket-timeout-ms</computeroutput>. Total time per attempt, unlimited at zero. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="71" column="11" bodyfile="iceberg/catalog/rest/http_client.h" bodystart="71" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1rest_1_1HttpClientOptions_1aa5bb045c775ae1747c069e2b4a38d9eb" prot="public" static="no" mutable="no">
+        <type>int</type>
+        <definition>int iceberg::rest::HttpClientOptions::max_retries</definition>
+        <argsstring></argsstring>
+        <name>max_retries</name>
+        <qualifiedname>iceberg::rest::HttpClientOptions::max_retries</qualifiedname>
+        <initializer>= 5</initializer>
+        <briefdescription>
+<para><computeroutput>rest.client.max-retries</computeroutput>, the maximum number of retries per request. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="73" column="7" bodyfile="iceberg/catalog/rest/http_client.h" bodystart="73" bodyend="-1"/>
+      </memberdef>
+      <memberdef kind="variable" id="structiceberg_1_1rest_1_1HttpClientOptions_1ac31952c30c2db7c3f6b7d33265625204" prot="public" static="no" mutable="no">
+        <type>std::optional&lt; std::string &gt;</type>
+        <definition>std::optional&lt;std::string&gt; iceberg::rest::HttpClientOptions::user_agent</definition>
+        <argsstring></argsstring>
+        <name>user_agent</name>
+        <qualifiedname>iceberg::rest::HttpClientOptions::user_agent</qualifiedname>
+        <briefdescription>
+<para><computeroutput>rest.client.user-agent</computeroutput>; unset sends <computeroutput>iceberg-cpp/&lt;version&gt;</computeroutput>. </para>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="75" column="17" bodyfile="iceberg/catalog/rest/http_client.h" bodystart="75" bodyend="-1"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-static-func">
+      <memberdef kind="function" id="structiceberg_1_1rest_1_1HttpClientOptions_1a9d36bb494e4d50016def3898e7f01674" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="namespaceiceberg_1aac79523734e35ca4d34cced52e56ec9b" kindref="member">Result</ref>&lt; <ref refid="structiceberg_1_1rest_1_1HttpClientOptions" kindref="compound">HttpClientOptions</ref> &gt;</type>
+        <definition>static Result&lt; HttpClientOptions &gt; iceberg::rest::HttpClientOptions::FromProperties</definition>
+        <argsstring>(const std::unordered_map&lt; std::string, std::string &gt; &amp;properties)</argsstring>
+        <name>FromProperties</name>
+        <qualifiedname>iceberg::rest::HttpClientOptions::FromProperties</qualifiedname>
+        <param>
+          <type>const std::unordered_map&lt; std::string, std::string &gt; &amp;</type>
+          <declname>properties</declname>
+        </param>
+        <briefdescription>
+        </briefdescription>
+        <detaileddescription>
+        </detaileddescription>
+        <inbodydescription>
+        </inbodydescription>
+        <location file="iceberg/catalog/rest/http_client.h" line="77" column="17"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription>
+<para>Transport settings shared by the config, init and catalog clients. </para>
+    </briefdescription>
+    <detaileddescription>
+    </detaileddescription>
+    <location file="iceberg/catalog/rest/http_client.h" line="67" column="1" bodyfile="iceberg/catalog/rest/http_client.h" bodystart="67" bodyend="79"/>
+    <listofallmembers>
+      <member refid="structiceberg_1_1rest_1_1HttpClientOptions_1abdf33b135288abef84d2b6b04a19132e" prot="public" virt="non-virtual"><scope>iceberg::rest::HttpClientOptions</scope><name>connection_timeout_ms</name></member>
+      <member refid="structiceberg_1_1rest_1_1HttpClientOptions_1a9d36bb494e4d50016def3898e7f01674" prot="public" virt="non-virtual"><scope>iceberg::rest::HttpClientOptions</scope><name>FromProperties</name></member>
+      <member refid="structiceberg_1_1rest_1_1HttpClientOptions_1aa5bb045c775ae1747c069e2b4a38d9eb" prot="public" virt="non-virtual"><scope>iceberg::rest::HttpClientOptions</scope><name>max_retries</name></member>
+      <member refid="structiceberg_1_1rest_1_1HttpClientOptions_1a51123f6ae43fcc3fff3c76769a589379" prot="public" virt="non-virtual"><scope>iceberg::rest::HttpClientOptions</scope><name>socket_timeout_ms</name></member>
+      <member refid="structiceberg_1_1rest_1_1HttpClientOptions_1ac31952c30c2db7c3f6b7d33265625204" prot="public" virt="non-virtual"><scope>iceberg::rest::HttpClientOptions</scope><name>user_agent</name></member>
+    </listofallmembers>
+  </compounddef>
+</doxygen>
