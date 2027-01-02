@@ -368,7 +368,10 @@ TEST(TypeTest, InvalidVectorParameters) {
     EXPECT_THROW(iceberg::vector(VectorElementType::kInt8, dimension),
                  iceberg::IcebergError);
   }
-  EXPECT_THAT(iceberg::VectorType::Make(static_cast<VectorElementType>(-1), 1),
+  // Exercise the factory's rejection of an unknown element type.
+  // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+  const auto invalid_type = static_cast<VectorElementType>(-1);
+  EXPECT_THAT(iceberg::VectorType::Make(invalid_type, 1),
               iceberg::IsError(iceberg::ErrorKind::kInvalidArgument));
 }
 
