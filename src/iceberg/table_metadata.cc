@@ -52,6 +52,7 @@
 #include "iceberg/table_update.h"
 #include "iceberg/util/checked_cast.h"
 #include "iceberg/util/error_collector.h"
+#include "iceberg/util/formatter_internal.h"
 #include "iceberg/util/gzip_internal.h"
 #include "iceberg/util/location_util.h"
 #include "iceberg/util/macros.h"
@@ -82,6 +83,42 @@ Status ValidateIdentifierFields(const std::vector<std::shared_ptr<Schema>>& sche
             format_version);
       }
     }
+  }
+  return {};
+}
+
+// New tables can set encryption properties only with format version 3. The table key ID
+// of an encrypted table cannot be changed or removed: files written with the old key
+// could no longer be read, or new files would be written in plaintext.
+Status ValidateEncryptionProperties(const TableMetadata* base,
+                                    const TableMetadata& metadata) {
+  if (base == nullptr) {
+    if (metadata.format_version >= 3) {
+      return {};
+    }
+    std::vector<std::string> invalid;
+    for (const auto& key : {TableProperties::kEncryptionTableKey.key(),
+                            TableProperties::kEncryptionDekLength.key()}) {
+      if (metadata.properties.configs().contains(key)) {
+        invalid.emplace_back(key);
+      }
+    }
+    if (!invalid.empty()) {
+      return ValidationFailed("Invalid properties for v{}: {}", metadata.format_version,
+                              invalid);
+    }
+    return {};
+  }
+  auto base_key_id = base->properties.Get(TableProperties::kEncryptionTableKey);
+  if (base_key_id.empty()) {
+    return {};
+  }
+  auto key_id = metadata.properties.Get(TableProperties::kEncryptionTableKey);
+  if (key_id.empty()) {
+    return ValidationFailed("Cannot remove key ID from an encrypted table");
+  }
+  if (key_id != base_key_id) {
+    return ValidationFailed("Cannot modify key ID of an encrypted table");
   }
   return {};
 }
@@ -1542,6 +1579,7 @@ Result<std::unique_ptr<TableMetadata>> TableMetadataBuilder::Impl::Build() {
   // 1. Validate the format version.
   ICEBERG_PRECHECK(TableMetadata::IsSupportedFormatVersion(metadata_.format_version),
                    "Unsupported table format version: {}", metadata_.format_version);
+  ICEBERG_RETURN_UNEXPECTED(ValidateEncryptionProperties(base_, metadata_));
 
   // 2. Update last_updated_ms if there are changes
   if (metadata_.last_updated_ms == kInvalidLastUpdatedMs) {
