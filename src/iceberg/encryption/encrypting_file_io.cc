@@ -25,6 +25,9 @@
 #include "iceberg/encryption/encrypted_files.h"
 #include "iceberg/encryption/encrypting_file_io_internal.h"
 #include "iceberg/encryption/encryption_key_metadata.h"
+#include "iceberg/encryption/encryption_manager.h"
+#include "iceberg/table_metadata.h"
+#include "iceberg/table_properties.h"
 #include "iceberg/util/error_util_internal.h"
 #include "iceberg/util/macros.h"
 
@@ -194,6 +197,22 @@ const std::unordered_map<std::string, std::string>& EncryptingFileIO::properties
 }
 
 namespace internal {
+
+Result<std::shared_ptr<FileIO>> TableFileIO(
+    std::shared_ptr<FileIO> io, const TableMetadata& metadata,
+    const std::shared_ptr<KeyManagementClient>& kms) {
+  ICEBERG_PRECHECK(io != nullptr, "Cannot create table FileIO: FileIO is null");
+  if (kms == nullptr ||
+      metadata.properties.Get(TableProperties::kEncryptionTableKey).empty()) {
+    return io;
+  }
+  ICEBERG_ASSIGN_OR_RAISE(auto manager,
+                          EncryptionManagerRegistry::Make(metadata.encryption_keys,
+                                                          metadata.properties, kms));
+  ICEBERG_ASSIGN_OR_RAISE(auto table_io,
+                          EncryptingFileIO::Combine(std::move(io), std::move(manager)));
+  return table_io;
+}
 
 Result<std::shared_ptr<FileIO>> FileIOForFile(
     const std::shared_ptr<FileIO>& io, std::string file_location,
